@@ -68,6 +68,16 @@ struct TownCreature {
     bool active = true;
 };
 
+struct PresetItem {
+    uint8_t x = 0;
+    uint8_t y = 0;
+    int16_t item_code = 0;
+    uint8_t charges = 0;
+    uint8_t always = 0;
+    uint8_t property = 0;
+    uint8_t contained = 0;
+};
+
 struct Town {
     static constexpr int kStandardCount = 120;
     static constexpr size_t kHeaderBytes = 1058;
@@ -87,6 +97,7 @@ struct Town {
     std::vector<TownRect> room_rects;
     std::vector<std::string> area_desc;
     std::vector<TownCreature> creatures;
+    std::vector<PresetItem> preset_items;
     std::vector<uint8_t> lighting_bits; // (size / 8) * size bytes
 
     uint8_t tile_at(int x, int y) const {
@@ -142,6 +153,7 @@ struct PcRecord {
     int16_t experience = 0;
     int16_t skill_pts = 0;
     int16_t level = 0;
+    std::array<int16_t, 15> status{}; // @ 96..125 (1=bless, 2=poison, 3=haste/slow, 11=asleep)
     int16_t which_graphic = 0;
     int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
     std::array<uint8_t, 62> mage_spells{};

@@ -213,6 +213,16 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
             t.in_town_rect = {0, 0, static_cast<int16_t>(dim - 1), static_cast<int16_t>(dim - 1)};
         }
 
+        // preset_items[64] @ 0x0ce (10 bytes each)
+        t.preset_items.clear();
+        for (int p = 0; p < 64; ++p) {
+            const uint8_t* pp = rec + 0x0ce + p * 10;
+            const int16_t code = read_be16(pp + 2);
+            if (code > 0 && code < 415 && pp[0] < dim && pp[1] < dim) {
+                t.preset_items.push_back({pp[0], pp[1], code, pp[6], pp[7], pp[8], pp[9]});
+            }
+        }
+
         t.terrain.assign(rec + Town::kHeaderBytes,
                          rec + Town::kHeaderBytes + static_cast<size_t>(dim * dim));
 
@@ -328,6 +338,9 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         dst.experience = read_le_i16(pc.data() + 90);
         dst.skill_pts = read_le_i16(pc.data() + 92);
         dst.level = read_le_i16(pc.data() + 94);
+        for (size_t s = 0; s < 15; ++s) {
+            dst.status[s] = read_le_i16(pc.data() + 96 + s * 2);
+        }
         std::memcpy(dst.mage_spells.data(), pc.data() + 0x67e, 62);
         std::memcpy(dst.priest_spells.data(), pc.data() + 0x6bc, 62);
         dst.which_graphic = read_le_i16(pc.data() + 0x6fa);
@@ -479,6 +492,9 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         write_le16(pc.data() + 90, static_cast<uint16_t>(src.experience));
         write_le16(pc.data() + 92, static_cast<uint16_t>(src.skill_pts));
         write_le16(pc.data() + 94, static_cast<uint16_t>(src.level));
+        for (size_t s = 0; s < 15; ++s) {
+            write_le16(pc.data() + 96 + s * 2, static_cast<uint16_t>(src.status[s]));
+        }
         // Rewrite items[24] and equip[24]
         std::memset(pc.data() + 126, 0, 24 * 63);
         std::memset(pc.data() + 0x666, 0, 24);

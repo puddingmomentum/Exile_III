@@ -51,6 +51,8 @@ public:
     void draw_talk_portrait(SDL_Renderer* renderer, int portrait_idx, int dx, int dy, int size = 48) const;
     void draw_tiny_obj(SDL_Renderer* renderer, int graphic_num, int dx, int dy) const;
     void draw_missile(SDL_Renderer* renderer, int row, int col, int dx, int dy) const;
+    void draw_button_bar(SDL_Renderer* renderer, int mode_row, int dx, int dy) const;
+    void draw_field(SDL_Renderer* renderer, int row, int col, int dx, int dy) const;
     void draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                    int x, int y, SDL_Color color) const;
     void draw_wrapped_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
@@ -72,6 +74,8 @@ private:
     SDL_Texture* talk_port_ = nullptr;
     SDL_Texture* tiny_obj_ = nullptr;
     SDL_Texture* missiles_ = nullptr;
+    SDL_Texture* buttons_ = nullptr;
+    SDL_Texture* fields_ = nullptr;
 
     TTF_Font* font_tiny_ = nullptr;
     TTF_Font* font_small_ = nullptr;

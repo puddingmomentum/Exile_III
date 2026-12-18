@@ -19,7 +19,7 @@ void Assets::unload() {
     textures_.clear();
     ter_sheets_.fill(nullptr);
     monst_sheets_.fill(nullptr);
-    ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = talk_port_ = tiny_obj_ = missiles_ = nullptr;
+    ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = talk_port_ = tiny_obj_ = missiles_ = buttons_ = fields_ = nullptr;
 
     if (font_tiny_) { TTF_CloseFont(font_tiny_); font_tiny_ = nullptr; }
     if (font_small_) { TTF_CloseFont(font_small_); font_small_ = nullptr; }
@@ -71,6 +71,8 @@ bool Assets::load(SDL_Renderer* renderer, const std::filesystem::path& data_dir,
     talk_port_ = load_bmp(renderer, data_dir, "TALKPORT.BMP");
     tiny_obj_ = load_bmp(renderer, data_dir, "TINYOBJ.BMP", true);
     missiles_ = load_bmp(renderer, data_dir, "MISSILES.BMP", true);
+    buttons_ = load_bmp(renderer, data_dir, "BUTTONS.BMP");
+    fields_ = load_bmp(renderer, data_dir, "FIELDS.BMP", true);
 
     for (int i = 0; i < 9; ++i) {
         monst_sheets_[static_cast<size_t>(i)] =
@@ -198,6 +200,21 @@ void Assets::draw_missile(SDL_Renderer* renderer, int row, int col, int dx, int 
     SDL_Rect src{c * 18 + 1, row * 18 + 1, 16, 16};
     SDL_Rect dst{dx, dy, 18, 18};
     SDL_RenderCopy(renderer, missiles_, &src, &dst);
+}
+
+void Assets::draw_button_bar(SDL_Renderer* renderer, int mode_row, int dx, int dy) const {
+    if (!buttons_) return;
+    const int r = std::clamp(mode_row, 0, 2);
+    SDL_Rect src{0, r * 37, 258, 37};
+    SDL_Rect dst{dx, dy, 258, 37};
+    SDL_RenderCopy(renderer, buttons_, &src, &dst);
+}
+
+void Assets::draw_field(SDL_Renderer* renderer, int row, int col, int dx, int dy) const {
+    if (!fields_ || row < 0 || row >= 7 || col < 0 || col >= 8) return;
+    SDL_Rect src{col * kTileW, row * kTileH, kTileW, kTileH};
+    SDL_Rect dst{dx, dy, kTileW, kTileH};
+    SDL_RenderCopy(renderer, fields_, &src, &dst);
 }
 
 void Assets::draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,

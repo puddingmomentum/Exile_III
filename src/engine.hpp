@@ -65,6 +65,15 @@ struct CombatPc {
     bool placed = false;
 };
 
+struct FloorField {
+    int x = 0;
+    int y = 0;
+    int row = 0;   // FIELDS.BMP row
+    int col = 0;   // FIELDS.BMP col
+    int turns = 12; // -1 = permanent (e.g. blood/scorch)
+    int kind = 0;  // 0=cosmetic, 1=web, 2=fire_wall, 3=force_wall
+};
+
 struct SpellDef {
     int id = 0;          // 0..61 index into RT_STRING (2101+2*id or 2401+2*id)
     bool is_priest = false;
@@ -181,8 +190,16 @@ private:
     void attack_monster(TownCreature& m, bool ranged = false);
     void fire_ranged_at_nearest();
     void step_monsters();
-    void init_creature_hp();
+    void check_level_up(PcRecord& pc);
+    void tick_statuses();
+    void add_field(int x, int y, int row, int col, int turns, int kind);
+    void tick_fields();
+    bool has_field_kind(int x, int y, int kind) const;
+    void click_toolbar_button(int col, int half_y);
+    void open_jobs_popup();
+    void open_spec_popup();
 
+    void init_creature_hp();
     void spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst_row, uint32_t ms = 220);
     void spawn_attack_projectile(int attacker_idx, int target_idx, int row, int burst_row,
                                  int damage, bool is_miss, int impact_sfx,
@@ -253,6 +270,7 @@ private:
     std::vector<uint8_t> town_terrain_;
     std::vector<TownCreature> active_creatures_;
     std::vector<PcItem> town_items_;
+    std::vector<FloorField> fields_;
 
     TalkState talk_;
     PopupState popup_;

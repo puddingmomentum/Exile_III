@@ -13,6 +13,20 @@ namespace e3 {
 
 namespace {
 
+constexpr uint16_t kSfxMiss = 2;
+constexpr uint16_t kSfxSword = 3;
+constexpr uint16_t kSfxBow = 4;
+constexpr uint16_t kSfxHit = 5;
+constexpr uint16_t kSfxDoor = 9;
+constexpr uint16_t kSfxPotion = 10;
+constexpr uint16_t kSfxMage = 11;
+constexpr uint16_t kSfxFire = 12;
+constexpr uint16_t kSfxDeath = 13;
+constexpr uint16_t kSfxClick = 37;
+constexpr uint16_t kSfxPriest = 51;
+constexpr uint16_t kSfxHeal = 52;
+constexpr uint16_t kSfxLevelUp = 58;
+
 bool is_unlocked_door(uint8_t t) { return t == 103 || t == 120 || t == 135; }
 bool is_locked_door(uint8_t t) {
     return (t >= 104 && t <= 106) || (t >= 121 && t <= 123) || (t >= 136 && t <= 138);
@@ -56,8 +70,9 @@ void Engine::init_spellbook() {
         {2,  false, 2, 1, mname(2, "Minor Haste"), "Haste 6 turns", {}},
         {3,  false, 2, 1, mname(3, "Strength"),    "Bless +dmg 10t", {}},
         {11, false, 3, 2, mname(11, "Flame"),      "Fire 12-24 dmg", {}},
+        {92, false, 2, 1, "Web",                   "Trap foe in web", {}},
+        {93, false, 4, 2, "Wall of Fire",          "Burn field 10t", {}},
         {90, false, 3, 2, "Unlock Doors",          "Open locked doors", {}},
-        {91, false, 3, 2, "Magic Map",             "Reveal minimap", {}},
     };
     spells_.priest_spells = {
         {0,  true, 1, 1, pname(0, "Minor Bless"),   "Bless party 10t", {}},
@@ -214,8 +229,8 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_shop(7, "Ohar's Weaponry");
     }
 
-    log("Exile III C++ (Milestone 5).");
-    log("B:Combat  R:Camp  X:Stats  P:Spells  T:Talk");
+    log("Exile III C++ (Milestone 6).");
+    log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
 
@@ -229,7 +244,7 @@ void Engine::shutdown() {
 }
 
 void Engine::print_summary() const {
-    std::cout << "Exile III C++ Engine (Milestone 5) Check OK\n"
+    std::cout << "Exile III C++ Engine (Milestone 6) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -252,9 +267,171 @@ void Engine::print_summary() const {
 }
 
 void Engine::log(const std::string& msg) {
-    transcript_.push_back(msg);
-    if (transcript_.size() > 40) {
+    // Word-wrap cleanly at ~34 chars so lines never clip against STATAREA scrollbar
+    constexpr size_t kMaxCols = 34;
+    size_t pos = 0;
+    while (pos < msg.size()) {
+        if (msg.size() - pos <= kMaxCols) {
+            transcript_.push_back(msg.substr(pos));
+            break;
+        }
+        size_t brk = msg.rfind(' ', pos + kMaxCols);
+        if (brk == std::string::npos || brk <= pos) brk = pos + kMaxCols;
+        transcript_.push_back(msg.substr(pos, brk - pos));
+        pos = brk;
+        while (pos < msg.size() && msg[pos] == ' ') ++pos;
+    }
+    if (msg.empty()) transcript_.push_back("");
+    while (transcript_.size() > 50) {
         transcript_.erase(transcript_.begin());
+    }
+}
+
+void Engine::add_field(int x, int y, int row, int col, int turns, int kind) {
+    for (auto& f : fields_) {
+        if (f.x == x && f.y == y && f.kind == kind) {
+            f.turns = std::max(f.turns, turns);
+            return;
+        }
+    }
+    fields_.push_back({x, y, row, col, turns, kind});
+}
+
+bool Engine::has_field_kind(int x, int y, int kind) const {
+    for (const auto& f : fields_) {
+        if (f.x == x && f.y == y && f.kind == kind) return true;
+    }
+    return false;
+}
+
+void Engine::tick_fields() {
+    for (auto& f : fields_) {
+        if (f.kind == 2) { // Fire wall damages monsters standing on it
+            if (auto* m = monster_at_mut(f.x, f.y)) {
+                if (m->attitude == 1) {
+                    const int dmg = 3 + static_cast<int>(rng_() % 5);
+                    deal_damage_to_monster(party_pcs_[static_cast<size_t>(selected_pc_)], *m, dmg, "fire burns");
+                }
+            }
+        }
+        if (f.turns > 0) --f.turns;
+    }
+    fields_.erase(std::remove_if(fields_.begin(), fields_.end(),
+                                 [](const FloorField& f) { return f.turns == 0; }),
+                  fields_.end());
+}
+
+void Engine::check_level_up(PcRecord& pc) {
+    while (pc.level < 50 && pc.experience >= pc.level * 100) {
+        ++pc.level;
+        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4;
+        pc.max_health = static_cast<int16_t>(pc.max_health + hp_gain);
+        pc.cur_health = pc.max_health;
+        if (pc.skills[9] > 0 || pc.skills[10] > 0) {
+            const int sp_gain = 3 + static_cast<int>(rng_() % 4) + pc.skills[2] / 3;
+            pc.max_sp = static_cast<int16_t>(pc.max_sp + sp_gain);
+            pc.cur_sp = pc.max_sp;
+        }
+        pc.skill_pts = static_cast<int16_t>(pc.skill_pts + 5);
+        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
+        if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+        log(pc.name + " reached Lv" + std::to_string(pc.level) + "! (+5 SPts)");
+    }
+}
+
+void Engine::tick_statuses() {
+    for (auto& pc : party_pcs_) {
+        if (pc.main_status != 1 || pc.cur_health <= 0) continue;
+        if (pc.status[2] > 0) { // Poison
+            const int dmg = 1 + (pc.status[2] > 4 ? 1 : 0);
+            pc.cur_health = static_cast<int16_t>(std::max(1, pc.cur_health - dmg));
+            --pc.status[2];
+        }
+        if (pc.status[1] > 0) --pc.status[1];
+        if (pc.status[3] > 0) --pc.status[3];
+        else if (pc.status[3] < 0) ++pc.status[3];
+        if (pc.status[11] > 0) --pc.status[11];
+    }
+}
+
+void Engine::open_jobs_popup() {
+    std::string body;
+    for (uint16_t id = 5101; id <= 5106; ++id) {
+        if (const auto* s = ne_.get_string(id)) {
+            if (!s->empty()) {
+                if (!body.empty()) body += "\n\n";
+                body += "- " + format_exile_text(*s);
+            }
+        }
+    }
+    if (body.empty()) body = "No journal entries recorded.";
+    show_popup("Journal & Jobs", body);
+}
+
+void Engine::open_spec_popup() {
+    std::ostringstream oss;
+    oss << "Party Gold: " << party_gold_ << "  |  Food: " << party_food_ << "\n"
+        << "Day: " << (party_age_ / 3700u + 1) << "  |  Light: " << light_level_ << "\n"
+        << "Encounters triggered: " << triggered_specials_.size() << "\n"
+        << "Active floor fields: " << fields_.size() << "\n"
+        << "Ground items here: " << town_items_.size() << "\n\n"
+        << "Tip: Press X or click a portrait to spend skill points.";
+    show_popup("Special & Party Info", oss.str());
+}
+
+void Engine::click_toolbar_button(int col, int half_y) {
+    if (sfx_enabled_) assets_.play_sound(kSfxClick);
+    if (mode_ == GameMode::Outdoors) {
+        switch (col) {
+            case 0: spells_.active = true; spells_.priest_tab = false; break;
+            case 1: spells_.active = true; spells_.priest_tab = true; break;
+            case 2: log("Hover over a tile to inspect."); break;
+            case 3: rest_and_camp(); break;
+            case 4: show_minimap_ = !show_minimap_; break;
+            case 5: {
+                std::string err;
+                if (save_current_game(data_dir_ / "exile3_save.sav", err)) log("Saved to exile3_save.sav");
+                else log("Save failed: " + err);
+                break;
+            }
+            case 6: {
+                SaveGame sg; std::string err;
+                if (world_.load_save(data_dir_ / "exile3_save.sav", sg, err)) {
+                    saves_.insert(saves_.begin(), std::move(sg));
+                    load_save_slot(0);
+                } else log("No exile3_save.sav yet.");
+                break;
+            }
+            default: break;
+        }
+    } else if (combat_mode_) {
+        switch (col) {
+            case 0: spells_.active = true; spells_.priest_tab = false; break;
+            case 1: spells_.active = true; spells_.priest_tab = true; break;
+            case 2: log("Hover over a tile to inspect."); break;
+            case 3: combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0; next_combat_pc(); break;
+            case 4: pickup_nearby_item(); break;
+            case 5:
+                if (half_y < 18) { combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0; next_combat_pc(); }
+                else fire_ranged_at_nearest();
+                break;
+            case 6: toggle_combat_mode(); break;
+            default: break;
+        }
+    } else { // Town
+        switch (col) {
+            case 0: spells_.active = true; spells_.priest_tab = false; break;
+            case 1: spells_.active = true; spells_.priest_tab = true; break;
+            case 2: log("Hover over a tile to inspect."); break;
+            case 3: try_talk_nearby(); break;
+            case 4: pickup_nearby_item(); break;
+            case 5:
+                if (half_y < 18) operate_nearby_door_or_lever();
+                else show_minimap_ = !show_minimap_;
+                break;
+            case 6: toggle_combat_mode(); break;
+            default: break;
+        }
     }
 }
 
@@ -285,6 +462,7 @@ void Engine::load_save_slot(size_t idx) {
     charsheet_.active = false;
     combat_mode_ = false;
     triggered_specials_.clear();
+    fields_.clear();
     vfx_.clear();
     party_pcs_ = sg.pcs;
     party_age_ = sg.age;
@@ -370,12 +548,22 @@ void Engine::enter_town(int town_id, int enter_dir) {
     charsheet_.active = false;
     combat_mode_ = false;
     triggered_specials_.clear();
+    fields_.clear();
     vfx_.clear();
     town_id_ = town_id;
     mode_ = GameMode::Town;
     town_terrain_ = t->terrain;
     active_creatures_ = t->creatures;
     town_items_.clear();
+    for (const auto& pi : t->preset_items) {
+        if (pi.item_code > 0 && static_cast<size_t>(pi.item_code) < tables_.master_items.size()) {
+            PcItem it = make_pc_item(tables_.master_items[static_cast<size_t>(pi.item_code)]);
+            it.x = pi.x;
+            it.y = pi.y;
+            if (pi.charges > 0) it.charges = pi.charges;
+            town_items_.push_back(std::move(it));
+        }
+    }
     init_creature_hp();
 
     const int dir = std::clamp(enter_dir, 0, 3);
@@ -410,6 +598,7 @@ void Engine::exit_town() {
     charsheet_.active = false;
     combat_mode_ = false;
     triggered_specials_.clear();
+    fields_.clear();
     vfx_.clear();
     if (auto pos = world_.find_entrance_for_town(town_id_)) {
         out_x_ = pos->first;
@@ -603,8 +792,9 @@ void Engine::start_talk(const TownCreature& npc) {
 void Engine::try_talk_nearby() {
     if (mode_ != GameMode::Town) return;
     static constexpr int kDirs[8][2] = {{0,-1},{1,0},{0,1},{-1,0},{1,-1},{-1,-1},{1,1},{-1,1}};
+    const int ax = active_x(), ay = active_y();
     for (const auto& d : kDirs) {
-        if (const auto* m = monster_at(town_x_ + d[0], town_y_ + d[1])) {
+        if (const auto* m = monster_at(ax + d[0], ay + d[1])) {
             if (m->attitude != 1) {
                 start_talk(*m);
                 return;
@@ -842,6 +1032,8 @@ void Engine::next_combat_pc() {
     if (light_level_ > 0) --light_level_;
     if (bless_turns_ > 0) --bless_turns_;
     if (haste_turns_ > 0) --haste_turns_;
+    tick_statuses();
+    tick_fields();
     step_monsters();
     int first_alive = -1;
     for (int i = 0; i < 6; ++i) {
@@ -884,7 +1076,7 @@ void Engine::rest_and_camp() {
             pc.cur_sp = static_cast<int16_t>(std::min<int>(pc.max_sp, pc.cur_sp + std::max(5, pc.max_sp / 2)));
         }
     }
-    if (sfx_enabled_) assets_.play_sound(10);
+    if (sfx_enabled_) assets_.play_sound(kSfxPotion);
     if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
     log("Camped (-6 food). HP/SP restored!");
 }
@@ -961,7 +1153,7 @@ bool Engine::try_bump_terrain(int x, int y) {
     }
     if (is_unlocked_door(tile)) {
         tile = open_door_variant(tile);
-        if (sfx_enabled_) assets_.play_sound(9);
+        if (sfx_enabled_) assets_.play_sound(kSfxDoor);
         log("You open the door.");
         return true;
     }
@@ -975,7 +1167,7 @@ bool Engine::try_bump_terrain(int x, int y) {
     }
     if (tile == 243 || tile == 244) {
         tile = (tile == 243) ? 244 : 243;
-        if (sfx_enabled_) assets_.play_sound(9);
+        if (sfx_enabled_) assets_.play_sound(kSfxDoor);
         log("You pull the lever.");
         return true;
     }
@@ -991,9 +1183,10 @@ void Engine::operate_nearby_door_or_lever() {
     const auto* t = world_.town(town_id_);
     if (!t) return;
     static constexpr int kDirs[4][2] = {{0,-1},{1,0},{0,1},{-1,0}};
+    const int ax = active_x(), ay = active_y();
     for (const auto& d : kDirs) {
-        const int nx = town_x_ + d[0];
-        const int ny = town_y_ + d[1];
+        const int nx = ax + d[0];
+        const int ny = ay + d[1];
         if (nx < 0 || ny < 0 || nx >= t->size || ny >= t->size) continue;
         uint8_t& tile = town_terrain_[static_cast<size_t>(nx * t->size + ny)];
         if (is_sign(tile)) {
@@ -1002,31 +1195,31 @@ void Engine::operate_nearby_door_or_lever() {
         }
         if (is_unlocked_door(tile) || is_locked_door(tile)) {
             tile = open_door_variant(tile);
-            if (sfx_enabled_) assets_.play_sound(9);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
             log("Opened door.");
             return;
         }
         if (is_open_door(tile)) {
             tile = closed_door_variant(tile);
-            if (sfx_enabled_) assets_.play_sound(9);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
             log("Closed door.");
             return;
         }
         if (is_closed_port(tile)) {
             tile = static_cast<uint8_t>(tile + 1);
-            if (sfx_enabled_) assets_.play_sound(9);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
             log("Raised portcullis.");
             return;
         }
         if (is_open_port(tile)) {
             tile = static_cast<uint8_t>(tile - 1);
-            if (sfx_enabled_) assets_.play_sound(9);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
             log("Lowered portcullis.");
             return;
         }
         if (tile == 243 || tile == 244) {
             tile = (tile == 243) ? 244 : 243;
-            if (sfx_enabled_) assets_.play_sound(9);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
             log("Pulled lever.");
             return;
         }
@@ -1047,8 +1240,8 @@ void Engine::use_or_equip_item(size_t item_idx) {
         }
         const int heal = 12 + static_cast<int>(rng_() % 14);
         pc.cur_health = static_cast<int16_t>(std::min<int>(pc.max_health, pc.cur_health + heal));
-        if (sfx_enabled_) assets_.play_sound(10);
-        if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 15);
+        if (sfx_enabled_) assets_.play_sound(kSfxPotion);
+        if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
         log(pc.name + " drinks " + nm + " (+" + std::to_string(heal) + " HP).");
         if (it.charges > 1) {
             --it.charges;
@@ -1090,8 +1283,8 @@ void Engine::drop_item(size_t item_idx) {
     if (item_idx >= pc.items.size()) return;
     PcItem dropped = pc.items[item_idx];
     dropped.equipped = false;
-    dropped.x = static_cast<uint8_t>(town_x_);
-    dropped.y = static_cast<uint8_t>(town_y_);
+    dropped.x = static_cast<uint8_t>(active_x());
+    dropped.y = static_cast<uint8_t>(active_y());
     town_items_.push_back(dropped);
     pc.items.erase(pc.items.begin() + static_cast<ptrdiff_t>(item_idx));
     log("Dropped " + (dropped.full_name.empty() ? dropped.short_name : dropped.full_name) + ".");
@@ -1105,8 +1298,8 @@ void Engine::pickup_nearby_item() {
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     for (size_t i = 0; i < town_items_.size(); ++i) {
         const auto& it = town_items_[i];
-        const int d = std::max(std::abs(static_cast<int>(it.x) - town_x_),
-                               std::abs(static_cast<int>(it.y) - town_y_));
+        const int d = std::max(std::abs(static_cast<int>(it.x) - active_x()),
+                               std::abs(static_cast<int>(it.y) - active_y()));
         if (d > 1) continue;
         const std::string nm = it.full_name.empty() ? it.short_name : it.full_name;
         if (it.variety == 3) { // Gold
@@ -1169,7 +1362,7 @@ TownCreature* Engine::find_nearest_visible_hostile(int max_range) {
             return !v.is_burst && v.target_idx == static_cast<int>(ci) && !v.is_miss && v.damage >= c.hp;
         });
         if (doomed) continue;
-        const int d = std::max(std::abs(c.x - town_x_), std::abs(c.y - town_y_));
+        const int d = std::max(std::abs(c.x - active_x()), std::abs(c.y - active_y()));
         if (d <= max_range && d < best_d && is_tile_visible(c.x, c.y)) {
             best = &c;
             best_d = d;
@@ -1184,8 +1377,10 @@ void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, cons
         m.active = false;
         const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
         pc.experience = static_cast<int16_t>(pc.experience + xp);
-        if (sfx_enabled_) assets_.play_sound(4);
+        add_field(m.x, m.y, 3, 0, -1, 0); // blood splatter
+        if (sfx_enabled_) assets_.play_sound(kSfxDeath);
         log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
+        check_level_up(pc);
     } else {
         log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
     }
@@ -1214,8 +1409,8 @@ void Engine::cast_spell(const SpellDef& sp) {
         if (sp.id == 0) { // Light
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             light_level_ += 80;
-            if (sfx_enabled_) assets_.play_sound(10);
-            if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
             log(pc.name + " casts Light (+80).");
         } else if (sp.id == 1 || sp.id == 11) { // Spark / Flame
             auto* tgt = find_nearest_visible_hostile(6);
@@ -1223,28 +1418,33 @@ void Engine::cast_spell(const SpellDef& sp) {
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int dmg = (sp.id == 1) ? (6 + static_cast<int>(rng_() % 7) + skill)
                                          : (12 + static_cast<int>(rng_() % 13) + skill * 2);
-            if (sfx_enabled_) assets_.play_sound(2);
+            if (sfx_enabled_) assets_.play_sound(sp.id == 1 ? kSfxMage : kSfxFire);
             spawn_attack_projectile(selected_pc_, creature_index(tgt),
                                     sp.id == 1 ? 6 : 2, sp.id == 1 ? 14 : 13,
-                                    dmg, false, sp.id == 1 ? 11 : 12,
+                                    dmg, false, sp.id == 1 ? kSfxMage : kSfxFire,
                                     sp.id == 1 ? "zaps" : "burns");
         } else if (sp.id == 2) { // Minor Haste
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             haste_turns_ += 6;
-            if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 14);
+            pc.status[3] = static_cast<int16_t>(std::min<int>(8, pc.status[3] + 6));
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
             log(pc.name + " casts Minor Haste!");
         } else if (sp.id == 3) { // Strength / Bless
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             bless_turns_ += 10;
-            if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 15);
+            pc.status[1] = static_cast<int16_t>(std::min<int>(8, pc.status[1] + 8));
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
             log(pc.name + " casts Strength (+dmg/def)!");
         } else if (sp.id == 90) { // Unlock Doors
             if (mode_ != GameMode::Town) { log("No doors outdoors."); return; }
             const auto* t = world_.town(town_id_);
+            const int ax = active_x(), ay = active_y();
             int opened = 0;
             for (int dx = -1; dx <= 1; ++dx) {
                 for (int dy = -1; dy <= 1; ++dy) {
-                    const int nx = town_x_ + dx, ny = town_y_ + dy;
+                    const int nx = ax + dx, ny = ay + dy;
                     if (t && nx >= 0 && ny >= 0 && nx < t->size && ny < t->size) {
                         uint8_t& tile = town_terrain_[static_cast<size_t>(nx * t->size + ny)];
                         if (is_locked_door(tile) || is_unlocked_door(tile)) {
@@ -1257,18 +1457,41 @@ void Engine::cast_spell(const SpellDef& sp) {
             }
             if (opened == 0) { log("No locked doors adjacent."); return; }
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
-            if (sfx_enabled_) assets_.play_sound(9);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
             log(pc.name + " unlocks " + std::to_string(opened) + " door(s)!");
         } else if (sp.id == 91) { // Magic Map
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             show_minimap_ = true;
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(pc.name + " casts Magic Map.");
+        } else if (sp.id == 92) { // Web
+            auto* tgt = find_nearest_visible_hostile(6);
+            if (!tgt) { log("No visible hostile target."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            add_field(tgt->x, tgt->y, 0, 5, 10, 1);
+            spawn_burst(tgt->x, tgt->y, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " spins a web around " + monster_name(tgt->species) + "!");
+        } else if (sp.id == 93) { // Wall of Fire
+            auto* tgt = find_nearest_visible_hostile(6);
+            if (!tgt) { log("No visible hostile target."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            add_field(tgt->x, tgt->y, 0, 0, 10, 2);
+            spawn_burst(tgt->x, tgt->y, 13);
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            log(pc.name + " summons a wall of fire!");
         }
     } else {
         if (sp.id == 0) { // Minor Bless
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             bless_turns_ += 10;
-            if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 15);
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health > 0) {
+                    m.status[1] = static_cast<int16_t>(std::min<int>(8, m.status[1] + 6));
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
             log(pc.name + " casts Minor Bless!");
         } else if (sp.id == 1 || sp.id == 2 || sp.id == 90) { // Heal variants
             int best_pc = selected_pc_;
@@ -1286,17 +1509,25 @@ void Engine::cast_spell(const SpellDef& sp) {
                                          : (20 + static_cast<int>(rng_() % 19) + skill * 2);
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             target.cur_health = static_cast<int16_t>(std::min<int>(target.max_health, target.cur_health + amt));
-            if (sfx_enabled_) assets_.play_sound(10);
-            if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 15);
-            log(pc.name + " heals " + target.name + " (+" + std::to_string(amt) + " HP).");
+            if (sp.id == 2) {
+                for (auto& m : party_pcs_) {
+                    if (m.main_status == 1 && m.status[2] > 0) {
+                        m.status[2] = static_cast<int16_t>(std::max(0, m.status[2] - 4));
+                    }
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+            log(pc.name + (sp.id == 2 ? " weakens poison & heals " : " heals ") +
+                target.name + " (+" + std::to_string(amt) + " HP).");
         } else if (sp.id == 3) { // Turn Undead
             auto* tgt = find_nearest_visible_hostile(6);
             if (!tgt) { log("No visible hostile target."); return; }
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int dmg = 10 + static_cast<int>(rng_() % 11) + skill * 2;
-            if (sfx_enabled_) assets_.play_sound(2);
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
             spawn_attack_projectile(selected_pc_, creature_index(tgt),
-                                    8, 15, dmg, false, 11, "smites");
+                                    8, 15, dmg, false, kSfxPriest, "smites");
         } else if (sp.id == 91) { // Heal All
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int amt = 12 + static_cast<int>(rng_() % 11) + skill * 2;
@@ -1305,8 +1536,8 @@ void Engine::cast_spell(const SpellDef& sp) {
                     m.cur_health = static_cast<int16_t>(std::min<int>(m.max_health, m.cur_health + amt));
                 }
             }
-            if (sfx_enabled_) assets_.play_sound(10);
-            if (mode_ == GameMode::Town) spawn_burst(town_x_, town_y_, 15);
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
             log(pc.name + " heals party (+" + std::to_string(amt) + " HP).");
         }
     }
@@ -1337,23 +1568,23 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
     const bool missed = (roll < target);
 
     if (ranged) {
-        if (sfx_enabled_) assets_.play_sound(2);
+        if (sfx_enabled_) assets_.play_sound(kSfxBow);
         const int base = 4 + pc.skills[7] + pc.level;
         const int dmg = std::max(1, base + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
         spawn_attack_projectile(attacker, creature_index(&m), 3, missed ? -1 : 13,
-                                missed ? 0 : dmg, missed, missed ? 2 : 3,
+                                missed ? 0 : dmg, missed, missed ? kSfxMiss : kSfxHit,
                                 "shoots", pc.name + " misses " + monster_name(m.species) + ".");
         return;
     }
 
     if (missed) {
-        if (sfx_enabled_) assets_.play_sound(2);
+        if (sfx_enabled_) assets_.play_sound(kSfxMiss);
         log(pc.name + " misses " + monster_name(m.species) + ".");
         return;
     }
 
     const int dmg = std::max(1, pc_weapon_damage(pc) + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
-    if (sfx_enabled_) assets_.play_sound(3);
+    if (sfx_enabled_) assets_.play_sound(kSfxSword);
     spawn_burst(m.x, m.y, 13, 140);
     deal_damage_to_monster(pc, m, dmg, "hits");
 }
@@ -1415,9 +1646,10 @@ void Engine::step_monsters() {
             const int raw = roll_monster_damage(c.species);
             const int dmg = std::max(1, raw - def / 4);
             victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
-            if (sfx_enabled_) assets_.play_sound(5);
+            if (sfx_enabled_) assets_.play_sound(kSfxHit);
             log(monster_name(c.species) + " hits " + victim.name + " (" + std::to_string(dmg) + ")!");
         } else if (c.mobile != 0) {
+            if (has_field_kind(c.x, c.y, 1) && (rng_() % 2 == 0)) continue;
             const int sx = (dx > 0) ? 1 : (dx < 0 ? -1 : 0);
             const int sy = (dy > 0) ? 1 : (dy < 0 ? -1 : 0);
             const int nx = c.x + sx;
@@ -1436,6 +1668,8 @@ void Engine::advance_turn() {
     party_age_ += (mode_ == GameMode::Outdoors) ? 10 : 1;
     if (light_level_ > 0 && mode_ == GameMode::Town) --light_level_;
     if (bless_turns_ > 0) --bless_turns_;
+    tick_statuses();
+    tick_fields();
     if (haste_turns_ > 0) {
         --haste_turns_;
         return; // Haste grants a free action (monsters skip every hasted turn)
@@ -1702,19 +1936,26 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             else mode_ = GameMode::Outdoors;
             return;
         }
+        // Click on BUTTONS.BMP toolbar under viewport
+        if (mx >= 12 && mx < 12 + 259 && my >= 389 && my < 389 + 37) {
+            if (sfx_enabled_) assets_.play_sound(kSfxClick);
+            click_toolbar_button((mx - 12) / 37, my - 389);
+            return;
+        }
         // Click on viewport NPC to talk or attack
         if (mode_ == GameMode::Town && mx >= kViewX && my >= kViewY &&
             mx < kViewX + kViewTiles * Assets::kTileW && my < kViewY + kViewTiles * Assets::kTileH) {
-            const int tx = town_x_ + (mx - kViewX) / Assets::kTileW - 4;
-            const int ty = town_y_ + (my - kViewY) / Assets::kTileH - 4;
+            const int ax = active_x(), ay = active_y();
+            const int tx = ax + (mx - kViewX) / Assets::kTileW - 4;
+            const int ty = ay + (my - kViewY) / Assets::kTileH - 4;
             if (auto* m = monster_at_mut(tx, ty)) {
-                const int d = std::max(std::abs(tx - town_x_), std::abs(ty - town_y_));
+                const int d = std::max(std::abs(tx - ax), std::abs(ty - ay));
                 if (m->attitude != 1 && d <= 2) {
                     start_talk(*m);
                     return;
                 } else if (m->attitude == 1 && d <= 4 && is_tile_visible(tx, ty)) {
                     attack_monster(*m, d > 1);
-                    advance_turn();
+                    consume_ap(3);
                     return;
                 }
             }
@@ -1752,6 +1993,17 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
                 selected_pc_ = idx;
                 inv_scroll_ = 0;
             }
+            return;
+        }
+        // Click on STATAREA Spec & Jobs buttons
+        if (mx >= kStatX + 174 && mx <= kStatX + 210 && my >= kStatY + 239 && my <= kStatY + 257) {
+            if (sfx_enabled_) assets_.play_sound(kSfxClick);
+            open_spec_popup();
+            return;
+        }
+        if (mx >= kStatX + 212 && mx <= kStatX + 248 && my >= kStatY + 239 && my <= kStatY + 257) {
+            if (sfx_enabled_) assets_.play_sound(kSfxClick);
+            open_jobs_popup();
             return;
         }
         return;
@@ -1906,6 +2158,9 @@ void Engine::update(uint32_t ticks_ms) {
                     }
                 }
                 if (v.burst_row >= 0) {
+                    if (v.burst_row == 13 && v.row == 2 && !v.is_miss && mode_ == GameMode::Town) {
+                        add_field(static_cast<int>(v.x1), static_cast<int>(v.y1), 3, 5, -1, 0); // scorch mark
+                    }
                     ActiveVfx b;
                     b.x0 = b.x1 = v.x1; b.y0 = b.y1 = v.y1;
                     b.row = v.burst_row;
@@ -1978,7 +2233,7 @@ void Engine::render_title() {
     SDL_RenderDrawRect(renderer_, &banner);
 
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ Engine (Milestone 5)  —  Enter: Load Save  |  T: Town  |  Esc: Quit",
+                      "Exile III C++ Engine (Milestone 6)  —  Enter: Load Save  |  T: Town  |  Esc: Quit",
                       48, 396, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -1989,7 +2244,7 @@ void Engine::render_title() {
     }
     assets_.draw_text(renderer_, assets_.font_small(), slots.str(), 48, 424, {220, 220, 225, 255});
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Tactical combat (B), camping (R), encounters, shops/inns, and Character Sheet (X).",
+                      "Preset town loot, toolbar, level-up, status badges, persistent fields & new spells.",
                       48, 446, {175, 180, 190, 255});
 }
 
@@ -2258,7 +2513,13 @@ void Engine::render_vfx() {
         const int sx = kViewX + static_cast<int>((mx - cx + 4.0) * Assets::kTileW) + 5;
         const int sy = kViewY + static_cast<int>((my - cy + 4.0) * Assets::kTileH) + 9;
         const int col = v.is_burst ? static_cast<int>(t * 7.9) : v.dir;
-        assets_.draw_missile(renderer_, v.row, col, sx, sy);
+        if (v.is_burst && v.row >= 13 && v.row <= 15) {
+            const int fx = kViewX + static_cast<int>((mx - cx + 4.0) * Assets::kTileW);
+            const int fy = kViewY + static_cast<int>((my - cy + 4.0) * Assets::kTileH);
+            assets_.draw_field(renderer_, v.row - 9, col, fx, fy);
+        } else {
+            assets_.draw_missile(renderer_, v.row, col, sx, sy);
+        }
     }
 }
 
@@ -2341,6 +2602,23 @@ void Engine::render_stat_panel() {
         }
         assets_.draw_text(renderer_, assets_.font_tiny(),
                           std::to_string(i + 1) + ". " + pc.name, kStatX + 6, row_y, i == selected_pc_ ? blue : black);
+        if (pc.cur_health > 0) {
+            int bx = kStatX + 128;
+            if (pc.status[1] > 0 || bless_turns_ > 0) {
+                assets_.draw_text(renderer_, assets_.font_tiny(), "B", bx, row_y, {175, 125, 0, 255});
+                bx += 10;
+            }
+            if (pc.status[3] > 0 || haste_turns_ > 0) {
+                assets_.draw_text(renderer_, assets_.font_tiny(), "H", bx, row_y, {0, 125, 165, 255});
+                bx += 10;
+            } else if (pc.status[3] < 0) {
+                assets_.draw_text(renderer_, assets_.font_tiny(), "S", bx, row_y, {145, 20, 145, 255});
+                bx += 10;
+            }
+            if (pc.status[2] > 0) {
+                assets_.draw_text(renderer_, assets_.font_tiny(), "P", bx, row_y, {20, 130, 35, 255});
+            }
+        }
         assets_.draw_text(renderer_, assets_.font_tiny(),
                           std::to_string(pc.cur_health) + "/" + std::to_string(pc.max_health),
                           kStatX + 178, row_y, (pc.cur_health * 2 < pc.max_health) ? red : black);
@@ -2438,8 +2716,17 @@ void Engine::render_world() {
         }
     }
 
-    // Draw visible ground items in town
+    // Draw visible persistent fields & ground items in town
     if (mode_ == GameMode::Town) {
+        for (const auto& f : fields_) {
+            const int vx = f.x - cx + 4;
+            const int vy = f.y - cy + 4;
+            if (vx < 0 || vx >= kViewTiles || vy < 0 || vy >= kViewTiles) continue;
+            if (!is_tile_visible(f.x, f.y)) continue;
+            assets_.draw_field(renderer_, f.row, f.col,
+                               kViewX + vx * Assets::kTileW,
+                               kViewY + vy * Assets::kTileH);
+        }
         for (const auto& it : town_items_) {
             const int vx = static_cast<int>(it.x) - cx + 4;
             const int vy = static_cast<int>(it.y) - cy + 4;
@@ -2455,7 +2742,7 @@ void Engine::render_world() {
             const int base_pic = tables_.monster_pic(c.species);
             const int w = tables_.monster_width(c.species);
             const int h = tables_.monster_height(c.species);
-            const bool face_left = (c.x > town_x_);
+            const bool face_left = (c.x > cx);
             for (int my = 0; my < h; ++my) {
                 for (int mx = 0; mx < w; ++mx) {
                     const int tx = c.x + mx, ty = c.y + my;
@@ -2515,13 +2802,16 @@ void Engine::render_world() {
 
     render_stat_panel();
 
-    SDL_Rect ibox{11, 392, 316, 78};
+    const int bar_row = (mode_ == GameMode::Outdoors) ? 0 : (combat_mode_ ? 1 : 2);
+    assets_.draw_button_bar(renderer_, bar_row, 12, 389);
+
+    SDL_Rect ibox{11, 430, 316, 42};
     SDL_SetRenderDrawColor(renderer_, 20, 20, 26, 255);
     SDL_RenderFillRect(renderer_, &ibox);
     SDL_SetRenderDrawColor(renderer_, 140, 125, 90, 255);
     SDL_RenderDrawRect(renderer_, &ibox);
 
-    SDL_Rect iclip{14, 394, 310, 74};
+    SDL_Rect iclip{14, 432, 310, 38};
     SDL_RenderSetClipRect(renderer_, &iclip);
     const SDL_Color gold{235, 210, 145, 255};
     const SDL_Color white{225, 225, 225, 255};
@@ -2534,7 +2824,7 @@ void Engine::render_world() {
         pos_str = "Outdoors (" + std::to_string(out_x_) + "," + std::to_string(out_y_) + ")";
     } else {
         const auto* t = world_.town(town_id_);
-        pos_str = town_name(town_id_) + " (" + std::to_string(town_x_) + "," + std::to_string(town_y_) + ") " +
+        pos_str = town_name(town_id_) + " (" + std::to_string(active_x()) + "," + std::to_string(active_y()) + ") " +
                   (t && t->lighting_type > 0 ? "[L=" + std::to_string(light_level_) + "]" : "[Lit]");
     }
     if (combat_mode_) {
@@ -2543,7 +2833,7 @@ void Engine::render_world() {
     if (bless_turns_ > 0) pos_str += " [BL]";
     if (haste_turns_ > 0) pos_str += " [HS]";
     if (noclip_) pos_str += " [NC]";
-    assets_.draw_text(renderer_, assets_.font_tiny(), pos_str, 18, 398, gold);
+    assets_.draw_text(renderer_, assets_.font_tiny(), pos_str, 18, 434, gold);
 
     std::string hover_str = "Look: " + terrain_name(current_tile(htx, hty));
     if (const auto* m = monster_at(htx, hty)) {
@@ -2555,13 +2845,7 @@ void Engine::render_world() {
             hover_str += " -> " + town_name(*dest);
         }
     }
-    assets_.draw_text(renderer_, assets_.font_tiny(), hover_str, 18, 415, white);
-    assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "B:Combat  R:Camp  X:Stats  P:Spell  G:Get",
-                      18, 434, dim);
-    assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "T:Talk  O:Door  Space:Shoot  F2:Save  F9:Load",
-                      18, 450, dim);
+    assets_.draw_text(renderer_, assets_.font_tiny(), hover_str, 18, 450, white);
     SDL_RenderSetClipRect(renderer_, nullptr);
 
     SDL_Rect rbox{kStatX, 414, 271, 56};
