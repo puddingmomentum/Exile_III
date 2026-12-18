@@ -16,6 +16,17 @@ struct OutdoorExit {
     bool valid = false;
 };
 
+struct OutdoorWanderingGroup {
+    std::array<uint8_t, 7> monst{};
+    std::array<uint8_t, 3> friendly{};
+    uint8_t lead_species() const {
+        for (uint8_t m : monst) {
+            if (m > 0 && m < 200) return m;
+        }
+        return 0;
+    }
+};
+
 struct OutdoorSector {
     static constexpr int kSize = 48;
     static constexpr int kGridWidth = 9;
@@ -29,6 +40,9 @@ struct OutdoorSector {
     std::array<std::pair<uint8_t, uint8_t>, 18> special_locs{};
     std::array<uint8_t, 18> special_ids{};
     std::array<OutdoorExit, 8> exits{};
+    std::array<std::pair<uint8_t, uint8_t>, 8> sign_locs{};
+    std::array<OutdoorWanderingGroup, 4> wandering{};
+    std::array<std::pair<uint8_t, uint8_t>, 4> wandering_locs{};
     std::array<std::string, 8> area_desc;
     std::string name;
 
@@ -139,6 +153,8 @@ struct PcItem {
     std::string full_name;
     std::string short_name;
     bool equipped = false;
+    bool contained = false;
+    bool property = false;
     std::array<uint8_t, 63> raw{}; // exact 63-byte item_record_type for lossless write-back
 };
 
@@ -161,6 +177,38 @@ struct PcRecord {
     std::vector<PcItem> items;
 };
 
+struct VehicleRecord {
+    uint8_t loc_x = 0;
+    uint8_t loc_y = 0;
+    uint8_t in_sec_x = 0;
+    uint8_t in_sec_y = 0;
+    uint8_t sec_x = 0;
+    uint8_t sec_y = 0;
+    int16_t which_town = 200; // 200 = outdoors, <200 = town id
+    uint8_t exists = 0;
+    uint8_t property = 0;
+
+    int world_x() const { return static_cast<int>(sec_x) * OutdoorSector::kSize + static_cast<int>(in_sec_x); }
+    int world_y() const { return static_cast<int>(sec_y) * OutdoorSector::kSize + static_cast<int>(in_sec_y); }
+};
+
+struct OutdoorCreature {
+    uint8_t exists = 0;
+    int16_t direction = 0;
+    std::array<uint8_t, 7> monst{};
+    std::array<uint8_t, 3> friendly{};
+    int world_x = 0;
+    int world_y = 0;
+    std::array<uint8_t, 24> raw_what{};
+
+    uint8_t lead_species() const {
+        for (uint8_t m : monst) {
+            if (m > 0 && m < 200) return m;
+        }
+        return 0;
+    }
+};
+
 struct SaveGame {
     static constexpr size_t kExpectedBytes = 210745;
     static constexpr uint16_t kFlagInTown = 0x053e;
@@ -180,6 +228,13 @@ struct SaveGame {
     uint8_t out_c_y = 0;
     uint8_t p_loc_x = 0;
     uint8_t p_loc_y = 0;
+
+    std::array<uint8_t, 300 * 10> stuff_done{}; // party + 0x84
+    std::array<VehicleRecord, 30> boats{};      // party + 0x12ea
+    int16_t in_boat = 0;                        // party + 0x6a66 (0 = none)
+    std::array<VehicleRecord, 30> horses{};     // party + 0x6a68
+    int16_t in_horse = 0;                       // party + 0x6b94 (0 = none)
+    std::array<OutdoorCreature, 10> out_creatures{}; // party + 0x6b96 (31B each)
 
     int16_t town_num = 0;
     uint8_t town_x = 0;

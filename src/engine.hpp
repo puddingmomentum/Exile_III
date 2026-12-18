@@ -6,6 +6,7 @@
 
 #include <SDL.h>
 
+#include <functional>
 #include <random>
 #include <string>
 #include <unordered_set>
@@ -41,6 +42,26 @@ struct PopupState {
     bool active = false;
     std::string title;
     std::string body;
+    std::string yes_label;
+    std::string no_label;
+    std::function<void(bool)> on_choice;
+};
+
+struct ContainerState {
+    bool active = false;
+    int x = 0;
+    int y = 0;
+    std::string title;
+    std::vector<size_t> item_indices;
+    std::vector<SDL_Rect> hit_rects;
+};
+
+struct OutdoorEncounterState {
+    bool active = false;
+    int group_idx = -1;
+    int return_x = 0;
+    int return_y = 0;
+    std::string title;
 };
 
 struct ShopState {
@@ -160,6 +181,25 @@ private:
     bool try_bump_terrain(int x, int y);
     void operate_nearby_door_or_lever();
     void show_popup(const std::string& title, const std::string& body);
+    void show_choice_popup(const std::string& title, const std::string& body,
+                           const std::string& yes_label, const std::string& no_label,
+                           std::function<void(bool)> on_choice);
+    void open_container(int x, int y);
+    void take_container_item(size_t list_pos);
+    void take_all_container_items();
+    bool try_pick_lock(uint8_t& tile);
+    void search_nearby();
+    uint8_t sdf(int row, int col) const;
+    void set_sdf(int row, int col, uint8_t val);
+    void run_town_special(int town_id, int spec_id);
+    void run_outdoor_special(int gx, int gy, int spec_id);
+    int town_dim() const;
+    void start_outdoor_encounter(int group_idx);
+    void end_outdoor_encounter(bool victory);
+    void step_outdoor_creatures();
+    bool try_board_vehicle(int x, int y);
+    void dismount_vehicle();
+    bool has_live_hostiles() const;
     void start_talk(const TownCreature& npc);
     void try_talk_nearby();
     void activate_talk_topic(const TalkTopic& tp);
@@ -222,6 +262,7 @@ private:
     void render_minimap();
     void render_talk_panel();
     void render_popup_panel();
+    void render_container_panel();
     void render_spellbook_panel();
     void render_shop_panel();
     void render_charsheet_panel();
@@ -274,11 +315,20 @@ private:
 
     TalkState talk_;
     PopupState popup_;
+    ContainerState container_;
     SpellBookState spells_;
     ShopState shop_;
     CharSheetState charsheet_;
     bool combat_mode_ = false;
     std::array<CombatPc, 6> combat_pcs_{};
+    std::array<uint8_t, 300 * 10> stuff_done_{};
+    std::array<VehicleRecord, 30> boats_{};
+    int16_t in_boat_ = 0;
+    std::array<VehicleRecord, 30> horses_{};
+    int16_t in_horse_ = 0;
+    std::array<OutdoorCreature, 10> out_creatures_{};
+    int out_steps_ = 0;
+    OutdoorEncounterState encounter_;
     std::unordered_set<uint32_t> triggered_specials_;
     std::vector<ActiveVfx> vfx_;
     uint32_t now_ms_ = 0;

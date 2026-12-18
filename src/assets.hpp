@@ -53,6 +53,8 @@ public:
     void draw_missile(SDL_Renderer* renderer, int row, int col, int dx, int dy) const;
     void draw_button_bar(SDL_Renderer* renderer, int mode_row, int dx, int dy) const;
     void draw_field(SDL_Renderer* renderer, int row, int col, int dx, int dy) const;
+    void draw_boat(SDL_Renderer* renderer, int frame, int dx, int dy) const;
+    void draw_horse(SDL_Renderer* renderer, bool mounted, bool facing_left, int dx, int dy) const;
     void draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                    int x, int y, SDL_Color color) const;
     void draw_wrapped_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
@@ -76,6 +78,7 @@ private:
     SDL_Texture* missiles_ = nullptr;
     SDL_Texture* buttons_ = nullptr;
     SDL_Texture* fields_ = nullptr;
+    SDL_Texture* mixed_ = nullptr;
 
     TTF_Font* font_tiny_ = nullptr;
     TTF_Font* font_small_ = nullptr;
