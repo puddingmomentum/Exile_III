@@ -66,6 +66,15 @@ struct ActiveVfx {
     bool is_burst = false;
     uint32_t start_ms = 0;
     uint32_t duration_ms = 220;
+
+    // Optional deferred impact applied when projectile reaches target
+    int attacker_idx = -1;
+    int target_idx = -1;
+    int damage = 0;
+    bool is_miss = false;
+    int impact_sfx = -1;
+    std::string verb;
+    std::string miss_msg;
 };
 
 struct Config {
@@ -132,7 +141,12 @@ private:
     void init_creature_hp();
 
     void spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst_row, uint32_t ms = 220);
+    void spawn_attack_projectile(int attacker_idx, int target_idx, int row, int burst_row,
+                                 int damage, bool is_miss, int impact_sfx,
+                                 const std::string& verb, const std::string& miss_msg = "",
+                                 uint32_t ms = 220);
     void spawn_burst(int x, int y, int row, uint32_t ms = 200);
+    int creature_index(const TownCreature* ptr) const;
     static int direction_index(int dx, int dy);
 
     bool can_see(int x0, int y0, int x1, int y1) const;

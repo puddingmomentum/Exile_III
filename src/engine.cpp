@@ -439,6 +439,14 @@ int Engine::direction_index(int dx, int dy) {
     return 7;                        // NW
 }
 
+int Engine::creature_index(const TownCreature* ptr) const {
+    if (!ptr || active_creatures_.empty()) return -1;
+    const auto base = active_creatures_.data();
+    const ptrdiff_t diff = ptr - base;
+    if (diff < 0 || static_cast<size_t>(diff) >= active_creatures_.size()) return -1;
+    return static_cast<int>(diff);
+}
+
 void Engine::spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst_row, uint32_t ms) {
     ActiveVfx v;
     v.x0 = x0; v.y0 = y0; v.x1 = x1; v.y1 = y1;
@@ -448,6 +456,31 @@ void Engine::spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst
     v.is_burst = false;
     v.start_ms = now_ms_;
     v.duration_ms = ms;
+    vfx_.push_back(v);
+}
+
+void Engine::spawn_attack_projectile(int attacker_idx, int target_idx, int row, int burst_row,
+                                     int damage, bool is_miss, int impact_sfx,
+                                     const std::string& verb, const std::string& miss_msg,
+                                     uint32_t ms) {
+    if (target_idx < 0 || static_cast<size_t>(target_idx) >= active_creatures_.size()) return;
+    const auto& tgt = active_creatures_[static_cast<size_t>(target_idx)];
+    ActiveVfx v;
+    v.x0 = town_x_; v.y0 = town_y_;
+    v.x1 = tgt.x;   v.y1 = tgt.y;
+    v.row = row;
+    v.dir = direction_index(tgt.x - town_x_, tgt.y - town_y_);
+    v.burst_row = burst_row;
+    v.is_burst = false;
+    v.start_ms = now_ms_;
+    v.duration_ms = ms;
+    v.attacker_idx = attacker_idx;
+    v.target_idx = target_idx;
+    v.damage = damage;
+    v.is_miss = is_miss;
+    v.impact_sfx = impact_sfx;
+    v.verb = verb;
+    v.miss_msg = miss_msg;
     vfx_.push_back(v);
 }
 
@@ -767,8 +800,13 @@ TownCreature* Engine::find_nearest_visible_hostile(int max_range) {
     if (mode_ != GameMode::Town) return nullptr;
     TownCreature* best = nullptr;
     int best_d = 999;
-    for (auto& c : active_creatures_) {
+    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
+        auto& c = active_creatures_[ci];
         if (!c.active || c.species == 0 || c.attitude != 1) continue;
+        const bool doomed = std::any_of(vfx_.begin(), vfx_.end(), [&](const ActiveVfx& v) {
+            return !v.is_burst && v.target_idx == static_cast<int>(ci) && !v.is_miss && v.damage >= c.hp;
+        });
+        if (doomed) continue;
         const int d = std::max(std::abs(c.x - town_x_), std::abs(c.y - town_y_));
         if (d <= max_range && d < best_d && is_tile_visible(c.x, c.y)) {
             best = &c;
@@ -823,9 +861,11 @@ void Engine::cast_spell(const SpellDef& sp) {
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int dmg = (sp.id == 1) ? (6 + static_cast<int>(rng_() % 7) + skill)
                                          : (12 + static_cast<int>(rng_() % 13) + skill * 2);
-            spawn_projectile(town_x_, town_y_, tgt->x, tgt->y, sp.id == 1 ? 6 : 2, sp.id == 1 ? 14 : 13);
-            if (sfx_enabled_) assets_.play_sound(sp.id == 1 ? 11 : 12);
-            deal_damage_to_monster(pc, *tgt, dmg, sp.id == 1 ? "zaps" : "burns");
+            if (sfx_enabled_) assets_.play_sound(2);
+            spawn_attack_projectile(selected_pc_, creature_index(tgt),
+                                    sp.id == 1 ? 6 : 2, sp.id == 1 ? 14 : 13,
+                                    dmg, false, sp.id == 1 ? 11 : 12,
+                                    sp.id == 1 ? "zaps" : "burns");
         } else if (sp.id == 2) { // Minor Haste
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             haste_turns_ += 6;
@@ -892,9 +932,9 @@ void Engine::cast_spell(const SpellDef& sp) {
             if (!tgt) { log("No visible hostile target."); return; }
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int dmg = 10 + static_cast<int>(rng_() % 11) + skill * 2;
-            spawn_projectile(town_x_, town_y_, tgt->x, tgt->y, 8, 15);
-            if (sfx_enabled_) assets_.play_sound(11);
-            deal_damage_to_monster(pc, *tgt, dmg, "smites");
+            if (sfx_enabled_) assets_.play_sound(2);
+            spawn_attack_projectile(selected_pc_, creature_index(tgt),
+                                    8, 15, dmg, false, 11, "smites");
         } else if (sp.id == 91) { // Heal All
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int amt = 12 + static_cast<int>(rng_() % 11) + skill * 2;
@@ -930,23 +970,30 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
     }
 
     auto& pc = party_pcs_[static_cast<size_t>(attacker)];
-    if (ranged) {
-        spawn_projectile(town_x_, town_y_, m.x, m.y, 3, -1);
-    }
-
     const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
     const int target = 8 + tables_.monster_arm(m.species) / 3;
-    if (roll < target) {
+    const bool missed = (roll < target);
+
+    if (ranged) {
+        if (sfx_enabled_) assets_.play_sound(2);
+        const int base = 4 + pc.skills[7] + pc.level;
+        const int dmg = std::max(1, base + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
+        spawn_attack_projectile(attacker, creature_index(&m), 3, missed ? -1 : 13,
+                                missed ? 0 : dmg, missed, missed ? 2 : 3,
+                                "shoots", pc.name + " misses " + monster_name(m.species) + ".");
+        return;
+    }
+
+    if (missed) {
         if (sfx_enabled_) assets_.play_sound(2);
         log(pc.name + " misses " + monster_name(m.species) + ".");
         return;
     }
 
-    const int base = ranged ? (4 + pc.skills[7] + pc.level) : pc_weapon_damage(pc);
-    const int dmg = std::max(1, base + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
+    const int dmg = std::max(1, pc_weapon_damage(pc) + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
     if (sfx_enabled_) assets_.play_sound(3);
     spawn_burst(m.x, m.y, 13, 140);
-    deal_damage_to_monster(pc, m, dmg, ranged ? "shoots" : "hits");
+    deal_damage_to_monster(pc, m, dmg, "hits");
 }
 
 void Engine::fire_ranged_at_nearest() {
@@ -964,8 +1011,13 @@ void Engine::step_monsters() {
     const auto* t = world_.town(town_id_);
     if (!t) return;
 
-    for (auto& c : active_creatures_) {
+    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
+        auto& c = active_creatures_[ci];
         if (!c.active || c.species == 0 || c.attitude != 1) continue;
+        const bool doomed = std::any_of(vfx_.begin(), vfx_.end(), [&](const ActiveVfx& v) {
+            return !v.is_burst && v.target_idx == static_cast<int>(ci) && !v.is_miss && v.damage >= c.hp;
+        });
+        if (doomed) continue;
         const int dx = town_x_ - static_cast<int>(c.x);
         const int dy = town_y_ - static_cast<int>(c.y);
         const int dist = std::max(std::abs(dx), std::abs(dy));
@@ -1368,18 +1420,40 @@ void Engine::update(uint32_t ticks_ms) {
     now_ms_ = ticks_ms;
     anim_frame_ = static_cast<int>((ticks_ms / 250) & 3);
 
-    // Advance & expire VFX
+    // Advance & expire VFX; apply deferred projectile impacts right on arrival
     std::vector<ActiveVfx> next_bursts;
-    vfx_.erase(std::remove_if(vfx_.begin(), vfx_.end(), [&](const ActiveVfx& v) {
+    vfx_.erase(std::remove_if(vfx_.begin(), vfx_.end(), [&](ActiveVfx& v) {
+        // Track moving target slightly so projectiles land cleanly on their sprite
+        if (!v.is_burst && v.target_idx >= 0 && static_cast<size_t>(v.target_idx) < active_creatures_.size()) {
+            const auto& tgt = active_creatures_[static_cast<size_t>(v.target_idx)];
+            if (tgt.active) {
+                v.x1 = tgt.x;
+                v.y1 = tgt.y;
+            }
+        }
         if (ticks_ms >= v.start_ms + v.duration_ms) {
-            if (!v.is_burst && v.burst_row >= 0) {
-                ActiveVfx b;
-                b.x0 = b.x1 = v.x1; b.y0 = b.y1 = v.y1;
-                b.row = v.burst_row;
-                b.is_burst = true;
-                b.start_ms = ticks_ms;
-                b.duration_ms = 180;
-                next_bursts.push_back(b);
+            if (!v.is_burst) {
+                if (v.target_idx >= 0 && static_cast<size_t>(v.target_idx) < active_creatures_.size()) {
+                    auto& tgt = active_creatures_[static_cast<size_t>(v.target_idx)];
+                    if (tgt.active) {
+                        if (v.is_miss) {
+                            if (sfx_enabled_ && v.impact_sfx >= 0) assets_.play_sound(static_cast<uint16_t>(v.impact_sfx));
+                            if (!v.miss_msg.empty()) log(v.miss_msg);
+                        } else if (v.attacker_idx >= 0 && v.attacker_idx < 6) {
+                            if (sfx_enabled_ && v.impact_sfx >= 0) assets_.play_sound(static_cast<uint16_t>(v.impact_sfx));
+                            deal_damage_to_monster(party_pcs_[static_cast<size_t>(v.attacker_idx)], tgt, v.damage, v.verb);
+                        }
+                    }
+                }
+                if (v.burst_row >= 0) {
+                    ActiveVfx b;
+                    b.x0 = b.x1 = v.x1; b.y0 = b.y1 = v.y1;
+                    b.row = v.burst_row;
+                    b.is_burst = true;
+                    b.start_ms = ticks_ms;
+                    b.duration_ms = 180;
+                    next_bursts.push_back(b);
+                }
             }
             return true;
         }
