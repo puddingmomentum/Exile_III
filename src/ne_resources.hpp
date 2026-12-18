@@ -16,6 +16,20 @@ struct NeResourceEntry {
     uint32_t size = 0;
 };
 
+struct MasterItem {
+    int16_t variety = 0;
+    uint8_t item_level = 0;
+    int8_t bonus = 0;
+    int8_t protection = 0;
+    uint8_t charges = 0;
+    uint8_t graphic_num = 0;
+    uint8_t ability = 0;
+    uint16_t value = 0;
+    std::string full_name;
+    std::string short_name;
+    std::array<uint8_t, 59> raw59{};
+};
+
 struct GameTables {
     std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0
     std::array<uint8_t, 256> terrain_blocked{};  // Data48 (seg 48) + 0x1c7e
@@ -27,7 +41,11 @@ struct GameTables {
     std::array<uint16_t, 200> monst_health{};    // Data39 (seg 39) + 0x00c8
     std::array<uint8_t, 200> monst_armor{};      // Data39 (seg 39) + 0x0258
     std::array<uint8_t, 200> monst_skill{};      // Data39 (seg 39) + 0x0320
+    std::array<uint16_t, 200> monst_a1{};        // Data39 (seg 39) + 1200 (100*dice+sides)
+    std::array<uint16_t, 200> monst_a2{};        // Data39 (seg 39) + 1600
+    std::array<uint16_t, 200> monst_a3{};        // Data39 (seg 39) + 2000
     std::array<uint8_t, 200> monst_speed{};      // Data39 (seg 39) + 0x0af0
+    std::vector<MasterItem> master_items;        // Data38 (seg 38): 415 x 59 bytes
 
     // Exact Exile III locutils.c rules (Code17.c: FUN_1080_14f9, FUN_1080_1529, FUN_1080_15a1)
     bool is_impassable(uint8_t tile) const { return terrain_blocked[tile] >= 3; }

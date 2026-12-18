@@ -85,6 +85,17 @@ int Town::find_sign_index(int x, int y) const {
     return -1;
 }
 
+int Town::find_special_id(int x, int y) const {
+    for (size_t i = 0; i < special_locs.size(); ++i) {
+        if ((special_locs[i].first != 0 || special_locs[i].second != 0) &&
+            special_locs[i].first == x && special_locs[i].second == y &&
+            special_ids[i] != 255) {
+            return static_cast<int>(special_ids[i]);
+        }
+    }
+    return -1;
+}
+
 bool WorldData::load_outdoors(const std::filesystem::path& path, std::string& error) {
     sectors_.clear();
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -112,6 +123,12 @@ bool WorldData::load_outdoors(const std::filesystem::path& path, std::string& er
             s.grid_x = gx;
             s.grid_y = gy;
             std::memcpy(s.terrain.data(), rec, s.terrain.size());
+
+            // special_locs[18] @ 2304, special_ids[18] @ 2340
+            for (size_t i = 0; i < 18; ++i) {
+                s.special_locs[i] = {rec[2304 + i * 2], rec[2304 + i * 2 + 1]};
+                s.special_ids[i] = rec[2340 + i];
+            }
 
             // exit_locs[8] @ 2358 (16 bytes), exit_dests[8] @ 2374 (8 bytes)
             for (size_t i = 0; i < 8; ++i) {
@@ -175,6 +192,10 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
         t.size = dim;
 
         // Town header fields (big-endian int16s in TOWN.DAT, flipped on load in Code9.c)
+        for (int s = 0; s < 40; ++s) {
+            t.special_locs[static_cast<size_t>(s)] = {rec[0x1c + s * 2], rec[0x1c + s * 2 + 1]};
+            t.special_ids[static_cast<size_t>(s)] = rec[0x6c + s];
+        }
         for (int s = 0; s < 12; ++s) {
             t.sign_locs[static_cast<size_t>(s)] = {rec[0x94 + s * 2], rec[0x94 + s * 2 + 1]};
         }
@@ -448,6 +469,9 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
             pc[j] = static_cast<uint8_t>(raw[base + j] ^ 0x6b);
         }
         const auto& src = sg.pcs[i];
+        for (size_t s = 0; s < 19; ++s) {
+            write_le16(pc.data() + 22 + s * 2, static_cast<uint16_t>(src.skills[s]));
+        }
         write_le16(pc.data() + 82, static_cast<uint16_t>(src.max_health));
         write_le16(pc.data() + 84, static_cast<uint16_t>(src.cur_health));
         write_le16(pc.data() + 86, static_cast<uint16_t>(src.max_sp));

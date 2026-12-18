@@ -8,6 +8,7 @@
 
 #include <random>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace e3 {
@@ -21,6 +22,8 @@ enum class GameMode {
 struct TalkTopic {
     std::string keyword;
     std::string response;
+    int node_type = 0; // 0=text, 3=inn, 5=armor, 6=sell_armor, 7=weap, 8=sell_weap, 9=train, 10=drink, 11=food, 12=tools
+    int extra1 = 0;    // gold cost / tier
     SDL_Rect hit_rect{};
 };
 
@@ -38,6 +41,28 @@ struct PopupState {
     bool active = false;
     std::string title;
     std::string body;
+};
+
+struct ShopState {
+    bool active = false;
+    bool selling = false;
+    std::string title;
+    std::vector<PcItem> stock; // real items from Data38 (buy) or pointer indices (sell)
+    std::vector<SDL_Rect> hit_rects;
+    int scroll = 0;
+};
+
+struct CharSheetState {
+    bool active = false;
+    std::array<SDL_Rect, 19> plus_rects{};
+};
+
+struct CombatPc {
+    int x = 0;
+    int y = 0;
+    int ap = 0;
+    bool facing_left = false;
+    bool placed = false;
 };
 
 struct SpellDef {
@@ -85,6 +110,9 @@ struct Config {
     bool open_adjacent_talk = false;
     bool open_spellbook = false;
     bool open_sign_demo = false;
+    bool open_combat = false;
+    bool open_charsheet = false;
+    bool open_shop_demo = false;
     bool headless_check = false;
     int start_town = -1;
     int start_out_x = 428;
@@ -125,6 +153,21 @@ private:
     void show_popup(const std::string& title, const std::string& body);
     void start_talk(const TownCreature& npc);
     void try_talk_nearby();
+    void activate_talk_topic(const TalkTopic& tp);
+    void open_shop(int node_type, const std::string& title);
+    void buy_shop_item(size_t idx);
+    void sell_pc_item(size_t idx);
+    PcItem make_pc_item(const MasterItem& mi) const;
+
+    void toggle_combat_mode();
+    void consume_ap(int cost);
+    void next_combat_pc();
+    void rest_and_camp();
+    void check_special_encounter(int x, int y);
+    int pc_at_combat(int x, int y) const;
+    int active_x() const;
+    int active_y() const;
+    int roll_monster_damage(uint8_t species);
 
     void use_or_equip_item(size_t item_idx);
     void drop_item(size_t item_idx);
@@ -163,6 +206,8 @@ private:
     void render_talk_panel();
     void render_popup_panel();
     void render_spellbook_panel();
+    void render_shop_panel();
+    void render_charsheet_panel();
     void render_vfx();
 
     uint8_t current_tile(int x, int y) const;
@@ -212,6 +257,11 @@ private:
     TalkState talk_;
     PopupState popup_;
     SpellBookState spells_;
+    ShopState shop_;
+    CharSheetState charsheet_;
+    bool combat_mode_ = false;
+    std::array<CombatPc, 6> combat_pcs_{};
+    std::unordered_set<uint32_t> triggered_specials_;
     std::vector<ActiveVfx> vfx_;
     uint32_t now_ms_ = 0;
     std::mt19937 rng_{1997};

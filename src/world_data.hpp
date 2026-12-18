@@ -26,6 +26,8 @@ struct OutdoorSector {
     int grid_x = 0;
     int grid_y = 0;
     std::array<uint8_t, kSize * kSize> terrain{}; // indexed as x * kSize + y
+    std::array<std::pair<uint8_t, uint8_t>, 18> special_locs{};
+    std::array<uint8_t, 18> special_ids{};
     std::array<OutdoorExit, 8> exits{};
     std::array<std::string, 8> area_desc;
     std::string name;
@@ -33,6 +35,15 @@ struct OutdoorSector {
     uint8_t tile_at(int x, int y) const {
         if (x < 0 || x >= kSize || y < 0 || y >= kSize) return 0;
         return terrain[static_cast<size_t>(x * kSize + y)];
+    }
+    int find_special_id(int x, int y) const {
+        for (size_t i = 0; i < 18; ++i) {
+            if ((special_locs[i].first != 0 || special_locs[i].second != 0) &&
+                special_locs[i].first == x && special_locs[i].second == y) {
+                return static_cast<int>(special_ids[i]);
+            }
+        }
+        return -1;
     }
 };
 
@@ -67,7 +78,9 @@ struct Town {
     int id = 0;
     int size = 64; // 64, 48, or 32
     int16_t lighting_type = 0; // 0 = lit, >0 = dark
-    std::array<std::pair<uint8_t, uint8_t>, 12> sign_locs{}; // @ 0x094 in TOWN.DAT header
+    std::array<std::pair<uint8_t, uint8_t>, 40> special_locs{}; // @ 0x1c in TOWN.DAT header
+    std::array<uint8_t, 40> special_ids{};                      // @ 0x6c in TOWN.DAT header
+    std::array<std::pair<uint8_t, uint8_t>, 12> sign_locs{};    // @ 0x94 in TOWN.DAT header
     std::array<std::pair<uint8_t, uint8_t>, 4> start_locs{}; // N, E, S, W
     TownRect in_town_rect{};
     std::vector<uint8_t> terrain; // size * size, indexed as x * size + y
@@ -97,6 +110,7 @@ struct Town {
     std::string display_name() const;
     std::string room_name_at(int x, int y) const;
     int find_sign_index(int x, int y) const;
+    int find_special_id(int x, int y) const;
 };
 
 struct PcItem {

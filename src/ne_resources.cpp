@@ -182,10 +182,37 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     std::memcpy(tables.monst_level.data(), d39.data() + 0x0000, 200);
     for (size_t i = 0; i < 200; ++i) {
         tables.monst_health[i] = read_u16(d39.data() + 0x00c8 + i * 2);
+        tables.monst_a1[i] = read_u16(d39.data() + 1200 + i * 2);
+        tables.monst_a2[i] = read_u16(d39.data() + 1600 + i * 2);
+        tables.monst_a3[i] = read_u16(d39.data() + 2000 + i * 2);
     }
     std::memcpy(tables.monst_armor.data(), d39.data() + 0x0258, 200);
     std::memcpy(tables.monst_skill.data(), d39.data() + 0x0320, 200);
     std::memcpy(tables.monst_speed.data(), d39.data() + 0x0af0, 200);
+
+    // Data38 (seg 38): master item table (415 x 59 bytes)
+    auto d38 = read_segment(38);
+    tables.master_items.clear();
+    const size_t n_items = d38.size() / 59;
+    tables.master_items.reserve(n_items);
+    for (size_t i = 0; i < n_items; ++i) {
+        const uint8_t* ip = d38.data() + i * 59;
+        MasterItem mi;
+        mi.variety = read_i16(ip + 0);
+        mi.item_level = ip[2];
+        mi.bonus = static_cast<int8_t>(ip[4]);
+        mi.protection = static_cast<int8_t>(ip[5]);
+        mi.charges = ip[6];
+        mi.graphic_num = ip[9];
+        mi.ability = ip[10];
+        mi.value = read_u16(ip + 13);
+        size_t fl = 0; while (fl < 25 && ip[19 + fl] != 0) ++fl;
+        mi.full_name.assign(reinterpret_cast<const char*>(ip + 19), fl);
+        size_t sl = 0; while (sl < 15 && ip[44 + sl] != 0) ++sl;
+        mi.short_name.assign(reinterpret_cast<const char*>(ip + 44), sl);
+        std::memcpy(mi.raw59.data(), ip, 59);
+        tables.master_items.push_back(std::move(mi));
+    }
 
     auto d48 = read_segment(48); // Data48 (1178 / DGROUP): terrain_blocked[256] @ 0x1c7e, light_thresholds[6] @ 0x1d88
     if (d48.size() < 0x1d88 + 12) {
