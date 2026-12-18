@@ -205,7 +205,16 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
         for (int c = 0; c < num_creatures; ++c) {
             const uint8_t* cp = cr_ptr + c * 14;
             if (cp[0] != 0) {
-                t.creatures.push_back({cp[0], cp[1], cp[2], cp[3], cp[4], true});
+                TownCreature tc;
+                tc.species = cp[0];
+                tc.attitude = cp[1];
+                tc.x = cp[2];
+                tc.y = cp[3];
+                tc.mobile = cp[4];
+                tc.facial_pic = cp[7];
+                tc.personality = static_cast<uint16_t>((cp[12] << 8) | cp[13]);
+                tc.active = true;
+                t.creatures.push_back(tc);
             }
         }
 
@@ -245,6 +254,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
     out = SaveGame{};
     out.filename = path.filename().string();
     out.path = path;
+    out.raw_bytes = raw;
     out.flags[0] = read_le16(raw.data() + 0);
     out.flags[1] = read_le16(raw.data() + 2);
     out.flags[2] = read_le16(raw.data() + 4);
@@ -316,6 +326,9 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 tc.x = raw[mo + 5];
                 tc.y = raw[mo + 6];
                 tc.mobile = 1;
+                tc.save_slot = static_cast<int>(m);
+                tc.facial_pic = raw[mo + 0x55]; // m_start[7]
+                tc.personality = read_le16(raw.data() + mo + 0x5a); // m_start[12..13] LE in save
                 if (tc.species != 0) {
                     out.town_monsters.push_back(tc);
                 }
@@ -323,6 +336,100 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         }
     }
 
+    return true;
+}
+
+bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest_path, std::string& error) const {
+    if (sg.raw_bytes.size() < 0x113f7) {
+        error = "No base save buffer available (load a .SAV file first)";
+        return false;
+    }
+    std::vector<uint8_t> raw = sg.raw_bytes;
+
+    auto write_le16 = [](uint8_t* p, uint16_t v) {
+        p[0] = static_cast<uint8_t>(v & 0xff);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xff);
+    };
+    auto write_le32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v & 0xff);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xff);
+        p[2] = static_cast<uint8_t>((v >> 16) & 0xff);
+        p[3] = static_cast<uint8_t>((v >> 24) & 0xff);
+    };
+
+    constexpr size_t kPartyOff = 6;
+    constexpr size_t kPartyLen = 0x8525;
+    constexpr size_t kPcBase = kPartyOff + kPartyLen + 0x4000;
+    constexpr size_t kPcLen = 0x722;
+    constexpr size_t kCtBase = kPcBase + 6 * kPcLen + 0x2400;
+
+    write_le16(raw.data() + 0, sg.in_town ? SaveGame::kFlagInTown : SaveGame::kFlagOutdoors);
+
+    // Patch party_record_type (XOR 0x5c)
+    std::vector<uint8_t> party(kPartyLen);
+    for (size_t i = 0; i < kPartyLen; ++i) {
+        party[i] = static_cast<uint8_t>(raw[kPartyOff + i] ^ 0x5c);
+    }
+    write_le32(party.data() + 0, sg.age);
+    write_le32(party.data() + 4, sg.gold);
+    write_le32(party.data() + 8, sg.food);
+    write_le16(party.data() + 0x12e0, static_cast<uint16_t>(sg.light_level));
+    party[0x12e2] = sg.out_c_x;
+    party[0x12e3] = sg.out_c_y;
+    party[0x12e6] = sg.p_loc_x;
+    party[0x12e7] = sg.p_loc_y;
+    for (size_t i = 0; i < kPartyLen; ++i) {
+        raw[kPartyOff + i] = static_cast<uint8_t>(party[i] ^ 0x5c);
+    }
+
+    // Patch pc_record_type[6] (XOR 0x6b)
+    std::vector<uint8_t> pc(kPcLen);
+    for (size_t i = 0; i < 6; ++i) {
+        const size_t base = kPcBase + i * kPcLen;
+        for (size_t j = 0; j < kPcLen; ++j) {
+            pc[j] = static_cast<uint8_t>(raw[base + j] ^ 0x6b);
+        }
+        const auto& src = sg.pcs[i];
+        write_le16(pc.data() + 82, static_cast<uint16_t>(src.max_health));
+        write_le16(pc.data() + 84, static_cast<uint16_t>(src.cur_health));
+        write_le16(pc.data() + 86, static_cast<uint16_t>(src.max_sp));
+        write_le16(pc.data() + 88, static_cast<uint16_t>(src.cur_sp));
+        write_le16(pc.data() + 90, static_cast<uint16_t>(src.experience));
+        write_le16(pc.data() + 92, static_cast<uint16_t>(src.skill_pts));
+        write_le16(pc.data() + 94, static_cast<uint16_t>(src.level));
+        for (size_t j = 0; j < kPcLen; ++j) {
+            raw[base + j] = static_cast<uint8_t>(pc[j] ^ 0x6b);
+        }
+    }
+
+    // Patch current_town_type if saved in town
+    if (sg.in_town && raw.size() >= kCtBase + 0x29be) {
+        write_le16(raw.data() + kCtBase + 0, static_cast<uint16_t>(sg.town_num));
+        raw[kCtBase + 0x29bc] = sg.town_x;
+        raw[kCtBase + 0x29bd] = sg.town_y;
+        for (const auto& m : sg.town_monsters) {
+            if (m.save_slot >= 0 && m.save_slot < 60) {
+                const size_t mo = kCtBase + 0x1427 + static_cast<size_t>(m.save_slot) * 0x5c;
+                if (mo + 0x5c <= raw.size()) {
+                    write_le16(raw.data() + mo + 0, m.active ? 1 : 0);
+                    write_le16(raw.data() + mo + 2, m.attitude);
+                    raw[mo + 5] = m.x;
+                    raw[mo + 6] = m.y;
+                }
+            }
+        }
+    }
+
+    std::ofstream f(dest_path, std::ios::binary | std::ios::trunc);
+    if (!f) {
+        error = "Failed to open " + dest_path.string() + " for writing";
+        return false;
+    }
+    f.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+    if (!f) {
+        error = "Failed writing save file: " + dest_path.string();
+        return false;
+    }
     return true;
 }
 

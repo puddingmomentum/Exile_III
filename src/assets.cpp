@@ -19,7 +19,7 @@ void Assets::unload() {
     textures_.clear();
     ter_sheets_.fill(nullptr);
     monst_sheets_.fill(nullptr);
-    ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = nullptr;
+    ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = talk_port_ = nullptr;
 
     if (font_tiny_) { TTF_CloseFont(font_tiny_); font_tiny_ = nullptr; }
     if (font_small_) { TTF_CloseFont(font_small_); font_small_ = nullptr; }
@@ -68,6 +68,7 @@ bool Assets::load(SDL_Renderer* renderer, const std::filesystem::path& data_dir,
     stat_area_ = load_bmp(renderer, data_dir, "STATAREA.BMP");
     text_bar_ = load_bmp(renderer, data_dir, "TEXTBAR.BMP");
     pcs_ = load_bmp(renderer, data_dir, "PCS.BMP", true);
+    talk_port_ = load_bmp(renderer, data_dir, "TALKPORT.BMP");
 
     for (int i = 0; i < 9; ++i) {
         monst_sheets_[static_cast<size_t>(i)] =
@@ -170,10 +171,34 @@ void Assets::draw_monster_tile(SDL_Renderer* renderer, int pic_index, int dx, in
     SDL_RenderCopy(renderer, tex, &src, &dst);
 }
 
+void Assets::draw_talk_portrait(SDL_Renderer* renderer, int portrait_idx, int dx, int dy, int size) const {
+    if (!talk_port_) return;
+    const int idx = std::clamp(portrait_idx, 0, 58);
+    const int col = idx % 10;
+    const int row = idx / 10;
+    SDL_Rect src{col * 32, row * 32, 32, 32};
+    SDL_Rect dst{dx, dy, size, size};
+    SDL_RenderCopy(renderer, talk_port_, &src, &dst);
+}
+
 void Assets::draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                        int x, int y, SDL_Color color) const {
     if (!font || text.empty()) return;
     SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), color);
+    if (!surf) return;
+    SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
+    if (tex) {
+        SDL_Rect dst{x, y, surf->w, surf->h};
+        SDL_RenderCopy(renderer, tex, nullptr, &dst);
+        SDL_DestroyTexture(tex);
+    }
+    SDL_FreeSurface(surf);
+}
+
+void Assets::draw_wrapped_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
+                               int x, int y, int max_w, SDL_Color color) const {
+    if (!font || text.empty()) return;
+    SDL_Surface* surf = TTF_RenderUTF8_Blended_Wrapped(font, text.c_str(), color, static_cast<Uint32>(max_w));
     if (!surf) return;
     SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
     if (tex) {

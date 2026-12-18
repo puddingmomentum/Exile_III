@@ -45,10 +45,15 @@ struct TownRect {
 
 struct TownCreature {
     uint8_t species = 0;
-    uint8_t attitude = 0;
+    uint8_t attitude = 0; // 0 = friendly/docile, 1 = hostile, 2 = friendly
     uint8_t x = 0;
     uint8_t y = 0;
     uint8_t mobile = 0;
+    uint8_t facial_pic = 0;
+    uint16_t personality = 0;
+    int hp = 10;
+    int max_hp = 10;
+    int save_slot = -1; // index 0..59 in current_town_type if loaded from .SAV
     bool active = true;
 };
 
@@ -140,6 +145,7 @@ struct SaveGame {
     std::vector<TownCreature> town_monsters;
 
     std::array<PcRecord, 6> pcs{};
+    std::vector<uint8_t> raw_bytes; // Original binary for lossless 100%-compatible write-back
 
     int day() const { return static_cast<int>(age / 3700u) + 1; }
     int world_out_x() const { return static_cast<int>(out_c_x) * OutdoorSector::kSize + static_cast<int>(p_loc_x); }
@@ -151,6 +157,7 @@ public:
     bool load_outdoors(const std::filesystem::path& path, std::string& error);
     bool load_towns(const std::filesystem::path& path, std::string& error);
     bool load_save(const std::filesystem::path& path, SaveGame& out, std::string& error) const;
+    bool write_save(const SaveGame& sg, const std::filesystem::path& dest_path, std::string& error) const;
 
     const OutdoorSector* sector(int gx, int gy) const;
     const Town* town(int id) const;

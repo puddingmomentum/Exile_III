@@ -23,6 +23,11 @@ struct GameTables {
     std::array<uint8_t, 200> monst_pic{};        // Data39 (seg 39) + 0x1068
     std::array<uint8_t, 200> monst_x_width{};    // Data39 (seg 39) + 0x1130
     std::array<uint8_t, 200> monst_y_width{};    // Data39 (seg 39) + 0x11f8
+    std::array<uint8_t, 200> monst_level{};      // Data39 (seg 39) + 0x0000
+    std::array<uint16_t, 200> monst_health{};    // Data39 (seg 39) + 0x00c8
+    std::array<uint8_t, 200> monst_armor{};      // Data39 (seg 39) + 0x0258
+    std::array<uint8_t, 200> monst_skill{};      // Data39 (seg 39) + 0x0320
+    std::array<uint8_t, 200> monst_speed{};      // Data39 (seg 39) + 0x0af0
 
     // Exact Exile III locutils.c rules (Code17.c: FUN_1080_14f9, FUN_1080_1529, FUN_1080_15a1)
     bool is_impassable(uint8_t tile) const { return terrain_blocked[tile] >= 3; }
@@ -57,6 +62,19 @@ struct GameTables {
     int monster_height(uint8_t species) const {
         const uint8_t h = species < 200 ? monst_y_width[species] : 1;
         return h > 0 ? h : 1;
+    }
+    int monster_max_hp(uint8_t species) const {
+        const uint16_t hp = species < 200 ? monst_health[species] : 10;
+        return hp > 0 ? static_cast<int>(hp) : 10;
+    }
+    int monster_lvl(uint8_t species) const {
+        return species < 200 ? static_cast<int>(monst_level[species]) : 1;
+    }
+    int monster_arm(uint8_t species) const {
+        return species < 200 ? static_cast<int>(monst_armor[species]) : 0;
+    }
+    int monster_skl(uint8_t species) const {
+        return species < 200 ? static_cast<int>(monst_skill[species]) : 1;
     }
 };
 

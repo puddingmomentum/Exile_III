@@ -13,6 +13,11 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             cfg.screenshot_file = argv[++i];
             cfg.headless_check = true;
+        } else if (std::strcmp(argv[i], "--test-save") == 0 && i + 1 < argc) {
+            cfg.test_save_out = argv[++i];
+            cfg.headless_check = true;
+        } else if (std::strcmp(argv[i], "--talk") == 0) {
+            cfg.open_adjacent_talk = true;
         } else if (std::strcmp(argv[i], "--check") == 0) {
             cfg.headless_check = true;
         } else if (std::strcmp(argv[i], "--town") == 0 && i + 1 < argc) {
@@ -21,7 +26,8 @@ int main(int argc, char** argv) {
             cfg.start_out_x = std::stoi(argv[++i]);
             cfg.start_out_y = std::stoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-            std::cout << "Usage: exile3 [--data DIR] [--save FILE.SAV] [--town N] [--out X Y] [--check]\n";
+            std::cout << "Usage: exile3 [--data DIR] [--save FILE.SAV] [--town N] [--out X Y] "
+                         "[--talk] [--screenshot FILE.bmp] [--test-save FILE.SAV] [--check]\n";
             return 0;
         }
     }
@@ -36,6 +42,14 @@ int main(int argc, char** argv) {
 
     if (cfg.headless_check) {
         engine.print_summary();
+        if (!cfg.test_save_out.empty()) {
+            if (!engine.save_current_game(cfg.test_save_out, error)) {
+                std::cerr << "Save test failed: " << error << "\n";
+                engine.shutdown();
+                return 1;
+            }
+            std::cout << "  Save test OK -> " << cfg.test_save_out << "\n";
+        }
         engine.update(0);
         engine.render();
         if (!cfg.screenshot_file.empty()) {

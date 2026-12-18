@@ -179,6 +179,13 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     std::memcpy(tables.monst_pic.data(), d39.data() + 0x1068, 200);
     std::memcpy(tables.monst_x_width.data(), d39.data() + 0x1130, 200);
     std::memcpy(tables.monst_y_width.data(), d39.data() + 0x11f8, 200);
+    std::memcpy(tables.monst_level.data(), d39.data() + 0x0000, 200);
+    for (size_t i = 0; i < 200; ++i) {
+        tables.monst_health[i] = read_u16(d39.data() + 0x00c8 + i * 2);
+    }
+    std::memcpy(tables.monst_armor.data(), d39.data() + 0x0258, 200);
+    std::memcpy(tables.monst_skill.data(), d39.data() + 0x0320, 200);
+    std::memcpy(tables.monst_speed.data(), d39.data() + 0x0af0, 200);
 
     auto d48 = read_segment(48); // Data48 (1178 / DGROUP): terrain_blocked[256] @ 0x1c7e, light_thresholds[6] @ 0x1d88
     if (d48.size() < 0x1d88 + 12) {

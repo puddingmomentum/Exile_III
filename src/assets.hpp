@@ -33,6 +33,7 @@ public:
     SDL_Texture* stat_area() const { return stat_area_; }
     SDL_Texture* text_bar() const { return text_bar_; }
     SDL_Texture* pcs() const { return pcs_; }
+    SDL_Texture* talk_port() const { return talk_port_; }
     SDL_Texture* monst_sheet(int idx) const;
 
     TTF_Font* font_ui() const { return font_ui_; }
@@ -47,8 +48,11 @@ public:
                       uint8_t tile_id, int dx, int dy, int anim_frame) const;
     void draw_pc(SDL_Renderer* renderer, int which_graphic, int dx, int dy, bool facing_left) const;
     void draw_monster_tile(SDL_Renderer* renderer, int pic_index, int dx, int dy, bool facing_left) const;
+    void draw_talk_portrait(SDL_Renderer* renderer, int portrait_idx, int dx, int dy, int size = 48) const;
     void draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                    int x, int y, SDL_Color color) const;
+    void draw_wrapped_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
+                           int x, int y, int max_w, SDL_Color color) const;
 
 private:
     SDL_Texture* load_bmp(SDL_Renderer* renderer, const std::filesystem::path& dir,
@@ -63,6 +67,7 @@ private:
     SDL_Texture* stat_area_ = nullptr;
     SDL_Texture* text_bar_ = nullptr;
     SDL_Texture* pcs_ = nullptr;
+    SDL_Texture* talk_port_ = nullptr;
 
     TTF_Font* font_tiny_ = nullptr;
     TTF_Font* font_small_ = nullptr;
