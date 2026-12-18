@@ -19,7 +19,7 @@ void Assets::unload() {
     textures_.clear();
     ter_sheets_.fill(nullptr);
     monst_sheets_.fill(nullptr);
-    ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = talk_port_ = nullptr;
+    ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = talk_port_ = tiny_obj_ = missiles_ = nullptr;
 
     if (font_tiny_) { TTF_CloseFont(font_tiny_); font_tiny_ = nullptr; }
     if (font_small_) { TTF_CloseFont(font_small_); font_small_ = nullptr; }
@@ -69,6 +69,8 @@ bool Assets::load(SDL_Renderer* renderer, const std::filesystem::path& data_dir,
     text_bar_ = load_bmp(renderer, data_dir, "TEXTBAR.BMP");
     pcs_ = load_bmp(renderer, data_dir, "PCS.BMP", true);
     talk_port_ = load_bmp(renderer, data_dir, "TALKPORT.BMP");
+    tiny_obj_ = load_bmp(renderer, data_dir, "TINYOBJ.BMP", true);
+    missiles_ = load_bmp(renderer, data_dir, "MISSILES.BMP", true);
 
     for (int i = 0; i < 9; ++i) {
         monst_sheets_[static_cast<size_t>(i)] =
@@ -179,6 +181,23 @@ void Assets::draw_talk_portrait(SDL_Renderer* renderer, int portrait_idx, int dx
     SDL_Rect src{col * 32, row * 32, 32, 32};
     SDL_Rect dst{dx, dy, size, size};
     SDL_RenderCopy(renderer, talk_port_, &src, &dst);
+}
+
+void Assets::draw_tiny_obj(SDL_Renderer* renderer, int graphic_num, int dx, int dy) const {
+    if (!tiny_obj_ || graphic_num < 0 || graphic_num >= 100) return;
+    const int col = graphic_num % 10;
+    const int row = graphic_num / 10;
+    SDL_Rect src{col * 18, row * 18, 18, 18};
+    SDL_Rect dst{dx, dy, 18, 18};
+    SDL_RenderCopy(renderer, tiny_obj_, &src, &dst);
+}
+
+void Assets::draw_missile(SDL_Renderer* renderer, int row, int col, int dx, int dy) const {
+    if (!missiles_ || row < 0 || row >= 16) return;
+    const int c = col & 7;
+    SDL_Rect src{c * 18 + 1, row * 18 + 1, 16, 16};
+    SDL_Rect dst{dx, dy, 18, 18};
+    SDL_RenderCopy(renderer, missiles_, &src, &dst);
 }
 
 void Assets::draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,

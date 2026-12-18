@@ -75,6 +75,16 @@ std::string Town::room_name_at(int x, int y) const {
     return {};
 }
 
+int Town::find_sign_index(int x, int y) const {
+    for (size_t i = 0; i < sign_locs.size(); ++i) {
+        if ((sign_locs[i].first != 0 || sign_locs[i].second != 0) &&
+            sign_locs[i].first == x && sign_locs[i].second == y) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
 bool WorldData::load_outdoors(const std::filesystem::path& path, std::string& error) {
     sectors_.clear();
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -165,6 +175,9 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
         t.size = dim;
 
         // Town header fields (big-endian int16s in TOWN.DAT, flipped on load in Code9.c)
+        for (int s = 0; s < 12; ++s) {
+            t.sign_locs[static_cast<size_t>(s)] = {rec[0x94 + s * 2], rec[0x94 + s * 2 + 1]};
+        }
         t.lighting_type = read_be16(rec + 0xac);
         for (int d = 0; d < 4; ++d) {
             t.start_locs[static_cast<size_t>(d)] = {rec[0xae + d * 2], rec[0xae + d * 2 + 1]};
@@ -284,6 +297,9 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         auto& dst = out.pcs[i];
         dst.main_status = read_le_i16(pc.data() + 0);
         dst.name = read_cstr(pc.data() + 2, 20);
+        for (size_t s = 0; s < 19; ++s) {
+            dst.skills[s] = read_le_i16(pc.data() + 22 + s * 2);
+        }
         dst.max_health = read_le_i16(pc.data() + 82);
         dst.cur_health = read_le_i16(pc.data() + 84);
         dst.max_sp = read_le_i16(pc.data() + 86);
@@ -291,18 +307,32 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         dst.experience = read_le_i16(pc.data() + 90);
         dst.skill_pts = read_le_i16(pc.data() + 92);
         dst.level = read_le_i16(pc.data() + 94);
+        std::memcpy(dst.mage_spells.data(), pc.data() + 0x67e, 62);
+        std::memcpy(dst.priest_spells.data(), pc.data() + 0x6bc, 62);
         dst.which_graphic = read_le_i16(pc.data() + 0x6fa);
         dst.race = read_le_i16(pc.data() + 0x71c);
 
         dst.items.clear();
         for (size_t k = 0; k < 24; ++k) {
             const uint8_t* ip = pc.data() + 126 + k * 63;
-            if (ip[0] != 0) {
+            const int16_t var = read_le_i16(ip + 0);
+            if (var > 0 && var < 30) {
                 PcItem item;
-                item.variety = ip[0];
+                item.variety = var;
+                item.item_level = ip[2];
+                item.bonus = static_cast<int8_t>(ip[4]);
+                item.protection = static_cast<int8_t>(ip[5]);
+                item.charges = ip[6];
+                item.graphic_num = ip[9];
+                item.ability = ip[10];
+                item.value = read_le16(ip + 13);
+                item.x = ip[21];
+                item.y = ip[22];
+                item.slot_index = static_cast<int>(k);
                 item.full_name = read_cstr(ip + 23, 25);
                 item.short_name = read_cstr(ip + 48, 15);
                 item.equipped = (pc[0x666 + k] != 0);
+                std::memcpy(item.raw.data(), ip, 63);
                 dst.items.push_back(std::move(item));
             }
         }
@@ -332,6 +362,34 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 if (tc.species != 0) {
                     out.town_monsters.push_back(tc);
                 }
+            }
+        }
+
+        // town_item_list: 115 x 63 bytes @ ct_off + 0x40d2
+        out.town_items.clear();
+        constexpr size_t kTownItemsRel = 0x40d2;
+        for (size_t k = 0; k < 115; ++k) {
+            const size_t io = kCtBase + kTownItemsRel + k * 63;
+            if (io + 63 > sz) break;
+            const uint8_t* ip = raw.data() + io;
+            const int16_t var = read_le_i16(ip + 0);
+            if (var > 0 && var < 30) {
+                PcItem item;
+                item.variety = var;
+                item.item_level = ip[2];
+                item.bonus = static_cast<int8_t>(ip[4]);
+                item.protection = static_cast<int8_t>(ip[5]);
+                item.charges = ip[6];
+                item.graphic_num = ip[9];
+                item.ability = ip[10];
+                item.value = read_le16(ip + 13);
+                item.x = ip[21];
+                item.y = ip[22];
+                item.slot_index = static_cast<int>(k);
+                item.full_name = read_cstr(ip + 23, 25);
+                item.short_name = read_cstr(ip + 48, 15);
+                std::memcpy(item.raw.data(), ip, 63);
+                out.town_items.push_back(std::move(item));
             }
         }
     }
@@ -397,6 +455,16 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         write_le16(pc.data() + 90, static_cast<uint16_t>(src.experience));
         write_le16(pc.data() + 92, static_cast<uint16_t>(src.skill_pts));
         write_le16(pc.data() + 94, static_cast<uint16_t>(src.level));
+        // Rewrite items[24] and equip[24]
+        std::memset(pc.data() + 126, 0, 24 * 63);
+        std::memset(pc.data() + 0x666, 0, 24);
+        for (size_t k = 0; k < src.items.size() && k < 24; ++k) {
+            std::array<uint8_t, 63> ir = src.items[k].raw;
+            write_le16(ir.data() + 0, static_cast<uint16_t>(src.items[k].variety));
+            ir[6] = src.items[k].charges;
+            std::memcpy(pc.data() + 126 + k * 63, ir.data(), 63);
+            pc[0x666 + k] = src.items[k].equipped ? 1 : 0;
+        }
         for (size_t j = 0; j < kPcLen; ++j) {
             raw[base + j] = static_cast<uint8_t>(pc[j] ^ 0x6b);
         }
@@ -416,6 +484,18 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
                     raw[mo + 5] = m.x;
                     raw[mo + 6] = m.y;
                 }
+            }
+        }
+        // Rewrite town_item_list (115 x 63 bytes @ ct_off + 0x40d2)
+        constexpr size_t kTownItemsRel = 0x40d2;
+        if (kCtBase + kTownItemsRel + 115 * 63 <= raw.size()) {
+            std::memset(raw.data() + kCtBase + kTownItemsRel, 0, 115 * 63);
+            for (size_t k = 0; k < sg.town_items.size() && k < 115; ++k) {
+                std::array<uint8_t, 63> ir = sg.town_items[k].raw;
+                write_le16(ir.data() + 0, static_cast<uint16_t>(sg.town_items[k].variety));
+                ir[21] = sg.town_items[k].x;
+                ir[22] = sg.town_items[k].y;
+                std::memcpy(raw.data() + kCtBase + kTownItemsRel + k * 63, ir.data(), 63);
             }
         }
     }

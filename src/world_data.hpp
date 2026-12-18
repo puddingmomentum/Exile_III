@@ -67,6 +67,7 @@ struct Town {
     int id = 0;
     int size = 64; // 64, 48, or 32
     int16_t lighting_type = 0; // 0 = lit, >0 = dark
+    std::array<std::pair<uint8_t, uint8_t>, 12> sign_locs{}; // @ 0x094 in TOWN.DAT header
     std::array<std::pair<uint8_t, uint8_t>, 4> start_locs{}; // N, E, S, W
     TownRect in_town_rect{};
     std::vector<uint8_t> terrain; // size * size, indexed as x * size + y
@@ -95,18 +96,31 @@ struct Town {
 
     std::string display_name() const;
     std::string room_name_at(int x, int y) const;
+    int find_sign_index(int x, int y) const;
 };
 
 struct PcItem {
-    uint8_t variety = 0;
+    int16_t variety = 0;
+    uint8_t item_level = 0;
+    int8_t bonus = 0;
+    int8_t protection = 0;
+    uint8_t charges = 0;
+    uint8_t graphic_num = 0;
+    uint8_t ability = 0;
+    uint16_t value = 0;
+    uint8_t x = 0; // town ground coord
+    uint8_t y = 0;
+    int slot_index = -1; // 0..23 in PC inventory, or 0..114 in town_item_list
     std::string full_name;
     std::string short_name;
     bool equipped = false;
+    std::array<uint8_t, 63> raw{}; // exact 63-byte item_record_type for lossless write-back
 };
 
 struct PcRecord {
     int16_t main_status = 0; // 1 = alive
     std::string name;
+    std::array<int16_t, 19> skills{};
     int16_t max_health = 0;
     int16_t cur_health = 0;
     int16_t max_sp = 0;
@@ -116,6 +130,8 @@ struct PcRecord {
     int16_t level = 0;
     int16_t which_graphic = 0;
     int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
+    std::array<uint8_t, 62> mage_spells{};
+    std::array<uint8_t, 62> priest_spells{};
     std::vector<PcItem> items;
 };
 
@@ -143,6 +159,7 @@ struct SaveGame {
     uint8_t town_x = 0;
     uint8_t town_y = 0;
     std::vector<TownCreature> town_monsters;
+    std::vector<PcItem> town_items;
 
     std::array<PcRecord, 6> pcs{};
     std::vector<uint8_t> raw_bytes; // Original binary for lossless 100%-compatible write-back

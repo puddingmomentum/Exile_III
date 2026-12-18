@@ -34,12 +34,48 @@ struct TalkState {
     std::vector<TalkTopic> topics;
 };
 
+struct PopupState {
+    bool active = false;
+    std::string title;
+    std::string body;
+};
+
+struct SpellDef {
+    int id = 0;          // 0..61 index into RT_STRING (2101+2*id or 2401+2*id)
+    bool is_priest = false;
+    int sp_cost = 1;
+    int min_skill = 1;
+    std::string name;
+    std::string short_desc;
+    SDL_Rect hit_rect{};
+};
+
+struct SpellBookState {
+    bool active = false;
+    bool priest_tab = false;
+    std::vector<SpellDef> mage_spells;
+    std::vector<SpellDef> priest_spells;
+};
+
+struct ActiveVfx {
+    double x0 = 0, y0 = 0; // map coords
+    double x1 = 0, y1 = 0;
+    int row = 2;           // MISSILES.BMP row
+    int dir = 0;           // 0..7 direction or animated frame
+    int burst_row = -1;    // optional burst row at destination
+    bool is_burst = false;
+    uint32_t start_ms = 0;
+    uint32_t duration_ms = 220;
+};
+
 struct Config {
     std::filesystem::path data_dir = "EXILE3";
     std::filesystem::path save_file;
     std::filesystem::path screenshot_file;
     std::filesystem::path test_save_out;
     bool open_adjacent_talk = false;
+    bool open_spellbook = false;
+    bool open_sign_demo = false;
     bool headless_check = false;
     int start_town = -1;
     int start_out_x = 428;
@@ -68,6 +104,7 @@ public:
     void print_summary() const;
 
 private:
+    void init_spellbook();
     void load_save_slot(size_t idx);
     void enter_town(int town_id, int enter_dir);
     void exit_town();
@@ -76,24 +113,43 @@ private:
 
     bool try_bump_terrain(int x, int y);
     void operate_nearby_door_or_lever();
+    void show_popup(const std::string& title, const std::string& body);
     void start_talk(const TownCreature& npc);
     void try_talk_nearby();
-    void attack_monster(TownCreature& m);
+
+    void use_or_equip_item(size_t item_idx);
+    void drop_item(size_t item_idx);
+    void pickup_nearby_item();
+    int pc_weapon_damage(const PcRecord& pc) const;
+    int pc_armor_defense(const PcRecord& pc) const;
+
+    void cast_spell(const SpellDef& sp);
+    TownCreature* find_nearest_visible_hostile(int max_range);
+    void deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, const std::string& verb);
+    void attack_monster(TownCreature& m, bool ranged = false);
     void fire_ranged_at_nearest();
     void step_monsters();
     void init_creature_hp();
+
+    void spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst_row, uint32_t ms = 220);
+    void spawn_burst(int x, int y, int row, uint32_t ms = 200);
+    static int direction_index(int dx, int dy);
 
     bool can_see(int x0, int y0, int x1, int y1) const;
     bool pt_in_light(int x, int y) const;
     bool is_tile_visible(int tx, int ty) const;
     const TownCreature* monster_at(int x, int y) const;
     TownCreature* monster_at_mut(int x, int y);
+    const PcItem* ground_item_at(int x, int y) const;
 
     void render_title();
     void render_world();
     void render_stat_panel();
     void render_minimap();
     void render_talk_panel();
+    void render_popup_panel();
+    void render_spellbook_panel();
+    void render_vfx();
 
     uint8_t current_tile(int x, int y) const;
     std::string town_name(int id) const;
@@ -123,6 +179,8 @@ private:
     uint32_t party_gold_ = 0;
     uint32_t party_food_ = 0;
     int light_level_ = 0;
+    int bless_turns_ = 0;
+    int haste_turns_ = 0;
     int selected_pc_ = 0;
     int inv_scroll_ = 0;
     bool facing_left_ = false;
@@ -133,10 +191,15 @@ private:
     int town_id_ = 44;
     int town_x_ = 24;
     int town_y_ = 4;
-    std::vector<uint8_t> town_terrain_; // mutable copy of active town terrain (doors/levers)
+    std::vector<uint8_t> town_terrain_;
     std::vector<TownCreature> active_creatures_;
+    std::vector<PcItem> town_items_;
 
     TalkState talk_;
+    PopupState popup_;
+    SpellBookState spells_;
+    std::vector<ActiveVfx> vfx_;
+    uint32_t now_ms_ = 0;
     std::mt19937 rng_{1997};
 
     bool show_minimap_ = false;

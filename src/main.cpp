@@ -18,6 +18,10 @@ int main(int argc, char** argv) {
             cfg.headless_check = true;
         } else if (std::strcmp(argv[i], "--talk") == 0) {
             cfg.open_adjacent_talk = true;
+        } else if (std::strcmp(argv[i], "--spells") == 0) {
+            cfg.open_spellbook = true;
+        } else if (std::strcmp(argv[i], "--sign-demo") == 0) {
+            cfg.open_sign_demo = true;
         } else if (std::strcmp(argv[i], "--check") == 0) {
             cfg.headless_check = true;
         } else if (std::strcmp(argv[i], "--town") == 0 && i + 1 < argc) {
