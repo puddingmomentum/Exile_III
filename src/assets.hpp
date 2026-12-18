@@ -1,0 +1,70 @@
+#pragma once
+
+#include <SDL.h>
+#include <SDL_mixer.h>
+#include <SDL_ttf.h>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+
+namespace e3 {
+
+class NeResources;
+
+class Assets {
+public:
+    static constexpr int kTileW = 28;
+    static constexpr int kTileH = 36;
+
+    ~Assets();
+
+    bool load(SDL_Renderer* renderer, const std::filesystem::path& data_dir,
+              const NeResources& ne, bool audio_enabled, std::string& error);
+    void unload();
+
+    SDL_Texture* terrain_sheet(int idx) const;
+    SDL_Texture* terrain_anim() const { return ter_anim_; }
+    SDL_Texture* start_screen() const { return start_; }
+    SDL_Texture* ter_screen() const { return ter_scrn_; }
+    SDL_Texture* stat_area() const { return stat_area_; }
+    SDL_Texture* text_bar() const { return text_bar_; }
+    SDL_Texture* pcs() const { return pcs_; }
+    SDL_Texture* monst_sheet(int idx) const;
+
+    TTF_Font* font_ui() const { return font_ui_; }
+    TTF_Font* font_small() const { return font_small_; }
+    TTF_Font* font_title() const { return font_title_; }
+
+    void play_sound(uint16_t res_id) const;
+    size_t loaded_sound_count() const { return sounds_.size(); }
+    size_t loaded_texture_count() const { return textures_.size(); }
+
+    void draw_terrain(SDL_Renderer* renderer, uint8_t tile_id, int dx, int dy, int anim_frame) const;
+    void draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
+                   int x, int y, SDL_Color color) const;
+
+private:
+    SDL_Texture* load_bmp(SDL_Renderer* renderer, const std::filesystem::path& dir,
+                          const std::string& name, bool colorkey_white = false);
+
+    std::unordered_map<std::string, SDL_Texture*> textures_;
+    std::array<SDL_Texture*, 5> ter_sheets_{};
+    std::array<SDL_Texture*, 9> monst_sheets_{};
+    SDL_Texture* ter_anim_ = nullptr;
+    SDL_Texture* start_ = nullptr;
+    SDL_Texture* ter_scrn_ = nullptr;
+    SDL_Texture* stat_area_ = nullptr;
+    SDL_Texture* text_bar_ = nullptr;
+    SDL_Texture* pcs_ = nullptr;
+
+    TTF_Font* font_ui_ = nullptr;
+    TTF_Font* font_small_ = nullptr;
+    TTF_Font* font_title_ = nullptr;
+
+    std::unordered_map<uint16_t, Mix_Chunk*> sounds_;
+};
+
+} // namespace e3
