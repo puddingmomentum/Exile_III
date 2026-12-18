@@ -11,6 +11,10 @@ uint16_t read_u16(const uint8_t* p) {
     return static_cast<uint16_t>(p[0] | (p[1] << 8));
 }
 
+int16_t read_i16(const uint8_t* p) {
+    return static_cast<int16_t>(read_u16(p));
+}
+
 uint32_t read_u32(const uint8_t* p) {
     return static_cast<uint32_t>(p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24));
 }
@@ -19,6 +23,7 @@ uint32_t read_u32(const uint8_t* p) {
 
 bool NeResources::load(const std::filesystem::path& exe_path, std::string& error) {
     exe_path_ = exe_path;
+    segments_.clear();
     by_type_.clear();
     strings_.clear();
     wave_index_.clear();
@@ -47,6 +52,20 @@ bool NeResources::load(const std::filesystem::path& exe_path, std::string& error
     if (ne_off + 0x40 > file_size || data[ne_off] != 'N' || data[ne_off + 1] != 'E') {
         error = "Missing NE signature";
         return false;
+    }
+
+    // Parse NE segment table
+    const uint16_t seg_count = read_u16(data.data() + ne_off + 0x1c);
+    const uint32_t seg_tbl_off = ne_off + read_u16(data.data() + ne_off + 0x22);
+    const uint16_t seg_align_shift = read_u16(data.data() + ne_off + 0x32);
+    segments_.resize(seg_count);
+    for (uint16_t i = 0; i < seg_count; ++i) {
+        const size_t sp = seg_tbl_off + static_cast<size_t>(i) * 8;
+        if (sp + 8 > file_size) break;
+        const uint16_t sector = read_u16(data.data() + sp);
+        const uint16_t raw_len = read_u16(data.data() + sp + 2);
+        segments_[i].file_offset = static_cast<uint32_t>(sector) << seg_align_shift;
+        segments_[i].size = (sector != 0 && raw_len == 0) ? 0x10000u : static_cast<uint32_t>(raw_len);
     }
 
     const uint32_t rt_off = ne_off + read_u16(data.data() + ne_off + 0x24);
@@ -119,6 +138,56 @@ bool NeResources::load(const std::filesystem::path& exe_path, std::string& error
                 }
             }
         }
+    }
+
+    return true;
+}
+
+std::vector<uint8_t> NeResources::read_segment(int seg_1based) const {
+    std::vector<uint8_t> out;
+    if (seg_1based < 1 || static_cast<size_t>(seg_1based) > segments_.size()) {
+        return out;
+    }
+    const auto& seg = segments_[static_cast<size_t>(seg_1based - 1)];
+    if (seg.file_offset == 0 || seg.size == 0) {
+        return out;
+    }
+    std::ifstream f(exe_path_, std::ios::binary);
+    if (!f) return out;
+    f.seekg(seg.file_offset);
+    out.resize(seg.size);
+    f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(seg.size));
+    if (!f) out.clear();
+    return out;
+}
+
+bool NeResources::load_game_tables(GameTables& tables, std::string& error) const {
+    auto d33 = read_segment(33); // Data33 (1100): terrain_pic[256] @ 0x00a0
+    if (d33.size() < 0x00a0 + 512) {
+        error = "Segment 33 (Data33) too small for terrain_pic[256]";
+        return false;
+    }
+    for (size_t i = 0; i < 256; ++i) {
+        tables.terrain_pic[i] = read_u16(d33.data() + 0x00a0 + i * 2);
+    }
+
+    auto d39 = read_segment(39); // Data39 (1130): m_pic[200] @ 0x1068, m_x_width @ 0x1130, m_y_width @ 0x11f8
+    if (d39.size() < 0x11f8 + 200) {
+        error = "Segment 39 (Data39) too small for monster graphic tables";
+        return false;
+    }
+    std::memcpy(tables.monst_pic.data(), d39.data() + 0x1068, 200);
+    std::memcpy(tables.monst_x_width.data(), d39.data() + 0x1130, 200);
+    std::memcpy(tables.monst_y_width.data(), d39.data() + 0x11f8, 200);
+
+    auto d48 = read_segment(48); // Data48 (1178 / DGROUP): terrain_blocked[256] @ 0x1c7e, light_thresholds[6] @ 0x1d88
+    if (d48.size() < 0x1d88 + 12) {
+        error = "Segment 48 (Data48) too small for terrain_blocked/light tables";
+        return false;
+    }
+    std::memcpy(tables.terrain_blocked.data(), d48.data() + 0x1c7e, 256);
+    for (size_t i = 0; i < 6; ++i) {
+        tables.light_thresholds[i] = read_i16(d48.data() + 0x1d88 + i * 2);
     }
 
     return true;

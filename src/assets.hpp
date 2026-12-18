@@ -13,6 +13,7 @@
 namespace e3 {
 
 class NeResources;
+struct GameTables;
 
 class Assets {
 public:
@@ -36,13 +37,16 @@ public:
 
     TTF_Font* font_ui() const { return font_ui_; }
     TTF_Font* font_small() const { return font_small_; }
-    TTF_Font* font_title() const { return font_title_; }
+    TTF_Font* font_tiny() const { return font_tiny_; }
 
     void play_sound(uint16_t res_id) const;
     size_t loaded_sound_count() const { return sounds_.size(); }
     size_t loaded_texture_count() const { return textures_.size(); }
 
-    void draw_terrain(SDL_Renderer* renderer, uint8_t tile_id, int dx, int dy, int anim_frame) const;
+    void draw_terrain(SDL_Renderer* renderer, const GameTables& tables,
+                      uint8_t tile_id, int dx, int dy, int anim_frame) const;
+    void draw_pc(SDL_Renderer* renderer, int which_graphic, int dx, int dy, bool facing_left) const;
+    void draw_monster_tile(SDL_Renderer* renderer, int pic_index, int dx, int dy, bool facing_left) const;
     void draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                    int x, int y, SDL_Color color) const;
 
@@ -60,9 +64,9 @@ private:
     SDL_Texture* text_bar_ = nullptr;
     SDL_Texture* pcs_ = nullptr;
 
-    TTF_Font* font_ui_ = nullptr;
+    TTF_Font* font_tiny_ = nullptr;
     TTF_Font* font_small_ = nullptr;
-    TTF_Font* font_title_ = nullptr;
+    TTF_Font* font_ui_ = nullptr;
 
     std::unordered_map<uint16_t, Mix_Chunk*> sounds_;
 };

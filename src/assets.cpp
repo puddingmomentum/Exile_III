@@ -3,6 +3,7 @@
 #include "ne_resources.hpp"
 #include "world_data.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace e3 {
@@ -20,9 +21,9 @@ void Assets::unload() {
     monst_sheets_.fill(nullptr);
     ter_anim_ = start_ = ter_scrn_ = stat_area_ = text_bar_ = pcs_ = nullptr;
 
-    if (font_ui_) { TTF_CloseFont(font_ui_); font_ui_ = nullptr; }
+    if (font_tiny_) { TTF_CloseFont(font_tiny_); font_tiny_ = nullptr; }
     if (font_small_) { TTF_CloseFont(font_small_); font_small_ = nullptr; }
-    if (font_title_) { TTF_CloseFont(font_title_); font_title_ = nullptr; }
+    if (font_ui_) { TTF_CloseFont(font_ui_); font_ui_ = nullptr; }
 
     for (auto& [id, chunk] : sounds_) {
         if (chunk) Mix_FreeChunk(chunk);
@@ -75,9 +76,9 @@ bool Assets::load(SDL_Renderer* renderer, const std::filesystem::path& data_dir,
 
     auto font_path = find_file_ci(data_dir, "MAIDWORD.TTF");
     if (!font_path.empty()) {
-        font_small_ = TTF_OpenFont(font_path.string().c_str(), 12);
+        font_tiny_ = TTF_OpenFont(font_path.string().c_str(), 11);
+        font_small_ = TTF_OpenFont(font_path.string().c_str(), 13);
         font_ui_ = TTF_OpenFont(font_path.string().c_str(), 15);
-        font_title_ = TTF_OpenFont(font_path.string().c_str(), 24);
     }
 
     if (audio_enabled) {
@@ -116,11 +117,13 @@ void Assets::play_sound(uint16_t res_id) const {
     }
 }
 
-void Assets::draw_terrain(SDL_Renderer* renderer, uint8_t tile_id, int dx, int dy, int anim_frame) const {
+void Assets::draw_terrain(SDL_Renderer* renderer, const GameTables& tables,
+                          uint8_t tile_id, int dx, int dy, int anim_frame) const {
     SDL_Rect dst{dx, dy, kTileW, kTileH};
-    if (tile_id < 240) {
-        const int sheet = tile_id / 50;
-        const int local = tile_id % 50;
+    const uint16_t pic = tables.terrain_pic[tile_id];
+    if (pic < 300) {
+        const int sheet = pic / 50;
+        const int local = pic % 50;
         const int col = local % 10;
         const int row = local / 10;
         SDL_Texture* tex = terrain_sheet(sheet);
@@ -130,18 +133,41 @@ void Assets::draw_terrain(SDL_Renderer* renderer, uint8_t tile_id, int dx, int d
             return;
         }
     } else if (ter_anim_) {
-        // TERANIM.BMP is 336x180 (12x5 cells of 28x36): 3 animated tiles per row x 4 frames
-        const int idx = tile_id - 240;
-        const int anim_row = (idx / 3) % 5;
-        const int anim_group = idx % 3;
+        // TERANIM.BMP (336x180): column-major groups of 5 rows x 4 animation frames
+        const int idx = static_cast<int>(pic - 300);
+        const int group = idx / 5;
+        const int row = idx % 5;
         const int frame = anim_frame & 3;
-        SDL_Rect src{(anim_group * 4 + frame) * kTileW, anim_row * kTileH, kTileW, kTileH};
+        SDL_Rect src{(group * 4 + frame) * kTileW, row * kTileH, kTileW, kTileH};
         SDL_RenderCopy(renderer, ter_anim_, &src, &dst);
         return;
     }
 
     SDL_SetRenderDrawColor(renderer, static_cast<Uint8>(tile_id), 40, 80, 255);
     SDL_RenderFillRect(renderer, &dst);
+}
+
+void Assets::draw_pc(SDL_Renderer* renderer, int which_graphic, int dx, int dy, bool facing_left) const {
+    if (!pcs_) return;
+    const int wg = std::clamp(which_graphic, 0, 35);
+    const int col = (wg / 8) * 2 + (facing_left ? 1 : 0);
+    const int row = wg % 8;
+    SDL_Rect src{col * kTileW, row * kTileH, kTileW, kTileH};
+    SDL_Rect dst{dx, dy, kTileW, kTileH};
+    SDL_RenderCopy(renderer, pcs_, &src, &dst);
+}
+
+void Assets::draw_monster_tile(SDL_Renderer* renderer, int pic_index, int dx, int dy, bool facing_left) const {
+    if (pic_index <= 0 || pic_index >= 180) return;
+    const int sheet = pic_index / 20;
+    const int local = pic_index % 20;
+    SDL_Texture* tex = monst_sheet(sheet);
+    if (!tex) return;
+    const int col = (local / 10) * 2 + (facing_left ? 1 : 0);
+    const int row = local % 10;
+    SDL_Rect src{col * kTileW, row * kTileH, kTileW, kTileH};
+    SDL_Rect dst{dx, dy, kTileW, kTileH};
+    SDL_RenderCopy(renderer, tex, &src, &dst);
 }
 
 void Assets::draw_text(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,

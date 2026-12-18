@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -15,6 +16,50 @@ struct NeResourceEntry {
     uint32_t size = 0;
 };
 
+struct GameTables {
+    std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0
+    std::array<uint8_t, 256> terrain_blocked{};  // Data48 (seg 48) + 0x1c7e
+    std::array<int16_t, 6> light_thresholds{};   // Data48 (seg 48) + 0x1d88
+    std::array<uint8_t, 200> monst_pic{};        // Data39 (seg 39) + 0x1068
+    std::array<uint8_t, 200> monst_x_width{};    // Data39 (seg 39) + 0x1130
+    std::array<uint8_t, 200> monst_y_width{};    // Data39 (seg 39) + 0x11f8
+
+    // Exact Exile III locutils.c rules (Code17.c: FUN_1080_14f9, FUN_1080_1529, FUN_1080_15a1)
+    bool is_impassable(uint8_t tile) const { return terrain_blocked[tile] >= 3; }
+    bool is_secret_passage(uint8_t tile) const { return terrain_blocked[tile] == 1; }
+    bool is_special_floor(uint8_t tile) const { return terrain_blocked[tile] == 2; }
+    bool is_solid_wall(uint8_t tile) const { return terrain_blocked[tile] == 5; }
+
+    int obscurity(uint8_t tile) const {
+        const uint8_t b = terrain_blocked[tile];
+        if (b == 5 || b == 1 || tile == 0x56) return 5;
+        if (b < 4) return 0;
+        return 1;
+    }
+
+    int light_radius(int light_level) const {
+        int r = 1;
+        for (int i = 0; i < 6; ++i) {
+            if (light_thresholds[static_cast<size_t>(i)] < light_level) {
+                ++r;
+            }
+        }
+        return r;
+    }
+
+    uint8_t monster_pic(uint8_t species) const {
+        return species < 200 ? monst_pic[species] : 0;
+    }
+    int monster_width(uint8_t species) const {
+        const uint8_t w = species < 200 ? monst_x_width[species] : 1;
+        return w > 0 ? w : 1;
+    }
+    int monster_height(uint8_t species) const {
+        const uint8_t h = species < 200 ? monst_y_width[species] : 1;
+        return h > 0 ? h : 1;
+    }
+};
+
 class NeResources {
 public:
     static constexpr uint16_t kRtCursor = 1;
@@ -25,6 +70,8 @@ public:
     static constexpr uint16_t kRtWave = 100; // Exile III custom sound resource type
 
     bool load(const std::filesystem::path& exe_path, std::string& error);
+    bool load_game_tables(GameTables& tables, std::string& error) const;
+    std::vector<uint8_t> read_segment(int seg_1based) const;
 
     const std::string* get_string(uint16_t id) const;
     std::string get_string_or(uint16_t id, const std::string& fallback = "") const;
@@ -38,7 +85,13 @@ public:
     size_t dialog_count() const { return entries_of_type(kRtDialog).size(); }
 
 private:
+    struct NeSegmentInfo {
+        uint32_t file_offset = 0;
+        uint32_t size = 0;
+    };
+
     std::filesystem::path exe_path_;
+    std::vector<NeSegmentInfo> segments_;
     std::unordered_map<uint16_t, std::vector<NeResourceEntry>> by_type_;
     std::unordered_map<uint16_t, std::string> strings_;
     std::unordered_map<uint16_t, size_t> wave_index_;

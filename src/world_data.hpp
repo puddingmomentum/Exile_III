@@ -3,10 +3,18 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace e3 {
+
+struct OutdoorExit {
+    uint8_t x = 0;
+    uint8_t y = 0;
+    uint8_t town_id = 0;
+    bool valid = false;
+};
 
 struct OutdoorSector {
     static constexpr int kSize = 48;
@@ -18,6 +26,7 @@ struct OutdoorSector {
     int grid_x = 0;
     int grid_y = 0;
     std::array<uint8_t, kSize * kSize> terrain{}; // indexed as x * kSize + y
+    std::array<OutdoorExit, 8> exits{};
     std::array<std::string, 8> area_desc;
     std::string name;
 
@@ -28,10 +37,19 @@ struct OutdoorSector {
 };
 
 struct TownRect {
-    int16_t top = 0;
     int16_t left = 0;
-    int16_t bottom = 0;
+    int16_t top = 0;
     int16_t right = 0;
+    int16_t bottom = 0;
+};
+
+struct TownCreature {
+    uint8_t species = 0;
+    uint8_t attitude = 0;
+    uint8_t x = 0;
+    uint8_t y = 0;
+    uint8_t mobile = 0;
+    bool active = true;
 };
 
 struct Town {
@@ -43,36 +61,104 @@ struct Town {
 
     int id = 0;
     int size = 64; // 64, 48, or 32
+    int16_t lighting_type = 0; // 0 = lit, >0 = dark
+    std::array<std::pair<uint8_t, uint8_t>, 4> start_locs{}; // N, E, S, W
+    TownRect in_town_rect{};
     std::vector<uint8_t> terrain; // size * size, indexed as x * size + y
     std::vector<TownRect> room_rects;
     std::vector<std::string> area_desc;
+    std::vector<TownCreature> creatures;
+    std::vector<uint8_t> lighting_bits; // (size / 8) * size bytes
 
     uint8_t tile_at(int x, int y) const {
         if (x < 0 || x >= size || y < 0 || y >= size) return 0;
         return terrain[static_cast<size_t>(x * size + y)];
     }
 
+    bool is_lit_permanently(int x, int y) const {
+        if (lighting_type == 0) return true;
+        if (x < 0 || x >= size || y < 0 || y >= size) return false;
+        const size_t idx = static_cast<size_t>((x / 8) * size + y);
+        if (idx >= lighting_bits.size()) return false;
+        return (lighting_bits[idx] & (1u << (x % 8))) != 0;
+    }
+
+    bool is_out_of_bounds(int x, int y) const {
+        return !(in_town_rect.left < x && x < in_town_rect.right &&
+                 in_town_rect.top < y && y < in_town_rect.bottom);
+    }
+
     std::string display_name() const;
+    std::string room_name_at(int x, int y) const;
 };
 
-struct SaveSummary {
+struct PcItem {
+    uint8_t variety = 0;
+    std::string full_name;
+    std::string short_name;
+    bool equipped = false;
+};
+
+struct PcRecord {
+    int16_t main_status = 0; // 1 = alive
+    std::string name;
+    int16_t max_health = 0;
+    int16_t cur_health = 0;
+    int16_t max_sp = 0;
+    int16_t cur_sp = 0;
+    int16_t experience = 0;
+    int16_t skill_pts = 0;
+    int16_t level = 0;
+    int16_t which_graphic = 0;
+    int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
+    std::vector<PcItem> items;
+};
+
+struct SaveGame {
     static constexpr size_t kExpectedBytes = 210745;
+    static constexpr uint16_t kFlagInTown = 0x053e;
+    static constexpr uint16_t kFlagOutdoors = 0x169e;
+
     std::string filename;
+    std::filesystem::path path;
     std::array<uint16_t, 3> flags{};
-    std::vector<uint8_t> decoded; // XOR 0x5c applied to bytes [6..]
-    bool in_town() const { return flags[0] == 0x169e || flags[0] == 0x053e; }
+
+    bool in_town = false;
+    uint32_t age = 0;
+    uint32_t gold = 0;
+    uint32_t food = 0;
+    int16_t light_level = 0;
+
+    uint8_t out_c_x = 0;
+    uint8_t out_c_y = 0;
+    uint8_t p_loc_x = 0;
+    uint8_t p_loc_y = 0;
+
+    int16_t town_num = 0;
+    uint8_t town_x = 0;
+    uint8_t town_y = 0;
+    std::vector<TownCreature> town_monsters;
+
+    std::array<PcRecord, 6> pcs{};
+
+    int day() const { return static_cast<int>(age / 3700u) + 1; }
+    int world_out_x() const { return static_cast<int>(out_c_x) * OutdoorSector::kSize + static_cast<int>(p_loc_x); }
+    int world_out_y() const { return static_cast<int>(out_c_y) * OutdoorSector::kSize + static_cast<int>(p_loc_y); }
 };
 
 class WorldData {
 public:
     bool load_outdoors(const std::filesystem::path& path, std::string& error);
     bool load_towns(const std::filesystem::path& path, std::string& error);
-    bool load_save(const std::filesystem::path& path, SaveSummary& out, std::string& error) const;
+    bool load_save(const std::filesystem::path& path, SaveGame& out, std::string& error) const;
 
     const OutdoorSector* sector(int gx, int gy) const;
     const Town* town(int id) const;
 
     uint8_t world_outdoor_tile(int wx, int wy) const;
+    std::optional<int> find_outdoor_entrance(int wx, int wy) const;
+    std::optional<std::pair<int, int>> find_entrance_for_town(int town_id) const;
+    size_t total_outdoor_exits() const;
 
     size_t sector_count() const { return sectors_.size(); }
     size_t town_count() const { return towns_.size(); }
