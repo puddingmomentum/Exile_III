@@ -95,11 +95,19 @@ struct FloorField {
     int kind = 0;  // 0=cosmetic, 1=web, 2=fire_wall, 3=force_wall
 };
 
+enum class TargetMode {
+    None,
+    Enemy,
+    Tile,
+    AoE3,
+};
+
 struct SpellDef {
     int id = 0;          // 0..61 index into RT_STRING (2101+2*id or 2401+2*id)
     bool is_priest = false;
     int sp_cost = 1;
     int min_skill = 1;
+    TargetMode target_mode = TargetMode::None;
     std::string name;
     std::string short_desc;
     SDL_Rect hit_rect{};
@@ -108,8 +116,42 @@ struct SpellDef {
 struct SpellBookState {
     bool active = false;
     bool priest_tab = false;
+    int scroll = 0;
     std::vector<SpellDef> mage_spells;
     std::vector<SpellDef> priest_spells;
+    std::vector<SpellDef> shown_spells; // filtered for selected PC
+};
+
+struct TargetState {
+    bool active = false;
+    int x = 0;
+    int y = 0;
+    int range = 6;
+    int aoe_radius = 0;
+    SpellDef pending_spell;
+};
+
+struct AlchemyRecipe {
+    std::string name;
+    int min_skill = 1;
+    int gold_cost = 15;
+    int power = 1; // 0=cure, 1=heal, 2=poison_weap, 3=speed, 4=med_cure, 5=med_heal, 6=strength, 7=graymold
+    uint8_t graphic_num = 30;
+};
+
+struct AlchemyState {
+    bool active = false;
+    std::vector<AlchemyRecipe> recipes;
+    std::vector<SDL_Rect> hit_rects;
+};
+
+struct ItemInfoState {
+    bool active = false;
+    size_t item_idx = 0;
+    std::array<SDL_Rect, 6> give_rects{};
+    SDL_Rect use_rect{};
+    SDL_Rect id_rect{};
+    SDL_Rect drop_rect{};
 };
 
 struct ActiveVfx {
@@ -225,6 +267,14 @@ private:
     int pc_armor_defense(const PcRecord& pc) const;
 
     void cast_spell(const SpellDef& sp);
+    void begin_spell_target(const SpellDef& sp);
+    void execute_targeted_spell(const SpellDef& sp, int tx, int ty);
+    void check_party_wipe();
+    void open_alchemy();
+    void brew_recipe(size_t idx);
+    void open_item_info(size_t item_idx);
+    void give_item_to_pc(size_t item_idx, int dest_pc);
+    void identify_item(size_t item_idx, int cost_gold);
     TownCreature* find_nearest_visible_hostile(int max_range);
     void deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, const std::string& verb);
     void attack_monster(TownCreature& m, bool ranged = false);
@@ -266,6 +316,9 @@ private:
     void render_spellbook_panel();
     void render_shop_panel();
     void render_charsheet_panel();
+    void render_alchemy_panel();
+    void render_item_info_panel();
+    void render_targeting_cursor();
     void render_vfx();
 
     uint8_t current_tile(int x, int y) const;
@@ -317,6 +370,9 @@ private:
     PopupState popup_;
     ContainerState container_;
     SpellBookState spells_;
+    TargetState targeting_;
+    AlchemyState alchemy_;
+    ItemInfoState item_info_;
     ShopState shop_;
     CharSheetState charsheet_;
     bool combat_mode_ = false;

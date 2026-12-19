@@ -78,6 +78,10 @@ struct TownCreature {
     uint16_t personality = 0;
     int hp = 10;
     int max_hp = 10;
+    int poison = 0;
+    int slow = 0;
+    int asleep = 0;
+    int fear = 0;
     int save_slot = -1; // index 0..59 in current_town_type if loaded from .SAV
     bool active = true;
 };
@@ -155,7 +159,13 @@ struct PcItem {
     bool equipped = false;
     bool contained = false;
     bool property = false;
+    bool identified = true;
     std::array<uint8_t, 63> raw{}; // exact 63-byte item_record_type for lossless write-back
+
+    std::string display_name() const {
+        if (identified) return full_name.empty() ? short_name : full_name;
+        return (short_name.empty() ? full_name : short_name) + " (?)";
+    }
 };
 
 struct PcRecord {

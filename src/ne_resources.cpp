@@ -189,6 +189,10 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     std::memcpy(tables.monst_armor.data(), d39.data() + 0x0258, 200);
     std::memcpy(tables.monst_skill.data(), d39.data() + 0x0320, 200);
     std::memcpy(tables.monst_speed.data(), d39.data() + 0x0af0, 200);
+    std::memcpy(tables.monst_mu.data(), d39.data() + 0x0bb8, 200);
+    std::memcpy(tables.monst_cl.data(), d39.data() + 0x0c80, 200);
+    std::memcpy(tables.monst_poison.data(), d39.data() + 0x0e10, 200);
+    std::memcpy(tables.monst_spec_skill.data(), d39.data() + 0x0ed8, 200);
 
     // Data38 (seg 38): master item table (415 x 59 bytes)
     auto d38 = read_segment(38);
