@@ -2426,7 +2426,12 @@ void Engine::cast_spell(const SpellDef& sp) {
         } else if (sp.id == 16 || sp.id == 26 || sp.id == 58) { // Summon Beast / Weak Summoning / Major Summoning
             if (mode_ != GameMode::Town) { log("Summon in town or combat."); return; }
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
-            const uint8_t spc = (sp.id == 16) ? 10 : (sp.id == 26 ? 33 : 60);
+            static constexpr uint8_t kBeasts[3] = {78, 82, 108};           // Cave Rat, Bat, Lizard
+            static constexpr uint8_t kWeak[4]   = {115, 117, 72, 118};     // Wolf, Bear, Giant Lizard, Giant Spider
+            static constexpr uint8_t kMajor[4]  = {45, 85, 159, 73};       // Ogre, Demon, Golem of Blades, Fire Lizard
+            const uint8_t spc = (sp.id == 16) ? kBeasts[rng_() % 3]
+                              : (sp.id == 26) ? kWeak[rng_() % 4]
+                                              : kMajor[rng_() % 4];
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             summon_ally(spc, sp.id == 58 ? 2 : 1);
         } else if (sp.id == 54) { // Shockwave
@@ -2526,8 +2531,9 @@ void Engine::cast_spell(const SpellDef& sp) {
         } else if (sp.id == 15) { // Summon Spirit
             if (mode_ != GameMode::Town) { log("Summon in town or combat."); return; }
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            static constexpr uint8_t kSpirits[3] = {65, 61, 125}; // Spirit, Ghost, Shade
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
-            summon_ally(40, 1);
+            summon_ally(kSpirits[rng_() % 3], 1);
         } else if (sp.id == 4) { // Location
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
@@ -3523,6 +3529,8 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             spell_shop_.scroll = std::max(0, spell_shop_.scroll - ev.wheel.y);
         } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
             const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= 140 && mx <= 168 && my >= 352 && my <= 376) { spell_shop_.scroll = std::max(0, spell_shop_.scroll - 3); return; }
+            if (mx >= 172 && mx <= 200 && my >= 352 && my <= 376) { spell_shop_.scroll += 3; return; }
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { spell_shop_.active = false; return; }
             for (size_t i = 0; i < spell_shop_.hit_rects.size(); ++i) {
                 const auto& r = spell_shop_.hit_rects[i];
@@ -3690,6 +3698,8 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             const int mx = ev.button.x, my = ev.button.y;
             if (mx >= 22 && mx <= 130 && my >= 46 && my <= 68) { spells_.priest_tab = false; spells_.scroll = 0; return; }
             if (mx >= 136 && mx <= 244 && my >= 46 && my <= 68) { spells_.priest_tab = true; spells_.scroll = 0; return; }
+            if (mx >= 140 && mx <= 168 && my >= 352 && my <= 376) { spells_.scroll = std::max(0, spells_.scroll - 3); return; }
+            if (mx >= 172 && mx <= 200 && my >= 352 && my <= 376) { spells_.scroll += 3; return; }
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { spells_.active = false; return; }
             for (const auto& sp : spells_.shown_spells) {
                 if (sp.hit_rect.w > 0 && mx >= sp.hit_rect.x && mx < sp.hit_rect.x + sp.hit_rect.w &&
@@ -3716,6 +3726,8 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             shop_.scroll = std::max(0, shop_.scroll - ev.wheel.y);
         } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
             const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= 140 && mx <= 168 && my >= 352 && my <= 376) { shop_.scroll = std::max(0, shop_.scroll - 3); return; }
+            if (mx >= 172 && mx <= 200 && my >= 352 && my <= 376) { shop_.scroll += 3; return; }
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { shop_.active = false; return; }
             for (size_t i = 0; i < shop_.hit_rects.size(); ++i) {
                 const auto& r = shop_.hit_rects[i];
@@ -4332,6 +4344,23 @@ void Engine::render_spell_shop_panel() {
         y += 34;
     }
 
+    auto draw_scroll_btns = [&]() {
+        SDL_Rect up{140, 352, 28, 22}, dn{172, 352, 28, 22};
+        SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+        SDL_RenderFillRect(renderer_, &up);
+        SDL_RenderFillRect(renderer_, &dn);
+        SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+        SDL_RenderDrawRect(renderer_, &up);
+        SDL_RenderDrawRect(renderer_, &dn);
+        // Up triangle
+        SDL_SetRenderDrawColor(renderer_, 30, 25, 20, 255);
+        for (int i = 0; i < 6; ++i) {
+            SDL_RenderDrawLine(renderer_, 154 - i, 359 + i, 154 + i, 359 + i);
+            SDL_RenderDrawLine(renderer_, 186 - i, 366 - i, 186 + i, 366 - i);
+        }
+    };
+    draw_scroll_btns();
+
     SDL_Rect done{210, 352, 78, 22};
     SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
     SDL_RenderFillRect(renderer_, &done);
@@ -4495,8 +4524,23 @@ void Engine::render_spellbook_panel() {
         y += 34;
     }
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "PgUp/Dn (" + std::to_string(spells_.shown_spells.size()) + " known)",
-                      24, 356, {70, 55, 35, 255});
+                      std::to_string(spells_.shown_spells.size()) + " known (" +
+                          std::to_string(spells_.scroll + 1) + "-" +
+                          std::to_string(std::min<int>(static_cast<int>(spells_.shown_spells.size()), spells_.scroll + kPerPage)) + ")",
+                      22, 356, {70, 55, 35, 255});
+
+    SDL_Rect sup{140, 352, 28, 22}, sdn{172, 352, 28, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &sup);
+    SDL_RenderFillRect(renderer_, &sdn);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &sup);
+    SDL_RenderDrawRect(renderer_, &sdn);
+    SDL_SetRenderDrawColor(renderer_, 30, 25, 20, 255);
+    for (int i = 0; i < 6; ++i) {
+        SDL_RenderDrawLine(renderer_, 154 - i, 359 + i, 154 + i, 359 + i);
+        SDL_RenderDrawLine(renderer_, 186 - i, 366 - i, 186 + i, 366 - i);
+    }
 
     SDL_Rect done{210, 352, 78, 22};
     SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
@@ -4610,6 +4654,26 @@ void Engine::render_shop_panel() {
     if (list.empty()) {
         assets_.draw_text(renderer_, assets_.font_small(),
                           shop_.selling ? "Nothing to sell." : "Out of stock.", 28, 120, ink);
+    }
+
+    if (!list.empty()) {
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          "Showing " + std::to_string(shop_.scroll + 1) + "-" +
+                              std::to_string(std::min<int>(static_cast<int>(list.size()), shop_.scroll + max_rows)) +
+                              "/" + std::to_string(list.size()),
+                          22, 356, {70, 55, 35, 255});
+    }
+    SDL_Rect shup{140, 352, 28, 22}, shdn{172, 352, 28, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &shup);
+    SDL_RenderFillRect(renderer_, &shdn);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &shup);
+    SDL_RenderDrawRect(renderer_, &shdn);
+    SDL_SetRenderDrawColor(renderer_, 30, 25, 20, 255);
+    for (int i = 0; i < 6; ++i) {
+        SDL_RenderDrawLine(renderer_, 154 - i, 359 + i, 154 + i, 359 + i);
+        SDL_RenderDrawLine(renderer_, 186 - i, 366 - i, 186 + i, 366 - i);
     }
 
     SDL_Rect done{210, 352, 78, 22};
