@@ -160,11 +160,14 @@ struct PcItem {
     bool contained = false;
     bool property = false;
     bool identified = true;
+    bool cursed = false;
     std::array<uint8_t, 63> raw{}; // exact 63-byte item_record_type for lossless write-back
 
     std::string display_name() const {
-        if (identified) return full_name.empty() ? short_name : full_name;
-        return (short_name.empty() ? full_name : short_name) + " (?)";
+        std::string base = identified ? (full_name.empty() ? short_name : full_name)
+                                      : ((short_name.empty() ? full_name : short_name) + " (?)");
+        if (cursed && identified) base += " [C]";
+        return base;
     }
 };
 

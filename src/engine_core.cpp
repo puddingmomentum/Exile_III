@@ -79,6 +79,7 @@ void Engine::init_spellbook() {
         {25, true, 4, 3, TargetMode::None,  pname(25, "Manna"),         "Conjure +40 food", {}},
         {29, true, 6, 4, TargetMode::AoE3,  pname(29, "Smite"),         "3x3 holy burst!", {}},
         {30, true, 4, 3, TargetMode::None,  pname(30, "Cure All Poison"),"Cure party poison", {}},
+        {33, true, 5, 3, TargetMode::None,  pname(33, "Remove Curse"),   "Uncurse party items", {}},
         {38, true, 5, 3, TargetMode::None,  pname(38, "Bless Party"),   "Bless party 16t", {}},
         {39, true, 6, 4, TargetMode::None,  pname(39, "Major Heal"),    "Heal 40-70 HP", {}},
         {40, true, 8, 4, TargetMode::None,  pname(40, "Raise Dead"),    "Revive fallen PC", {}},
@@ -248,7 +249,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (Milestone 14).");
+    log("Exile III C++ (Milestone 15).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -275,7 +276,7 @@ void Engine::print_summary() const {
     for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
     int spec_cnt = 0;
     for (uint8_t v : spec_items_) if (v != 0) ++spec_cnt;
-    std::cout << "Exile III C++ Engine (Milestone 14) Check OK\n"
+    std::cout << "Exile III C++ Engine (Milestone 15) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -995,6 +996,7 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             if (key == SDLK_ESCAPE || key == SDLK_i) item_info_.active = false;
             else if (key == SDLK_u) { item_info_.active = false; use_or_equip_item(item_info_.item_idx); }
             else if (key == SDLK_d) { item_info_.active = false; drop_item(item_info_.item_idx); }
+            else if (key == SDLK_e) { enchant_item(item_info_.item_idx); }
             else if (key >= SDLK_1 && key <= SDLK_6) give_item_to_pc(item_info_.item_idx, static_cast<int>(key - SDLK_1));
         } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
             const int mx = ev.button.x, my = ev.button.y;
@@ -1002,6 +1004,7 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { item_info_.active = false; return; }
             if (hit(item_info_.use_rect)) { item_info_.active = false; use_or_equip_item(item_info_.item_idx); return; }
             if (hit(item_info_.id_rect)) { identify_item(item_info_.item_idx, 25); return; }
+            if (hit(item_info_.enchant_rect)) { enchant_item(item_info_.item_idx); return; }
             if (hit(item_info_.drop_rect)) { item_info_.active = false; drop_item(item_info_.item_idx); return; }
             for (int i = 0; i < 6; ++i) {
                 if (hit(item_info_.give_rects[static_cast<size_t>(i)])) {

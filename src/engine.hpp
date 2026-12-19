@@ -203,6 +203,7 @@ struct ItemInfoState {
     SDL_Rect use_rect{};
     SDL_Rect id_rect{};
     SDL_Rect drop_rect{};
+    SDL_Rect enchant_rect{};
 };
 
 struct FloatingText {
@@ -338,6 +339,7 @@ private:
     void open_item_info(size_t item_idx);
     void give_item_to_pc(size_t item_idx, int dest_pc);
     void identify_item(size_t item_idx, int cost_gold);
+    void enchant_item(size_t item_idx);
     void open_party_create();
     void start_new_party();
     void open_save_menu(bool saving);

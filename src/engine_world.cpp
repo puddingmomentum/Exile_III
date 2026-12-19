@@ -794,14 +794,24 @@ void Engine::use_or_equip_item(size_t item_idx) {
     }
     if (is_equippable(it.variety)) {
         if (!it.equipped) {
-            // Unequip any existing item in the same slot variety
+            // Unequip any existing item in the same slot variety (unless cursed!)
             for (auto& other : pc.items) {
-                if (other.variety == it.variety) other.equipped = false;
+                if (other.variety == it.variety && other.equipped) {
+                    if (other.cursed && !noclip_) {
+                        log(other.display_name() + " is cursed and cannot be removed!");
+                        return;
+                    }
+                    other.equipped = false;
+                }
             }
             it.equipped = true;
             if (sfx_enabled_) assets_.play_sound(1);
-            log(pc.name + " equips " + nm + ".");
+            log(pc.name + " equips " + nm + (it.cursed ? " (CURSED!)" : "") + ".");
         } else {
+            if (it.cursed && !noclip_) {
+                log(nm + " is cursed! Cast Remove Curse first.");
+                return;
+            }
             it.equipped = false;
             log(pc.name + " unequips " + nm + ".");
         }
@@ -817,6 +827,10 @@ void Engine::drop_item(size_t item_idx) {
     }
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     if (item_idx >= pc.items.size()) return;
+    if (pc.items[item_idx].equipped && pc.items[item_idx].cursed && !noclip_) {
+        log("Cannot drop a cursed equipped item!");
+        return;
+    }
     PcItem dropped = pc.items[item_idx];
     dropped.equipped = false;
     dropped.x = static_cast<uint8_t>(active_x());
@@ -927,6 +941,10 @@ void Engine::give_item_to_pc(size_t item_idx, int dest_pc) {
     auto& src = party_pcs_[static_cast<size_t>(selected_pc_)];
     auto& dst = party_pcs_[static_cast<size_t>(dest_pc)];
     if (item_idx >= src.items.size() || dst.main_status != 1) return;
+    if (src.items[item_idx].equipped && src.items[item_idx].cursed && !noclip_) {
+        log("Cannot give away a cursed equipped item!");
+        return;
+    }
     if (dst.items.size() >= 24) {
         log(dst.name + "'s pack is full!");
         return;
@@ -954,6 +972,31 @@ void Engine::identify_item(size_t item_idx, int cost_gold) {
     it.identified = true;
     if (sfx_enabled_) assets_.play_sound(kSfxMage);
     log("Identified: " + it.display_name() + "!");
+}
+
+void Engine::enchant_item(size_t item_idx) {
+    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    if (item_idx >= pc.items.size()) return;
+    auto& it = pc.items[item_idx];
+    if (!is_equippable(it.variety)) {
+        log("Only weapons and armor can be enchanted.");
+        return;
+    }
+    if (it.bonus >= 3) {
+        log(it.display_name() + " is already maximally enchanted (+3).");
+        return;
+    }
+    const uint32_t cost = static_cast<uint32_t>(150 * (std::max<int>(0, it.bonus) + 1));
+    if (party_gold_ < cost) {
+        log("Need " + std::to_string(cost) + " gold to enchant.");
+        return;
+    }
+    party_gold_ -= cost;
+    it.bonus = static_cast<int8_t>(it.bonus + 1);
+    it.identified = true;
+    it.cursed = false;
+    if (sfx_enabled_) assets_.play_sound(kSfxMage);
+    log("Enchanted " + it.display_name() + " to +" + std::to_string(it.bonus) + " (-" + std::to_string(cost) + "g)!");
 }
 
 int Engine::time_of_day_phase() const {

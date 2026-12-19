@@ -374,12 +374,16 @@ int Engine::pc_weapon_damage(const PcRecord& pc) const {
     int best = 2 + pc.skills[0] / 2; // unarmed + Str
     for (const auto& it : pc.items) {
         if (it.equipped && (it.variety == 1 || it.variety == 2)) {
-            const int skill = std::max({pc.skills[3], pc.skills[4], pc.skills[5]});
+            const std::string& nm = it.full_name.empty() ? it.short_name : it.full_name;
+            const bool is_bash = (nm.find("Club") != std::string::npos || nm.find("Mace") != std::string::npos ||
+                                  nm.find("Hammer") != std::string::npos || nm.find("Flail") != std::string::npos ||
+                                  nm.find("Staff") != std::string::npos);
+            const int skill = is_bash ? pc.skills[5] : (it.variety == 2 ? pc.skills[4] : pc.skills[3]);
             const int w = std::max(1, static_cast<int>(it.item_level)) + it.bonus + pc.skills[0] / 2 + skill / 2;
             if (w > best) best = w;
         }
     }
-    if (bless_turns_ > 0) best += 3;
+    if (bless_turns_ > 0 || pc.status[1] > 0) best += 3;
     return best;
 }
 
@@ -427,6 +431,30 @@ void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, cons
         check_level_up(pc);
     } else {
         log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
+        // Slime splitting trait on hit
+        const uint8_t sp = m.species;
+        const bool is_slime = (sp == 75 || sp == 76 || (sp >= 138 && sp <= 142) || sp == 175 || sp == 176);
+        if (is_slime && m.hp > 4 && active_creatures_.size() < 56 && (rng_() % 4 == 0)) {
+            const int dim = town_dim();
+            static constexpr int kDirs[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+            for (const auto& d : kDirs) {
+                const int nx = m.x + d[0], ny = m.y + d[1];
+                if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
+                    !tables_.is_impassable(current_tile(nx, ny)) && monster_at(nx, ny) == nullptr &&
+                    !(nx == active_x() && ny == active_y())) {
+                    TownCreature child = m;
+                    m.hp = std::max(2, m.hp / 2);
+                    child.hp = m.hp;
+                    child.x = static_cast<uint8_t>(nx);
+                    child.y = static_cast<uint8_t>(ny);
+                    child.save_slot = -1;
+                    active_creatures_.push_back(child);
+                    spawn_floating_text(nx, ny, "SPLIT!", {120, 240, 90, 255});
+                    log(monster_name(sp) + " splits in two!");
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -574,9 +602,20 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
         }
     } else {
         if (sp.id == 3 || sp.id == 14 || sp.id == 22) { // Turn Undead / Wound / Holy Scourge
-            const int dmg = (sp.id == 3) ? (10 + static_cast<int>(rng_() % 11) + skill * 2)
-                          : (sp.id == 14) ? (12 + static_cast<int>(rng_() % 11) + skill * 2)
-                                          : (18 + static_cast<int>(rng_() % 16) + skill * 3);
+            int dmg = (sp.id == 3)  ? (10 + static_cast<int>(rng_() % 11) + skill * 2)
+                    : (sp.id == 14) ? (12 + static_cast<int>(rng_() % 11) + skill * 2)
+                                    : (18 + static_cast<int>(rng_() % 16) + skill * 3);
+            if (sp.id == 3) {
+                const std::string mnm = monster_name(tgt->species);
+                if (mnm.find("Skeleton") != std::string::npos || mnm.find("Zombie") != std::string::npos ||
+                    mnm.find("Ghost") != std::string::npos || mnm.find("Ghoul") != std::string::npos ||
+                    mnm.find("Shade") != std::string::npos || mnm.find("Spirit") != std::string::npos ||
+                    mnm.find("Wight") != std::string::npos || mnm.find("Wraith") != std::string::npos ||
+                    mnm.find("Vampire") != std::string::npos || mnm.find("Lich") != std::string::npos) {
+                    dmg *= 2;
+                    spawn_floating_text(tx, ty, "UNDEAD 2x!", {255, 240, 120, 255});
+                }
+            }
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
             spawn_attack_projectile(selected_pc_, creature_index(tgt),
                                     8, 15, dmg, false, kSfxPriest, "smites");
@@ -806,6 +845,17 @@ void Engine::cast_spell(const SpellDef& sp) {
                 spawn_floating_text(active_x(), active_y(), "+" + std::to_string(amt), {85, 240, 110, 255});
             }
             log(pc.name + " heals party (+" + std::to_string(amt) + " HP).");
+        } else if (sp.id == 33) { // Remove Curse
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            int cured = 0;
+            for (auto& m : party_pcs_) {
+                for (auto& it : m.items) {
+                    if (it.cursed) { it.cursed = false; ++cured; }
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            log(cured > 0 ? ("Lifted curses from " + std::to_string(cured) + " item(s)!")
+                          : "No cursed items carried.");
         } else if (sp.id == 40 || sp.id == 56) { // Raise Dead / Resurrect
             bool revived = false;
             for (auto& m : party_pcs_) {
@@ -881,7 +931,10 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
 
     if (ranged) {
         if (sfx_enabled_) assets_.play_sound(kSfxBow);
-        const int base = 4 + pc.skills[7] + pc.level;
+        bool has_bow = false;
+        for (const auto& it : pc.items) if (it.equipped && it.variety == 5) has_bow = true;
+        const int rskill = has_bow ? pc.skills[7] : pc.skills[6];
+        const int base = 4 + rskill + pc.level;
         const int dmg = std::max(1, base + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
         spawn_attack_projectile(attacker, creature_index(&m), 3, missed ? -1 : 13,
                                 missed ? 0 : dmg, missed, missed ? kSfxMiss : kSfxHit,
@@ -979,6 +1032,47 @@ void Engine::step_monsters() {
         const bool fleeing = (c.fear > 0) || (c.max_hp > 0 && c.hp * 4 < c.max_hp && tables_.monster_lvl(c.species) < 12);
         const bool can_cast = (tables_.monst_mu[c.species] > 0 || tables_.monst_cl[c.species] > 0);
         const bool can_shoot = (tables_.monst_spec_skill[c.species] == 1 || tables_.monst_spec_skill[c.species] == 2);
+        const uint8_t breath = tables_.monst_breath[c.species];
+
+        // Enemy Priest AI: heal a wounded hostile ally
+        if (!fleeing && tables_.monst_cl[c.species] > 0 && (rng_() % 3 == 0)) {
+            bool healed_ally = false;
+            for (auto& ally : active_creatures_) {
+                if (!ally.active || ally.species == 0 || ally.attitude != 1) continue;
+                if (ally.hp * 2 < ally.max_hp &&
+                    std::max(std::abs(ally.x - c.x), std::abs(ally.y - c.y)) <= 6) {
+                    const int amt = 10 + static_cast<int>(rng_() % 12) + tables_.monst_cl[c.species] * 2;
+                    ally.hp = std::min(ally.max_hp, ally.hp + amt);
+                    spawn_burst(ally.x, ally.y, 15, 180);
+                    spawn_floating_text(ally.x, ally.y, "+" + std::to_string(amt), {85, 240, 110, 255});
+                    if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+                    log(monster_name(c.species) + " heals " + monster_name(ally.species) + "!");
+                    healed_ally = true;
+                    break;
+                }
+            }
+            if (healed_ally) continue;
+        }
+
+        // Breath weapon (Dragons, Fire/Ice Lizards, Basilisks)
+        if (!fleeing && breath > 0 && dist <= 5 && (rng_() % 3 == 0)) {
+            const int vi = pick_victim();
+            if (vi >= 0) {
+                auto& victim = party_pcs_[static_cast<size_t>(vi)];
+                const int dmg = std::max(3, static_cast<int>(breath) * 2 + static_cast<int>(rng_() % 10) - pc_armor_defense(victim) / 5);
+                victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+                spawn_projectile(c.x, c.y, tx, ty, 2, 13, 180);
+                for (int bdx = -1; bdx <= 1; ++bdx)
+                    for (int bdy = -1; bdy <= 1; ++bdy)
+                        spawn_burst(tx + bdx, ty + bdy, 13, 200);
+                add_field(tx, ty, 3, 5, -1, 0);
+                hit_flash_ms_ = now_ms_ + 160;
+                spawn_floating_text(tx, ty, "-" + std::to_string(dmg), {255, 120, 40, 255});
+                if (sfx_enabled_) assets_.play_sound(kSfxFire);
+                log(monster_name(c.species) + " breathes fire on " + victim.name + " (" + std::to_string(dmg) + ")!");
+                continue;
+            }
+        }
 
         if (!fleeing && dist <= 1) {
             const int vi = pick_victim();
@@ -1000,10 +1094,26 @@ void Engine::step_monsters() {
             const int vi = pick_victim();
             if (vi < 0) continue;
             auto& victim = party_pcs_[static_cast<size_t>(vi)];
+            if (tables_.monst_mu[c.species] >= 3 && (rng_() % 3 == 0)) {
+                if (rng_() % 2 == 0) {
+                    add_field(tx, ty, 0, 5, 6, 1);
+                    spawn_burst(tx, ty, 14, 180);
+                    if (sfx_enabled_) assets_.play_sound(kSfxMage);
+                    log(monster_name(c.species) + " casts Web at " + victim.name + "!");
+                } else {
+                    victim.status[3] = static_cast<int16_t>(std::max<int>(-6, victim.status[3] - 3));
+                    spawn_burst(tx, ty, 14, 180);
+                    if (sfx_enabled_) assets_.play_sound(kSfxMage);
+                    log(monster_name(c.species) + " slows " + victim.name + "!");
+                }
+                continue;
+            }
             const int power = can_cast ? (5 + tables_.monst_mu[c.species] * 2 + tables_.monst_cl[c.species] * 2)
                                        : (4 + tables_.monster_lvl(c.species));
             const int dmg = std::max(1, power + static_cast<int>(rng_() % 7) - pc_armor_defense(victim) / 5);
             victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+            hit_flash_ms_ = now_ms_ + 150;
+            spawn_floating_text(tx, ty, "-" + std::to_string(dmg), {255, 70, 55, 255});
             spawn_projectile(c.x, c.y, tx, ty, can_cast ? 2 : 3, can_cast ? 13 : -1, 180);
             if (sfx_enabled_) assets_.play_sound(can_cast ? kSfxFire : kSfxBow);
             log(monster_name(c.species) + (can_cast ? " blasts " : " shoots ") + victim.name + " (" + std::to_string(dmg) + ")!");

@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
     check(tables.monst_health[45] > 0 && tables.monst_level[45] > 0, "Data39 Ogre stats valid");
     check(tables.monst_mu[28] > 0 && tables.monst_cl[22] > 0, "Data39 caster stats valid");
     check(tables.monst_poison[35] > 0, "Data39 poison stats valid");
+    check(tables.monst_breath[73] > 0 && tables.monst_breath[74] > 0, "Data39 breath weapon stats valid");
 
     std::cout << "[2] WorldData (OUTDOOR.DAT & TOWN.DAT)\n";
     e3::WorldData world;

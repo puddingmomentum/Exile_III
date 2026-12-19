@@ -191,6 +191,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     std::memcpy(tables.monst_speed.data(), d39.data() + 0x0af0, 200);
     std::memcpy(tables.monst_mu.data(), d39.data() + 0x0bb8, 200);
     std::memcpy(tables.monst_cl.data(), d39.data() + 0x0c80, 200);
+    std::memcpy(tables.monst_breath.data(), d39.data() + 0x0d48, 200);
     std::memcpy(tables.monst_poison.data(), d39.data() + 0x0e10, 200);
     std::memcpy(tables.monst_spec_skill.data(), d39.data() + 0x0ed8, 200);
 

@@ -415,6 +415,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 const bool needs_id = (item.variety == 7 || item.bonus != 0 || item.ability != 0);
                 item.identified = !needs_id || ((ip[17] & 1) != 0);
                 item.property = (ip[17] & 2) != 0;
+                item.cursed = (ip[17] & 16) != 0;
                 item.equipped = (pc[0x666 + k] != 0);
                 std::memcpy(item.raw.data(), ip, 63);
                 dst.items.push_back(std::move(item));
@@ -482,6 +483,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 item.identified = !needs_id || ((ip[17] & 1) != 0);
                 item.property = (ip[17] & 2) != 0;
                 item.contained = (ip[17] & 8) != 0;
+                item.cursed = (ip[17] & 16) != 0;
                 std::memcpy(item.raw.data(), ip, 63);
                 out.town_items.push_back(std::move(item));
             }
@@ -606,8 +608,10 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         for (size_t k = 0; k < src.items.size() && k < 24; ++k) {
             std::array<uint8_t, 63> ir = src.items[k].raw;
             write_le16(ir.data() + 0, static_cast<uint16_t>(src.items[k].variety));
+            ir[4] = static_cast<uint8_t>(src.items[k].bonus);
             ir[6] = src.items[k].charges;
             if (src.items[k].identified) ir[17] |= 1; else ir[17] &= static_cast<uint8_t>(~1);
+            if (src.items[k].cursed) ir[17] |= 16; else ir[17] &= static_cast<uint8_t>(~16);
             std::memcpy(pc.data() + 126 + k * 63, ir.data(), 63);
             pc[0x666 + k] = src.items[k].equipped ? 1 : 0;
         }
@@ -649,6 +653,7 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
                 ir[22] = sg.town_items[k].y;
                 if (sg.town_items[k].identified) ir[17] |= 1; else ir[17] &= static_cast<uint8_t>(~1);
                 if (sg.town_items[k].property) ir[17] |= 2; else ir[17] &= static_cast<uint8_t>(~2);
+                if (sg.town_items[k].cursed) ir[17] |= 16; else ir[17] &= static_cast<uint8_t>(~16);
                 if (sg.town_items[k].contained) ir[17] |= 8; else ir[17] &= static_cast<uint8_t>(~8);
                 std::memcpy(raw.data() + kCtBase + kTownItemsRel + k * 63, ir.data(), 63);
             }

@@ -42,7 +42,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ (Milestone 14) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ (Milestone 15) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -68,7 +68,7 @@ void Engine::render_title() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
 
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Usable Spec Items, Flight, Road Signs & Shoreline.",
+                      "Breath weapons, enemy AI, cursed items & Enchant.",
                       308, 446, {175, 180, 190, 255});
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (save_menu_.active) render_save_menu_panel();
@@ -809,13 +809,24 @@ void Engine::render_item_info_panel() {
 
     if (!it.identified) {
         item_info_.id_rect = {194, 168, 92, 24};
+        item_info_.enchant_rect = {0, 0, 0, 0};
         SDL_SetRenderDrawColor(renderer_, 185, 200, 230, 255);
         SDL_RenderFillRect(renderer_, &item_info_.id_rect);
         SDL_SetRenderDrawColor(renderer_, 50, 70, 120, 255);
         SDL_RenderDrawRect(renderer_, &item_info_.id_rect);
         assets_.draw_text(renderer_, assets_.font_tiny(), "Identify (25g)", 202, 173, ink);
+    } else if (is_equippable(it.variety) && it.bonus < 3) {
+        item_info_.id_rect = {0, 0, 0, 0};
+        item_info_.enchant_rect = {192, 168, 96, 24};
+        const int ecost = 150 * (std::max<int>(0, it.bonus) + 1);
+        SDL_SetRenderDrawColor(renderer_, 205, 188, 230, 255);
+        SDL_RenderFillRect(renderer_, &item_info_.enchant_rect);
+        SDL_SetRenderDrawColor(renderer_, 85, 50, 125, 255);
+        SDL_RenderDrawRect(renderer_, &item_info_.enchant_rect);
+        assets_.draw_text(renderer_, assets_.font_tiny(), "Ench " + std::to_string(ecost) + "g (E)", 198, 173, ink);
     } else {
         item_info_.id_rect = {0, 0, 0, 0};
+        item_info_.enchant_rect = {0, 0, 0, 0};
     }
 
     assets_.draw_text(renderer_, assets_.font_tiny(), "Give to party member (keys 1-6):", 24, 206, {70, 55, 35, 255});
