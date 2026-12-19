@@ -106,7 +106,7 @@ bool Engine::try_pick_lock(uint8_t& tile) {
             pick_bonus = std::max(pick_bonus, 3 + it.bonus * 2);
         }
     }
-    const int skill = pc.skills[15] * 2 + pc.skills[1] / 2 + pick_bonus;
+    const int skill = pc.skills[15] * 2 + pc.skills[1] / 2 + pick_bonus + (pc.traits[3] ? 4 : 0);
     const int roll = static_cast<int>(rng_() % 20) + 1 + skill;
     if (noclip_ || roll >= 16) {
         tile = open_door_variant(tile);
@@ -567,11 +567,12 @@ void Engine::rest_and_camp() {
         log("Cannot camp with enemies nearby!");
         return;
     }
-    if (party_food_ < 6) {
-        log("Need 6 food to camp.");
+    const uint32_t food_cost = (party_pcs_[0].traits[4] || party_pcs_[1].traits[4] || party_pcs_[2].traits[4]) ? 4u : 6u;
+    if (party_food_ < food_cost) {
+        log("Need " + std::to_string(food_cost) + " food to camp.");
         return;
     }
-    party_food_ -= 6;
+    party_food_ -= food_cost;
     party_age_ += 500;
     for (auto& pc : party_pcs_) {
         if (pc.main_status == 1 && pc.cur_health > 0) {
@@ -589,6 +590,49 @@ void Engine::run_town_special(int tid, int sid) {
     const int sdf_row = (tid < 200) ? tid : (200 + (tid % 90));
     const int sdf_col = sid % 10;
     const uint32_t key = 20000u + static_cast<uint32_t>(tid) * 100u + static_cast<uint32_t>(sid);
+
+    // Bespoke early-game town specials (Krizsan #0, Ghikra #41, Goblin Lair #44, Bandit Hideout #45)
+    if (tid == 0 && sid == 3 && sdf(0, 3) == 0) {
+        show_choice_popup("Krizsan Shrine",
+                          "A quiet shrine to the surface sun glows warmly. Pause to pray for a blessing?",
+                          "Pray (Y)", "Leave (N)", [this](bool yes) {
+                              if (yes) {
+                                  set_sdf(0, 3, 1);
+                                  bless_turns_ += 15;
+                                  for (auto& pc : party_pcs_) {
+                                      if (pc.main_status == 1 && pc.cur_health > 0)
+                                          pc.cur_health = pc.max_health;
+                                  }
+                                  if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+                                  log("The Krizsan shrine heals and blesses your party!");
+                              }
+                          });
+        return;
+    }
+    if (tid == 41 && sid == 1 && sdf(41, 1) == 0) {
+        set_sdf(41, 1, 1);
+        for (auto& pc : party_pcs_) {
+            if (pc.main_status == 1 && pc.cur_health > 0) pc.cur_sp = pc.max_sp;
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxMage);
+        show_popup("Ghikra Crystal Spire", "The Vahnatai crystal hums with resonant energy, restoring your party's spell energy!");
+        return;
+    }
+    if (tid == 44 && sid == 1 && sdf(44, 1) == 0) {
+        set_sdf(44, 1, 1);
+        party_gold_ += 75;
+        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
+        show_popup("Goblin Lair Stash", "You discover the goblins' plundered cache (+75 gold) and clear their foothold!");
+        return;
+    }
+    if (tid == 45 && sid == 1 && sdf(45, 1) == 0) {
+        set_sdf(45, 1, 1);
+        party_gold_ += 100;
+        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
+        show_popup("Bandit Strongbox", "You recover stolen merchant coin from the bandits (+100 gold)!");
+        return;
+    }
+
     if (sdf(sdf_row, sdf_col) != 0 && triggered_specials_.count(key)) return;
 
     if (key <= 0xffff) {
@@ -1113,7 +1157,7 @@ bool Engine::check_and_disarm_trap(int x, int y) {
     if (((town_id_ * 31 + x * 17 + y * 13) % 5) != 0) return false;
     disarmed_traps_.insert(key);
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.skills[14] * 2 + pc.skills[1] / 2;
+    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.skills[14] * 2 + pc.skills[1] / 2 + (pc.traits[3] ? 4 : 0);
     if (noclip_ || roll >= 15) {
         if (sfx_enabled_) assets_.play_sound(kSfxClick);
         log(pc.name + " spots and disarms a trap!");
@@ -1146,6 +1190,7 @@ void Engine::advance_turn() {
         }
         tick_statuses();
         if (flying_turns_ > 0) --flying_turns_;
+        if (stealth_turns_ > 0) --stealth_turns_;
         step_outdoor_creatures();
         return;
     }
@@ -1153,6 +1198,7 @@ void Engine::advance_turn() {
     if (light_level_ > 0 && mode_ == GameMode::Town) --light_level_;
     if (bless_turns_ > 0) --bless_turns_;
     if (flying_turns_ > 0) --flying_turns_;
+    if (stealth_turns_ > 0) --stealth_turns_;
     tick_statuses();
     tick_fields();
     if (encounter_.active && !has_live_hostiles()) {

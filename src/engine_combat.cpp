@@ -49,11 +49,11 @@ void Engine::tick_fields() {
 void Engine::check_level_up(PcRecord& pc) {
     while (pc.level < 50 && pc.experience >= pc.level * 100) {
         ++pc.level;
-        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4;
+        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4 + (pc.traits[0] ? 4 : 0);
         pc.max_health = static_cast<int16_t>(pc.max_health + hp_gain);
         pc.cur_health = pc.max_health;
         if (pc.skills[9] > 0 || pc.skills[10] > 0) {
-            const int sp_gain = 3 + static_cast<int>(rng_() % 4) + pc.skills[2] / 3;
+            const int sp_gain = 3 + static_cast<int>(rng_() % 4) + pc.skills[2] / 3 + (pc.traits[2] ? 4 : 0);
             pc.max_sp = static_cast<int16_t>(pc.max_sp + sp_gain);
             pc.cur_sp = pc.max_sp;
         }
@@ -76,6 +76,9 @@ void Engine::tick_statuses() {
         if (pc.status[3] > 0) --pc.status[3];
         else if (pc.status[3] < 0) ++pc.status[3];
         if (pc.status[11] > 0) --pc.status[11];
+        if (pc.traits[9] && (party_age_ % 5 == 0) && pc.cur_health < pc.max_health) {
+            pc.cur_health = static_cast<int16_t>(pc.cur_health + 1);
+        }
     }
 }
 
@@ -383,12 +386,13 @@ int Engine::pc_weapon_damage(const PcRecord& pc) const {
             if (w > best) best = w;
         }
     }
+    if (pc.traits[1]) best += 3; // Ambidextrous
     if (bless_turns_ > 0 || pc.status[1] > 0) best += 3;
     return best;
 }
 
 int Engine::pc_armor_defense(const PcRecord& pc) const {
-    int def = pc.skills[1] / 3 + pc.skills[8] / 2; // Dex + Defense
+    int def = pc.skills[1] / 3 + pc.skills[8] / 2 + (pc.traits[0] ? 4 : 0); // Dex + Defense + Toughness
     for (const auto& it : pc.items) {
         if (it.equipped && it.variety >= 12 && it.variety <= 19) {
             def += it.item_level + it.bonus + it.protection;
@@ -493,19 +497,43 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
     }
 
     pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+    if (sp.target_mode == TargetMode::Enemy || sp.target_mode == TargetMode::AoE3) stealth_turns_ = 0;
+    const int trait_sp = pc.traits[2] ? 2 : 0; // Magically Apt
+    auto apply_elem = [&](uint8_t species, int raw_dmg, int elem, int ex, int ey) -> int {
+        if (species >= 200) return raw_dmg;
+        const uint8_t res = (elem == 1) ? tables_.monst_fire_res[species]
+                          : (elem == 2) ? tables_.monst_cold_res[species]
+                          : (elem == 3) ? tables_.monst_poison_res[species]
+                                        : tables_.monst_magic_res[species];
+        if (res >= 2) {
+            spawn_floating_text(ex, ey, "IMMUNE!", {180, 200, 255, 255});
+            return 0;
+        }
+        if (res == 1) {
+            spawn_floating_text(ex, ey, "RESIST!", {210, 210, 230, 255});
+            return std::max(1, raw_dmg / 2);
+        }
+        return raw_dmg;
+    };
     if (!sp.is_priest) {
         if (sp.id == 1 || sp.id == 11 || sp.id == 27 || sp.id == 31 || sp.id == 48) { // Spark / Flame / Flame Arrows / Ice Bolt / Kill
-            const int dmg = (sp.id == 1)  ? (6 + static_cast<int>(rng_() % 7) + skill)
-                          : (sp.id == 11) ? (12 + static_cast<int>(rng_() % 13) + skill * 2)
-                          : (sp.id == 27) ? (20 + static_cast<int>(rng_() % 16) + skill * 3)
-                          : (sp.id == 31) ? (22 + static_cast<int>(rng_() % 17) + skill * 3)
-                                          : (45 + static_cast<int>(rng_() % 35) + skill * 4);
+            const int raw = (sp.id == 1)  ? (6 + static_cast<int>(rng_() % 7) + skill + trait_sp)
+                          : (sp.id == 11) ? (12 + static_cast<int>(rng_() % 13) + skill * 2 + trait_sp)
+                          : (sp.id == 27) ? (20 + static_cast<int>(rng_() % 16) + skill * 3 + trait_sp)
+                          : (sp.id == 31) ? (22 + static_cast<int>(rng_() % 17) + skill * 3 + trait_sp)
+                                          : (45 + static_cast<int>(rng_() % 35) + skill * 4 + trait_sp);
+            const int elem = (sp.id == 11 || sp.id == 27) ? 1 : (sp.id == 31 ? 2 : 0);
+            const int dmg = apply_elem(tgt->species, raw, elem, tx, ty);
             const int mrow = (sp.id == 1 || sp.id == 31) ? 6 : (sp.id == 48 ? 8 : 2);
             const int brow = (sp.id == 1 || sp.id == 31 || sp.id == 48) ? 14 : 13;
             const uint16_t sfx = (sp.id == 11 || sp.id == 27) ? kSfxFire : kSfxMage;
             if (sfx_enabled_) assets_.play_sound(sfx);
-            spawn_attack_projectile(selected_pc_, creature_index(tgt), mrow, brow, dmg, false, sfx,
-                                    sp.id == 31 ? "freezes" : (sp.id == 48 ? "blasts" : (sp.id == 1 ? "zaps" : "burns")));
+            if (dmg <= 0) {
+                log(monster_name(tgt->species) + " is immune to " + sp.name + "!");
+            } else {
+                spawn_attack_projectile(selected_pc_, creature_index(tgt), mrow, brow, dmg, false, sfx,
+                                        sp.id == 31 ? "freezes" : (sp.id == 48 ? "blasts" : (sp.id == 1 ? "zaps" : "burns")));
+            }
         } else if (sp.id == 4 || sp.id == 24) { // Scare / Fear
             tgt->fear = std::max(tgt->fear, sp.id == 4 ? 5 : 10);
             spawn_burst(tx, ty, 14);
@@ -517,13 +545,18 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
             if (sfx_enabled_) assets_.play_sound(kSfxFire);
             log(pc.name + " summons a flame cloud!");
         } else if (sp.id == 7) { // Scry Monster
+            auto rstr = [](uint8_t r) { return r >= 2 ? "Imm" : (r == 1 ? "Res" : "-"); };
             std::ostringstream oss;
             oss << monster_name(tgt->species) << " (Lv " << static_cast<int>(tables_.monster_lvl(tgt->species)) << ")\n"
                 << "HP: " << tgt->hp << "/" << tgt->max_hp
                 << "  |  Armor: " << static_cast<int>(tables_.monster_arm(tgt->species)) << "\n"
                 << "Mage: " << static_cast<int>(tables_.monst_mu[tgt->species])
                 << "  |  Priest: " << static_cast<int>(tables_.monst_cl[tgt->species])
-                << "  |  Poison: " << static_cast<int>(tables_.monst_poison[tgt->species]);
+                << "  |  Breath: " << static_cast<int>(tables_.monst_breath[tgt->species]) << "\n"
+                << "Res — Fire:" << rstr(tables_.monst_fire_res[tgt->species])
+                << " Cold:" << rstr(tables_.monst_cold_res[tgt->species])
+                << " Pois:" << rstr(tables_.monst_poison_res[tgt->species])
+                << " Mag:" << rstr(tables_.monst_magic_res[tgt->species]);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             show_popup("Scry Monster", oss.str());
         } else if (sp.id == 8) { // Goo (Web)
@@ -532,11 +565,16 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(pc.name + " traps the tile in goo!");
         } else if (sp.id == 10 || sp.id == 30) { // Minor Poison / Poison
-            tgt->poison += (sp.id == 10 ? 4 : 8) + skill;
-            spawn_burst(tx, ty, 15);
-            spawn_floating_text(tx, ty, "POISON!", {80, 230, 80, 255});
-            if (sfx_enabled_) assets_.play_sound(kSfxMage);
-            log(monster_name(tgt->species) + " is poisoned!");
+            if (tgt->species < 200 && tables_.monst_poison_res[tgt->species] >= 2) {
+                spawn_floating_text(tx, ty, "IMMUNE!", {180, 200, 255, 255});
+                log(monster_name(tgt->species) + " is immune to poison!");
+            } else {
+                tgt->poison += (sp.id == 10 ? 4 : 8) + skill;
+                spawn_burst(tx, ty, 15);
+                spawn_floating_text(tx, ty, "POISON!", {80, 230, 80, 255});
+                if (sfx_enabled_) assets_.play_sound(kSfxMage);
+                log(monster_name(tgt->species) + " is poisoned!");
+            }
         } else if (sp.id == 12) { // Slow
             tgt->slow += 6 + skill;
             spawn_burst(tx, ty, 14);
@@ -710,6 +748,12 @@ void Engine::cast_spell(const SpellDef& sp) {
                                               : kMajor[rng_() % 4];
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             summon_ally(spc, sp.id == 58 ? 2 : 1);
+        } else if (sp.id == 38) { // Stealth
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            stealth_turns_ += 10 + skill;
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
+            log(pc.name + " shrouds the party in Stealth!");
         } else if (sp.id == 54) { // Shockwave
             if (mode_ != GameMode::Town) { log("No enemies outdoors."); return; }
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
@@ -815,6 +859,12 @@ void Engine::cast_spell(const SpellDef& sp) {
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
             log("Location: Outdoors (" + std::to_string(out_x_) + "," + std::to_string(out_y_) +
                 ") Town (" + std::to_string(active_x()) + "," + std::to_string(active_y()) + ").");
+        } else if (sp.id == 5) { // Sanctuary
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            stealth_turns_ += 10 + skill;
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+            log(pc.name + " casts Sanctuary! Enemies ignore you.");
         } else if (sp.id == 7 || sp.id == 25) { // Minor Manna / Manna
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const uint32_t f = (sp.id == 7) ? 15u : 40u;
@@ -904,6 +954,7 @@ void Engine::check_party_wipe() {
 }
 
 void Engine::attack_monster(TownCreature& m, bool ranged) {
+    stealth_turns_ = 0;
     if (m.attitude != 1) {
         trigger_town_hostility("You assaulted a citizen!");
     }
@@ -1017,7 +1068,7 @@ void Engine::step_monsters() {
         const int dx = tx - static_cast<int>(c.x);
         const int dy = ty - static_cast<int>(c.y);
         const int dist = std::max(std::abs(dx), std::abs(dy));
-        if (dist > 8 || !can_see(c.x, c.y, tx, ty)) continue;
+        if (stealth_turns_ > 0 || dist > 8 || !can_see(c.x, c.y, tx, ty)) continue;
 
         auto pick_victim = [&]() -> int {
             if (tgt_pc >= 0) return tgt_pc;

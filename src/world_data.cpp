@@ -391,6 +391,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         std::memcpy(dst.mage_spells.data(), pc.data() + 0x67e, 62);
         std::memcpy(dst.priest_spells.data(), pc.data() + 0x6bc, 62);
         dst.which_graphic = read_le_i16(pc.data() + 0x6fa);
+        std::memcpy(dst.traits.data(), pc.data() + 0x70c, 15);
         dst.race = read_le_i16(pc.data() + 0x71c);
 
         dst.items.clear();
@@ -601,6 +602,7 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         std::memcpy(pc.data() + 0x67e, src.mage_spells.data(), 62);
         std::memcpy(pc.data() + 0x6bc, src.priest_spells.data(), 62);
         write_le16(pc.data() + 0x6fa, static_cast<uint16_t>(src.which_graphic));
+        std::memcpy(pc.data() + 0x70c, src.traits.data(), 15);
         write_le16(pc.data() + 0x71c, static_cast<uint16_t>(src.race));
         // Rewrite items[24] and equip[24]
         std::memset(pc.data() + 126, 0, 24 * 63);

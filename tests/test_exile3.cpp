@@ -46,6 +46,8 @@ int main(int argc, char** argv) {
     check(tables.monst_mu[28] > 0 && tables.monst_cl[22] > 0, "Data39 caster stats valid");
     check(tables.monst_poison[35] > 0, "Data39 poison stats valid");
     check(tables.monst_breath[73] > 0 && tables.monst_breath[74] > 0, "Data39 breath weapon stats valid");
+    check(tables.monst_fire_res[73] == 2 && tables.monst_cold_res[74] == 2 && tables.monst_poison_res[61] == 2,
+          "Data39 elemental immunities (FireLiz/IceLiz/Ghost) valid");
 
     std::cout << "[2] WorldData (OUTDOOR.DAT & TOWN.DAT)\n";
     e3::WorldData world;
@@ -67,6 +69,7 @@ int main(int argc, char** argv) {
     check(sg.in_town && sg.town_num == 41, "exile3.sav in Ghikra (#41)");
     check(sg.spec_items[0] == 1 && sg.spec_items[2] == 1, "exile3.sav spec_items[0,2] set");
     check(sg.pcs[3].mage_spells[26] != 0, "Ariadne knows Weak Summoning (26) in exile3.sav");
+    check(sg.pcs[3].traits[2] == 1, "Ariadne has Magically Apt trait (traits[2]) in exile3.sav");
 
     const std::filesystem::path rt_path = "/tmp/e3_ctest_rt.sav";
     check(world.write_save(sg, rt_path, err), "Write round-trip save");

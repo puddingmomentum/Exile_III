@@ -51,6 +51,7 @@ void Engine::init_spellbook() {
         {31, false, 5, 4, TargetMode::Enemy, mname(31, "Ice Bolt"),      "Cold 22-38 dmg", {}},
         {33, false, 4, 3, TargetMode::None,  mname(33, "Magic Map"),     "Reveal full map", {}},
         {37, false, 5, 4, TargetMode::Tile,  mname(37, "Wall of Ice"),   "Ice barrier 10t", {}},
+        {38, false, 4, 3, TargetMode::None,  mname(38, "Stealth"),       "Hide from foes", {}},
         {39, false, 6, 4, TargetMode::None,  mname(39, "Major Haste"),   "Party haste 12t", {}},
         {40, false, 8, 5, TargetMode::AoE3,  mname(40, "Fire Storm"),    "3x3 fire + walls!", {}},
         {41, false, 5, 4, TargetMode::AoE3,  mname(41, "Dispel Barrier"),"Break magic barriers", {}},
@@ -65,6 +66,7 @@ void Engine::init_spellbook() {
         {2,  true, 1, 1, TargetMode::None,  pname(2, "Weaken Poison"),  "Reduce poison", {}},
         {3,  true, 2, 1, TargetMode::Enemy, pname(3, "Turn Undead"),    "Smite 10-20 dmg", {}},
         {4,  true, 1, 1, TargetMode::None,  pname(4, "Location"),       "Show exact coords", {}},
+        {5,  true, 3, 2, TargetMode::None,  pname(5, "Sanctuary"),      "Foes ignore party", {}},
         {7,  true, 2, 1, TargetMode::None,  pname(7, "Minor Manna"),    "Conjure +15 food", {}},
         {10, true, 3, 2, TargetMode::None,  pname(10, "Bless"),         "Strong party bless", {}},
         {11, true, 3, 2, TargetMode::None,  pname(11, "Cure Poison"),   "Cure all poison", {}},
@@ -249,7 +251,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (v1.0).");
+    log("Exile III C++ (v1.1).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -276,7 +278,7 @@ void Engine::print_summary() const {
     for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
     int spec_cnt = 0;
     for (uint8_t v : spec_items_) if (v != 0) ++spec_cnt;
-    std::cout << "Exile III C++ Engine (v1.0) Check OK\n"
+    std::cout << "Exile III C++ Engine (v1.1) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -537,6 +539,7 @@ void Engine::load_save_slot(size_t idx) {
     bless_turns_ = 0;
     haste_turns_ = 0;
     flying_turns_ = 0;
+    stealth_turns_ = 0;
     spec_panel_.active = false;
     base_save_raw_ = sg.raw_bytes;
     base_out_c_x_ = sg.out_c_x;
@@ -654,12 +657,12 @@ void Engine::open_party_create() {
     save_menu_.active = false;
     create_ = PartyCreateState{};
     create_.pcs = {{
-        {"Alaric", 0, 0, 0},
-        {"Bryn",   2, 0, 8},
-        {"Kael",   1, 1, 16},
-        {"Lyra",   0, 2, 4},
-        {"Orin",   0, 3, 24},
-        {"Sera",   0, 4, 28},
+        {"Alaric", 0, 0, 0, 1},
+        {"Bryn",   2, 0, 8, 2},
+        {"Kael",   1, 1, 16, 5},
+        {"Lyra",   0, 2, 4, 4},
+        {"Orin",   0, 3, 24, 3},
+        {"Sera",   0, 4, 28, 6},
     }};
     mode_ = GameMode::PartyCreate;
     SDL_StartTextInput();
@@ -686,6 +689,13 @@ void Engine::start_new_party() {
         pc.level = 1;
         pc.skill_pts = 5;
         pc.skills.fill(0);
+        pc.traits.fill(0);
+        if (cfg.trait == 1) pc.traits[0] = 1;       // Toughness
+        else if (cfg.trait == 2) pc.traits[1] = 1;  // Ambidextrous
+        else if (cfg.trait == 3) pc.traits[2] = 1;  // Magically Apt
+        else if (cfg.trait == 4) pc.traits[3] = 1;  // Nimble Fingers
+        else if (cfg.trait == 5) pc.traits[4] = 1;  // Cave Lore
+        else if (cfg.trait == 6) pc.traits[9] = 1;  // Recuperation
         pc.skills[0] = 4; pc.skills[1] = 4; pc.skills[2] = 4; // Str/Dex/Int
         if (cfg.race == 1) { pc.skills[1] += 2; pc.skills[7] += 2; } // Nephilim
         if (cfg.race == 2) { pc.skills[0] += 2; pc.skills[4] += 2; } // Slith
@@ -720,7 +730,7 @@ void Engine::start_new_party() {
     party_gold_ = 350;
     party_food_ = 120;
     light_level_ = 0;
-    bless_turns_ = haste_turns_ = flying_turns_ = 0;
+    bless_turns_ = haste_turns_ = flying_turns_ = stealth_turns_ = 0;
     spec_panel_.active = false;
     stuff_done_.fill(0);
     spec_items_.fill(0);
@@ -859,6 +869,7 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             }
             if (hit(create_.race_rect)) { pc.race = (pc.race + 1) % 3; return; }
             if (hit(create_.preset_rect)) { pc.preset = (pc.preset + 1) % 5; return; }
+            if (hit(create_.trait_rect)) { pc.trait = (pc.trait + 1) % 7; return; }
             if (hit(create_.prev_pic_rect)) { pc.graphic = (pc.graphic + 35) % 36; return; }
             if (hit(create_.next_pic_rect)) { pc.graphic = (pc.graphic + 1) % 36; return; }
             if (hit(create_.start_rect)) { start_new_party(); return; }

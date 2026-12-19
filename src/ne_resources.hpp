@@ -50,6 +50,10 @@ struct GameTables {
     std::array<uint8_t, 200> monst_breath{};     // Data39 (seg 39) + 0x0d48
     std::array<uint8_t, 200> monst_poison{};     // Data39 (seg 39) + 0x0e10
     std::array<uint8_t, 200> monst_spec_skill{}; // Data39 (seg 39) + 0x0ed8
+    std::array<uint8_t, 200> monst_magic_res{};  // Data39 (seg 39) + 0x12c0 (0=none,1=res,2=imm)
+    std::array<uint8_t, 200> monst_fire_res{};   // Data39 (seg 39) + 0x1388
+    std::array<uint8_t, 200> monst_cold_res{};   // Data39 (seg 39) + 0x1450
+    std::array<uint8_t, 200> monst_poison_res{}; // Data39 (seg 39) + 0x1518
     std::vector<MasterItem> master_items;        // Data38 (seg 38): 415 x 59 bytes
 
     // Exact Exile III locutils.c rules (Code17.c: FUN_1080_14f9, FUN_1080_1529, FUN_1080_15a1)

@@ -175,6 +175,7 @@ struct PartyCreatePc {
     int race = 0;   // 0=Human, 1=Nephilim, 2=Slith
     int preset = 0; // 0=Fighter, 1=Archer, 2=Rogue, 3=Mage, 4=Priest
     int graphic = 0;
+    int trait = 0;  // 0=None, 1=Toughness, 2=Ambidextrous, 3=Magically Apt, 4=Nimble Fingers, 5=Cave Lore, 6=Recuperation
 };
 
 struct PartyCreateState {
@@ -183,6 +184,7 @@ struct PartyCreateState {
     std::array<SDL_Rect, 6> row_rects{};
     SDL_Rect race_rect{};
     SDL_Rect preset_rect{};
+    SDL_Rect trait_rect{};
     SDL_Rect prev_pic_rect{};
     SDL_Rect next_pic_rect{};
     SDL_Rect start_rect{};
@@ -456,6 +458,7 @@ private:
     int bless_turns_ = 0;
     int haste_turns_ = 0;
     int flying_turns_ = 0;
+    int stealth_turns_ = 0;
     int selected_pc_ = 0;
     int inv_scroll_ = 0;
     bool facing_left_ = false;

@@ -187,6 +187,7 @@ struct PcRecord {
     int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
     std::array<uint8_t, 62> mage_spells{};
     std::array<uint8_t, 62> priest_spells{};
+    std::array<uint8_t, 15> traits{}; // @ 0x70c..0x71a
     std::vector<PcItem> items;
 };
 

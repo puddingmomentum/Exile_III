@@ -42,7 +42,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ Engine (v1.0) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ Engine (v1.1) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -139,11 +139,16 @@ void Engine::render_party_create() {
     create_.preset_rect = {348, 220, 230, 28};
     draw_btn(create_.preset_rect, std::string("Class: ") + kPresets[sel.preset]);
 
+    static constexpr const char* kTraits[7] = {
+        "None", "Toughness", "Ambidextrous", "Magically Apt", "Nimble Fingers", "Cave Lore", "Recuperation"
+    };
+    create_.trait_rect = {348, 256, 230, 28};
+    draw_btn(create_.trait_rect, std::string("Trait: ") + kTraits[sel.trait % 7]);
+
     assets_.draw_wrapped_text(renderer_, assets_.font_tiny(),
-                              "Type on keyboard to edit name (Backspace to delete).\n"
-                              "Use [ ] or < > for portrait.\n"
-                              "Starts with 350 gold, 120 food, starting gear, spells & 5 skill pts each.",
-                              348, 262, 230, {65, 55, 40, 255});
+                              "Type to rename (Backspace deletes). [ ] or < > for portrait.\n"
+                              "Starts with 350g, 120 food, gear, spells & 5 skill pts.",
+                              348, 294, 230, {65, 55, 40, 255});
 
     create_.start_rect = {366, 402, 230, 34};
     SDL_SetRenderDrawColor(renderer_, 55, 115, 55, 255);
@@ -1391,6 +1396,7 @@ void Engine::render_world() {
     if (in_boat_ > 0) pos_str += " [Boat]";
     if (in_horse_ > 0) pos_str += " [Horse]";
     if (flying_turns_ > 0) pos_str += " [Fly]";
+    if (stealth_turns_ > 0) pos_str += " [Stealth]";
     if (town_hostile_) pos_str += " [HOSTILE]";
     if (combat_mode_) {
         pos_str += " [AP:" + std::to_string(combat_pcs_[static_cast<size_t>(selected_pc_)].ap) + "]";
