@@ -230,7 +230,7 @@ void Engine::render_spell_shop_panel() {
     const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     assets_.draw_text(renderer_, assets_.font_ui(), spell_shop_.title, 22, 46, {110, 35, 20, 255});
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Student: " + pc.name + "  |  Gold: " + std::to_string(party_gold_),
+                      "Student: " + pc.name + " (Tab) | Gold: " + std::to_string(party_gold_),
                       22, 68, {70, 55, 35, 255});
 
     spell_shop_.hit_rects.clear();
@@ -243,17 +243,34 @@ void Engine::render_spell_shop_panel() {
         if (idx >= spell_shop_.offers.size()) break;
         const auto& sp = spell_shop_.offers[idx];
         const int price = spell_shop_.prices[idx];
+        const bool knows = (sp.id >= 0 && sp.id < 62) &&
+            (spell_shop_.priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
+                                : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0));
+        const bool afford = (party_gold_ >= static_cast<uint32_t>(price));
         SDL_Rect r{22, y, 264, 30};
-        SDL_SetRenderDrawColor(renderer_, 220, 210, 178, 255);
+        if (knows) SDL_SetRenderDrawColor(renderer_, 198, 218, 192, 255);
+        else if (afford) SDL_SetRenderDrawColor(renderer_, 220, 210, 178, 255);
+        else SDL_SetRenderDrawColor(renderer_, 202, 196, 180, 255);
         SDL_RenderFillRect(renderer_, &r);
-        SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
+        SDL_SetRenderDrawColor(renderer_, knows ? 55 : 105, knows ? 115 : 85, knows ? 55 : 50, 255);
         SDL_RenderDrawRect(renderer_, &r);
+
+        const std::string tag = knows ? " [KNOWN]" : (" (" + std::to_string(price) + "g)");
+        const SDL_Color col = knows ? SDL_Color{25, 105, 35, 255}
+                            : (afford ? SDL_Color{25, 35, 110, 255} : SDL_Color{115, 110, 105, 255});
         assets_.draw_text(renderer_, assets_.font_tiny(),
-                          std::to_string(row + 1) + ". " + sp.name + " (" + std::to_string(price) + "g)",
-                          28, y + 3, {25, 35, 110, 255});
+                          std::to_string(row + 1) + ". " + sp.name + tag,
+                          28, y + 3, col);
         assets_.draw_text(renderer_, assets_.font_tiny(), sp.short_desc, 165, y + 15, {65, 55, 45, 255});
         spell_shop_.hit_rects.push_back(r);
         y += 34;
+    }
+    if (!spell_shop_.offers.empty()) {
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          std::to_string(spell_shop_.scroll + 1) + "-" +
+                              std::to_string(std::min<int>(static_cast<int>(spell_shop_.offers.size()), spell_shop_.scroll + kPerPage)) +
+                              "/" + std::to_string(spell_shop_.offers.size()),
+                          22, 356, {70, 55, 35, 255});
     }
 
     auto draw_scroll_btns = [&]() {

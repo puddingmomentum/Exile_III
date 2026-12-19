@@ -509,20 +509,11 @@ void Engine::open_spell_shop(bool priest, const std::string& title) {
     spell_shop_.active = true;
     spell_shop_.priest = priest;
     spell_shop_.title = title;
-    const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     const auto& cat = priest ? spells_.priest_spells : spells_.mage_spells;
     for (const auto& sp : cat) {
         if (sp.id < 0 || sp.id >= 62) continue;
-        const bool knows = priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
-                                  : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0);
-        if (!knows) {
-            spell_shop_.offers.push_back(sp);
-            spell_shop_.prices.push_back(sp.min_skill * 40 + sp.sp_cost * 15);
-        }
-    }
-    if (spell_shop_.offers.empty()) {
-        spell_shop_.active = false;
-        log(pc.name + " already knows all spells taught here!");
+        spell_shop_.offers.push_back(sp);
+        spell_shop_.prices.push_back(sp.min_skill * 40 + sp.sp_cost * 15);
     }
 }
 
@@ -530,6 +521,12 @@ void Engine::buy_spell(size_t idx) {
     if (idx >= spell_shop_.offers.size()) return;
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     const auto& sp = spell_shop_.offers[idx];
+    const bool knows = spell_shop_.priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
+                                          : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0);
+    if (knows) {
+        log(pc.name + " already knows " + sp.name + ".");
+        return;
+    }
     const uint32_t price = static_cast<uint32_t>(spell_shop_.prices[idx]);
     if (party_gold_ < price) {
         log("Need " + std::to_string(price) + " gold to learn " + sp.name + ".");
@@ -540,9 +537,6 @@ void Engine::buy_spell(size_t idx) {
     else pc.mage_spells[static_cast<size_t>(sp.id)] = 1;
     if (sfx_enabled_) assets_.play_sound(spell_shop_.priest ? kSfxPriest : kSfxMage);
     log(pc.name + " learned " + sp.name + " (-" + std::to_string(price) + "g)!");
-    spell_shop_.offers.erase(spell_shop_.offers.begin() + static_cast<ptrdiff_t>(idx));
-    spell_shop_.prices.erase(spell_shop_.prices.begin() + static_cast<ptrdiff_t>(idx));
-    if (spell_shop_.offers.empty()) spell_shop_.active = false;
 }
 
 } // namespace e3

@@ -871,6 +871,7 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         if (ev.type == SDL_KEYDOWN) {
             const SDL_Keycode key = ev.key.keysym.sym;
             if (key == SDLK_ESCAPE) spell_shop_.active = false;
+            else if (key == SDLK_TAB) { selected_pc_ = (selected_pc_ + 1) % 6; inv_scroll_ = 0; }
             else if (key == SDLK_UP || key == SDLK_PAGEUP) spell_shop_.scroll = std::max(0, spell_shop_.scroll - 1);
             else if (key == SDLK_DOWN || key == SDLK_PAGEDOWN) spell_shop_.scroll += 1;
             else if (key >= SDLK_1 && key <= SDLK_7) buy_spell(static_cast<size_t>(spell_shop_.scroll + (key - SDLK_1)));
@@ -878,6 +879,11 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             spell_shop_.scroll = std::max(0, spell_shop_.scroll - ev.wheel.y);
         } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
             const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= kStatX && mx <= kStatX + 270 && my >= kStatY + 17 && my < kStatY + 95) {
+                const int row = (my - (kStatY + 17)) / 13;
+                if (row >= 0 && row < 6) { selected_pc_ = row; inv_scroll_ = 0; }
+                return;
+            }
             if (mx >= 140 && mx <= 168 && my >= 352 && my <= 376) { spell_shop_.scroll = std::max(0, spell_shop_.scroll - 3); return; }
             if (mx >= 172 && mx <= 200 && my >= 352 && my <= 376) { spell_shop_.scroll += 3; return; }
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { spell_shop_.active = false; return; }
