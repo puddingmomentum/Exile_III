@@ -385,47 +385,28 @@ void Engine::log(const std::string& msg) {
     }
 }
 
+// The party's job list (party + 0x7bb2, days at + 0x7c2a), as the EXE's Jobs
+// window shows it: job n is string list 17, index n.
 void Engine::open_jobs_popup() {
     std::ostringstream oss;
-    int defeated = 0;
-    for (int i = 0; i < 5; ++i) if (sdf(250, i) != 0) ++defeated;
-    oss << "Day " << current_day() << "  |  Plagues Ended: " << defeated << "/5"
-        << (sdf(250, 5) != 0 ? "  [VALORIM SAVED!]" : "") << "\n\n";
-
-    static constexpr const char* kPlagueNames[5] = {
-        "Slimes (Krizsan / Slime Pit)",
-        "Cockroaches (Shayder / Filth Factory)",
-        "Troglos & Giants (Sharimik / Troglo)",
-        "Golems (Lorelei / New Factory)",
-        "Vahnatai (Gale / Rentar-Ihrno)"
-    };
-    static constexpr int kStartDay[5] = {25, 50, 75, 100, 125};
-    for (int i = 0; i < 5; ++i) {
-        if (sdf(250, i) != 0) {
-            oss << "[SAVED] " << kPlagueNames[i] << "\n";
-        } else {
-            const int st = plague_stage(i);
-            if (st == 0) {
-                oss << "[DAY " << kStartDay[i] << "] " << kPlagueNames[i] << "\n";
-            } else if (st == 3) {
-                oss << "[RUINED] " << kPlagueNames[i] << "\n";
-            } else {
-                oss << "[STG " << st << "/3] " << kPlagueNames[i] << "\n";
-            }
-        }
+    oss << "Day " << current_day() << "\n\n";
+    int shown = 0;
+    for (int i = 0; i < 120; ++i) {
+        const int job = pbyte(0x7bb2 + i);
+        if (job <= 0) continue;
+        ++shown;
+        oss << "Day " << pword(0x7c2a + i * 2) << ": "
+            << format_exile_text(ne_.get_string_or(static_cast<uint16_t>(17 * 300 + job))) << "\n\n";
     }
-
-    oss << "\n--- Side Quests ---\n";
-    auto add_q = [&](const char* label, bool done) {
-        oss << (done ? "[DONE] " : "[OPEN] ") << label << "\n";
-    };
-    add_q("Report to Fort Emergence", sdf(210, 0) != 0);
-    add_q("Clear Goblin Lair", sdf(44, 1) != 0 || sdf(210, 1) != 0);
-    add_q("Investigate Bandit Hideout", sdf(45, 1) != 0 || sdf(210, 3) != 0);
-    add_q("Visit Tower of Magi", sdf(210, 5) != 0);
-    add_q("Amulet of Rapid Returning", spec_items_[7] != 0);
-
-    show_popup("Quests & Valorim Plagues", oss.str());
+    if (shown == 0) oss << "No jobs recorded.\n\n";
+    // Not a window in the original: where each plague stands, from the same rule
+    // town entry uses (plague_stage / plague_stopped).
+    oss << "Plague towns:\n";
+    for (int p = 0; p < 5; ++p) {
+        oss << town_name(p * 4) << ": stage " << plague_stage(p) << "/3" << (plague_stopped(p) ? " (stopped)" : "")
+            << "\n";
+    }
+    show_popup("Jobs", oss.str());
 }
 
 void Engine::open_spec_popup() {
@@ -543,6 +524,10 @@ void Engine::click_toolbar_button(int col, int half_y) {
 }
 
 void Engine::show_popup(const std::string& title, const std::string& body) {
+    if (popup_.active) {
+        popup_queue_.push_back(PendingPopup{title, body, {}, {}, nullptr});
+        return;
+    }
     talk_.active = false;
     spells_.active = false;
     shop_.active = false;
@@ -565,10 +550,27 @@ void Engine::show_popup(const std::string& title, const std::string& body) {
 void Engine::show_choice_popup(const std::string& title, const std::string& body,
                                const std::string& yes_label, const std::string& no_label,
                                std::function<void(bool)> on_choice) {
+    if (popup_.active) {
+        popup_queue_.push_back(PendingPopup{title, body, yes_label, no_label, std::move(on_choice)});
+        return;
+    }
     show_popup(title, body);
     popup_.yes_label = yes_label;
     popup_.no_label = no_label;
     popup_.on_choice = std::move(on_choice);
+}
+
+void Engine::close_popup() {
+    popup_.active = false;
+    popup_.on_choice = nullptr;
+    if (popup_queue_.empty()) return;
+    PendingPopup next = std::move(popup_queue_.front());
+    popup_queue_.pop_front();
+    if (next.on_choice) {
+        show_choice_popup(next.title, next.body, next.yes_label, next.no_label, std::move(next.on_choice));
+    } else {
+        show_popup(next.title, next.body);
+    }
 }
 
 void Engine::load_save_slot(size_t idx) {
@@ -576,6 +578,8 @@ void Engine::load_save_slot(size_t idx) {
     const auto& sg = saves_[idx];
     talk_.active = false;
     popup_.active = false;
+    popup_queue_.clear();
+    pending_exit_pos_.reset();
     spells_.active = false;
     shop_.active = false;
     charsheet_.active = false;
@@ -595,8 +599,28 @@ void Engine::load_save_slot(size_t idx) {
     combat_mode_ = false;
     town_hostile_ = false;
     spent_specials_.clear();
+    town_memory_.towns = sg.remembered_towns;
+    town_memory_.next = sg.remembered_next;
+    base_remembered_towns_ = sg.remembered_towns;
+    base_town_setup_ = sg.town_setup;
+    base_town_misc_ = sg.town_misc;
+    base_misc_town_ = sg.in_town ? sg.town_num : -1;
+    for (size_t i = 0; i < specials::kTownMemorySlots; ++i) {
+        if (const auto* t = world_.town(sg.remembered_towns[i])) {
+            specials::erased_from_misc(t->id, t->special_locs, t->special_ids,
+                                       sg.town_setup.data() + i * specials::kMiscBytes, spent_specials_);
+        }
+    }
+    if (sg.in_town) {
+        if (const auto* t = world_.town(sg.town_num)) {
+            specials::forget_town(t->id, spent_specials_);
+            specials::erased_from_misc(t->id, t->special_locs, t->special_ids, sg.town_misc.data(),
+                                       spent_specials_);
+        }
+    }
     spec_items_ = sg.spec_items;
     stuff_done_ = sg.stuff_done;
+    party_rec_ = sg.party_record;
     boats_ = sg.boats;
     in_boat_ = sg.in_boat;
     horses_ = sg.horses;
@@ -638,6 +662,7 @@ void Engine::load_save_slot(size_t idx) {
         if (active_creatures_.empty()) {
             if (const auto* t = world_.town(town_id_)) {
                 active_creatures_ = t->creatures;
+                apply_creature_start_rules(active_creatures_);
             }
         }
         town_items_ = sg.town_items;
@@ -665,6 +690,7 @@ bool Engine::save_current_game(const std::filesystem::path& dest_path, std::stri
     sg.light_level = static_cast<int16_t>(light_level_);
     sg.pcs = party_pcs_;
     sg.spec_items = spec_items_;
+    sg.party_record = party_rec_;
     sg.stuff_done = stuff_done_;
     sg.boats = boats_;
     sg.in_boat = in_boat_;
@@ -672,6 +698,26 @@ bool Engine::save_current_game(const std::filesystem::path& dest_path, std::stri
     sg.in_horse = in_horse_;
     sg.out_creatures = out_creatures_;
     sg.out_explored = out_explored_;
+
+    // Remembered towns and the current town's special flags (bit 0x02 of misc_i).
+    sg.remembered_towns = town_memory_.towns;
+    sg.remembered_next = town_memory_.next;
+    sg.town_setup = base_town_setup_;
+    for (size_t i = 0; i < specials::kTownMemorySlots; ++i) {
+        uint8_t* slot = sg.town_setup.data() + i * specials::kMiscBytes;
+        if (town_memory_.towns[i] != base_remembered_towns_[i]) std::fill_n(slot, specials::kMiscBytes, 0);
+        if (const auto* t = world_.town(town_memory_.towns[i])) {
+            specials::erased_to_misc(t->id, t->special_locs, t->special_ids, spent_specials_, slot);
+        }
+    }
+    sg.town_misc = base_town_misc_;
+    if (sg.in_town) {
+        if (town_id_ != base_misc_town_) sg.town_misc.fill(0);
+        if (const auto* t = world_.town(town_id_)) {
+            specials::erased_to_misc(t->id, t->special_locs, t->special_ids, spent_specials_,
+                                     sg.town_misc.data());
+        }
+    }
 
     const int save_ox = encounter_.active ? encounter_.return_x : out_x_;
     const int save_oy = encounter_.active ? encounter_.return_y : out_y_;
@@ -803,6 +849,13 @@ void Engine::start_new_party() {
         }
     }
     base_save_raw_.clear();
+    spent_specials_.clear();
+    town_memory_ = specials::TownMemory{};
+    base_remembered_towns_ = town_memory_.towns;
+    base_town_setup_.fill(0);
+    base_town_misc_.fill(0);
+    base_misc_town_ = -1;
+    mode_ = GameMode::Outdoors; // so enter_town below doesn't remember the old game's town
     party_age_ = 0;
     party_gold_ = 350;
     party_food_ = 120;
@@ -810,6 +863,9 @@ void Engine::start_new_party() {
     bless_turns_ = haste_turns_ = flying_turns_ = stealth_turns_ = 0;
     spec_panel_.active = false;
     stuff_done_.fill(0);
+    party_rec_.fill(0);
+    init_party_record_defaults();
+    pending_exit_pos_.reset();
     spec_items_.fill(0);
     spec_items_[0] = 1; // Map of Krizsan Province
     boats_.fill(VehicleRecord{});
@@ -994,10 +1050,12 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
                     auto cb = std::move(popup_.on_choice);
                     popup_.active = false;
                     cb(true);
+                    if (!popup_.active) close_popup();
                 } else if (key == SDLK_n || key == SDLK_ESCAPE) {
                     auto cb = std::move(popup_.on_choice);
                     popup_.active = false;
                     cb(false);
+                    if (!popup_.active) close_popup();
                 }
             } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
                 const int mx = ev.button.x, my = ev.button.y;
@@ -1006,10 +1064,12 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
                         auto cb = std::move(popup_.on_choice);
                         popup_.active = false;
                         cb(true);
+                        if (!popup_.active) close_popup();
                     } else if (mx >= 166 && mx <= 258) {
                         auto cb = std::move(popup_.on_choice);
                         popup_.active = false;
                         cb(false);
+                        if (!popup_.active) close_popup();
                     }
                 }
             }
@@ -1018,7 +1078,7 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         if ((ev.type == SDL_KEYDOWN &&
              (ev.key.keysym.sym == SDLK_ESCAPE || ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_SPACE)) ||
             ev.type == SDL_MOUSEBUTTONDOWN) {
-            popup_.active = false;
+            close_popup();
         }
         return;
     }

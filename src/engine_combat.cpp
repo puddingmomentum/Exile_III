@@ -448,13 +448,13 @@ void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, cons
     spawn_floating_text(m.x, m.y, "-" + std::to_string(dmg), {255, 110, 60, 255});
     if (m.hp <= 0) {
         m.active = false;
+        on_monster_killed(m);
         const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
         pc.experience = static_cast<int16_t>(pc.experience + xp);
         add_field(m.x, m.y, 3, 0, -1, 0); // blood splatter
         if (sfx_enabled_) assets_.play_sound(kSfxDeath);
         log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
         check_level_up(pc);
-        if (m.attitude == 1) check_plague_lair_cleared();
     } else {
         log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
         // Slime splitting trait on hit
@@ -1483,6 +1483,7 @@ void Engine::step_monsters() {
             --c.poison;
             if (c.hp <= 0) {
                 c.active = false;
+                on_monster_killed(c);
                 add_field(c.x, c.y, 3, 0, -1, 0);
                 log(monster_name(c.species) + " dies of poison!");
                 continue;
@@ -1658,6 +1659,7 @@ void Engine::step_monsters() {
             if (sfx_enabled_) assets_.play_sound(kSfxSword);
             if (best->hp <= 0) {
                 best->active = false;
+                on_monster_killed(*best);
                 add_field(best->x, best->y, 3, 0, -1, 0);
                 log("Allied " + monster_name(ally.species) + " slays " + monster_name(best->species) + "!");
             } else {

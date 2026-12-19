@@ -29,6 +29,7 @@ void Engine::start_talk(const TownCreature& npc) {
     talk_.species = npc.species;
     talk_.facial_pic = npc.facial_pic;
     talk_.title = monster_name(npc.species);
+    talk_.creature_idx = creature_index(&npc);
 
     if (npc.personality > 0) {
         const uint32_t p = npc.personality;
@@ -188,64 +189,8 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         }
         return;
     }
-    if (tp.node_type >= 100 && tp.node_type <= 170 &&
-        tp.node_type != 120 && tp.node_type != 122 && tp.node_type != 146 && tp.node_type != 167) { // Story / Quest nodes
-        auto award_quest = [&](int qflag_col, uint32_t gold, int xp, const std::string& msg) {
-            if (sdf(210, qflag_col) != 0) {
-                talk_.body = "You have already completed this task. Thank you for your service!";
-                return;
-            }
-            set_sdf(210, qflag_col, 1);
-            party_gold_ += gold;
-            for (auto& pc : party_pcs_) {
-                if (pc.main_status == 1 && pc.cur_health > 0) {
-                    pc.experience = static_cast<int16_t>(pc.experience + xp);
-                    check_level_up(pc);
-                }
-            }
-            if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
-            talk_.body = msg + "\n\n(Quest Complete: +" + std::to_string(gold) + " gold, +" + std::to_string(xp) + " XP!)";
-            log("Quest reward: +" + std::to_string(gold) + "g, +" + std::to_string(xp) + " XP!");
-        };
-        if (tp.node_type == 100) {
-            set_sdf(210, 0, 1);
-            talk_.body = "You are officially enlisted in the service of Fort Emergence! Investigate the plagues troubling Valorim and report back.";
-        } else if (tp.node_type == 101) {
-            award_quest(1, 150, 25, "The commander commends your service to Valorim and pays your bounty.");
-        } else if (tp.node_type == 102) {
-            if (sdf(210, 2) == 0) {
-                set_sdf(210, 2, 1);
-                party_food_ += 20;
-                talk_.body = "The quartermaster hands you fresh troop rations. (+20 food)";
-                log("Received +20 troop rations.");
-            } else {
-                talk_.body = "You've already drawn your rations for now.";
-            }
-        } else if (tp.node_type == 103) {
-            award_quest(3, 200, 40, "Your evidence is carefully recorded. The authorities reward your diligence.");
-        } else if (tp.node_type == 105) {
-            award_quest(5, 250, 50, "The Tower of Magi rewards your arcane investigation.");
-        } else if (tp.node_type == 109) {
-            if (spec_items_[7] == 0) {
-                spec_items_[7] = 1;
-                if (sfx_enabled_) assets_.play_sound(kSfxMage);
-                talk_.body = "You receive the Amulet of Rapid Returning! (Check Spec panel)";
-                log("Obtained Special Item: Amulet of Rapid Returning!");
-            } else {
-                talk_.body = "You already carry the Amulet of Rapid Returning.";
-            }
-        } else {
-            const int qr = 220 + (tp.node_type % 70);
-            if (sdf(qr, 0) == 0) {
-                set_sdf(qr, 0, 1);
-                party_gold_ += 50;
-                talk_.body = (!tp.response.empty() ? tp.response : (talk_.title + " notes your progress on this quest.")) +
-                             "\n\n(Quest updated! +50g)";
-                log("Quest progress updated (#" + std::to_string(tp.node_type) + ").");
-            } else {
-                talk_.body = !tp.response.empty() ? tp.response : "This matter has already been settled.";
-            }
-        }
+    if (tp.node_type >= 100 && tp.node_type <= 170) { // talk specials compiled into the EXE
+        talk_special(tp.node_type, tp);
         return;
     }
     if (tp.node_type == 3) { // Inn
@@ -289,7 +234,7 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         open_shop(6, "Sell Supplies");
         return;
     }
-    if (tp.node_type == 14 || tp.node_type == 122 || tp.node_type == 167) { // Mage Spell Trainer
+    if (tp.node_type == 14) { // Mage Spell Trainer
         open_spell_shop(false, talk_.title + " — Mage Spells");
         return;
     }
@@ -375,33 +320,6 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         reveal_current_map();
         show_minimap_ = true;
         log("Bought local map (-" + std::to_string(cost) + "g).");
-        return;
-    }
-    if (tp.node_type == 120 || tp.node_type == 146) { // Horse Vendor
-        const uint32_t cost = static_cast<uint32_t>(std::max(500, tp.extra1));
-        if (party_gold_ < cost) { talk_.body = "Horses cost " + std::to_string(cost) + " gold."; return; }
-        party_gold_ -= cost;
-        bool unlocked = false;
-        for (int i = 1; i < 30; ++i) {
-            if (horses_[static_cast<size_t>(i)].exists && horses_[static_cast<size_t>(i)].which_town == town_id_ &&
-                horses_[static_cast<size_t>(i)].property) {
-                horses_[static_cast<size_t>(i)].property = 0;
-                unlocked = true;
-            }
-        }
-        if (!unlocked) {
-            for (int i = 1; i < 30; ++i) {
-                if (!horses_[static_cast<size_t>(i)].exists) {
-                    auto& h = horses_[static_cast<size_t>(i)];
-                    h.exists = 1; h.property = 0; h.which_town = static_cast<int16_t>(town_id_);
-                    h.loc_x = static_cast<uint8_t>(active_x()); h.loc_y = static_cast<uint8_t>(active_y());
-                    break;
-                }
-            }
-        }
-        if (sfx_enabled_) assets_.play_sound(kSfxClick);
-        talk_.body = tp.response + "\n\n(Horses purchased! -" + std::to_string(cost) + "g)";
-        log("Purchased horses (-" + std::to_string(cost) + "g).");
         return;
     }
     if (tp.node_type == 5 || tp.node_type == 6 || tp.node_type == 7 ||

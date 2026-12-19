@@ -25,6 +25,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <unordered_set>
+#include <utility>
 
 namespace e3::specials {
 
@@ -76,5 +78,49 @@ constexpr uint32_t spent_key(bool in_town, int map_idx, int x, int y) {
     return (in_town ? 0x80000000u : 0u) | (static_cast<uint32_t>(map_idx & 0x7fff) << 16) |
            (static_cast<uint32_t>(x & 0xff) << 8) | static_cast<uint32_t>(y & 0xff);
 }
+
+// ---- Remembered towns (FUN_10d8_* in Code28, save writer in Code9) ----
+//
+// The EXE keeps one 64x64 byte array of per-tile flags (misc_i) for the current
+// town; bit 0x02 marks a live special and FUN_1038_0282 clears it when a
+// one-shot special fires. On leaving a town the array is copied into one of
+// four slots (setup[4][64][64]), tagged with the town number in the party
+// record (creature_save[i].which_town). On entering a town with a slot, bits
+// other than 0x18 come back from that slot; any other town starts fresh.
+// Slots are reused round-robin. Outdoor erasures live only in the loaded
+// sector data and are never saved.
+constexpr uint8_t kMiscSpecialBit = 0x02;
+constexpr int16_t kNoTown = 200; // value the EXE leaves in unused slots
+constexpr int kTownMemorySlots = 4;
+constexpr int kMiscDim = 64;
+constexpr size_t kMiscBytes = kMiscDim * kMiscDim;
+
+struct TownMemory {
+    std::array<int16_t, kTownMemorySlots> towns{kNoTown, kNoTown, kNoTown, kNoTown};
+    int16_t next = 0; // party + 0x831c
+
+    int slot_of(int town) const {
+        for (int i = 0; i < kTownMemorySlots; ++i) {
+            if (towns[static_cast<size_t>(i)] == town) return i;
+        }
+        return -1;
+    }
+    // Town exit: keep the town's slot, or take the next one round-robin.
+    // Returns the town that lost its slot, or -1.
+    int remember(int town);
+};
+
+using SpecialLocs = std::array<std::pair<uint8_t, uint8_t>, 40>;
+using SpecialIds = std::array<uint8_t, 40>;
+
+// Adds spent_key()s for the town's specials whose bit 0x02 is clear in misc.
+void erased_from_misc(int town, const SpecialLocs& locs, const SpecialIds& ids, const uint8_t* misc,
+                      std::unordered_set<uint32_t>& spent);
+// Sets bit 0x02 at each of the town's specials unless it is in spent, as the
+// EXE's town loader does (FUN_1038_0245 for every non-zero id).
+void erased_to_misc(int town, const SpecialLocs& locs, const SpecialIds& ids,
+                    const std::unordered_set<uint32_t>& spent, uint8_t* misc);
+// Removes every spent key belonging to the town.
+void forget_town(int town, std::unordered_set<uint32_t>& spent);
 
 } // namespace e3::specials

@@ -406,89 +406,16 @@ void Engine::step_outdoor_creatures() {
     }
 }
 
-int Engine::plague_stage(int plague_idx) const {
-    if (plague_idx < 0 || plague_idx > 4) return 0;
-    if (sdf(250, plague_idx) != 0) return 0; // Plague defeated — city restored!
-    static constexpr int kStartDay[5] = {25, 50, 75, 100, 125};
-    const int d = current_day();
-    const int base = kStartDay[plague_idx];
-    if (d < base) return 0;
-    if (d < base + 25) return 1;
-    if (d < base + 50) return 2;
-    return 3;
-}
 
-void Engine::complete_plague(int plague_idx) {
-    if (plague_idx < 0 || plague_idx > 4) return;
-    if (sdf(250, plague_idx) != 0) return;
-    set_sdf(250, plague_idx, 1);
 
-    static constexpr const char* kTitles[5] = {
-        "Slime Plague Defeated!",
-        "Cockroach Plague Defeated!",
-        "Troglodyte & Giant Plague Defeated!",
-        "Golem Plague Defeated!",
-        "VALORIM SAVED! — Rentar-Ihrno Defeated!"
-    };
-    static constexpr const char* kBodies[5] = {
-        "You shatter the Alien Slime Spawner in the depths of the Slime Pit! The oozing tide recedes and Krizsan is saved! (+400 XP, +300 gold)",
-        "You smash the breeding vats of the Filth Factory! The chittering swarm collapses and Shayder is saved! (+500 XP, +400 gold)",
-        "You break the warlords' pact beneath Castle Troglo and the Giant Caves! The siege lifts and Sharimik is saved! (+650 XP, +500 gold)",
-        "You destroy the arcane control core of the Golem Factory! The rampaging constructs fall inert and Lorelei is saved! (+800 XP, +650 gold)",
-        "You shatter Rentar-Ihrno's vengeance crystal engine! The surface world of Valorim is finally safe for Exile and Empire alike! (+1500 XP, +2000 gold)"
-    };
-    static constexpr int kXp[5]   = {400, 500, 650, 800, 1500};
-    static constexpr int kGold[5] = {300, 400, 500, 650, 2000};
 
-    party_gold_ += static_cast<uint32_t>(kGold[plague_idx]);
-    for (auto& pc : party_pcs_) {
-        if (pc.main_status == 1 && pc.cur_health > 0) {
-            pc.experience += kXp[plague_idx];
-            check_level_up(pc);
-        }
-    }
-    if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
-    if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15, 300);
-
-    int cleared = 0;
-    for (int i = 0; i < 5; ++i) if (sdf(250, i) != 0) ++cleared;
-    std::string msg = kBodies[plague_idx];
-    if (cleared == 5) {
-        set_sdf(250, 5, 1);
-        msg += "\n\nAll 5 plagues have been ended on Day " + std::to_string(current_day()) +
-               "! You are hailed as the Saviors of Valorim!";
-    }
-    show_popup(kTitles[plague_idx], msg);
-    log(std::string(kTitles[plague_idx]) + " (" + std::to_string(cleared) + "/5 plagues ended)");
-}
-
-void Engine::check_plague_lair_cleared() {
-    if (mode_ != GameMode::Town || encounter_.active) return;
-    if (has_live_hostiles()) return;
-    if (town_id_ == 23) complete_plague(0);       // Slime Pit (L2)
-    else if (town_id_ == 27) complete_plague(1);  // Filth Factory (L2)
-    else if (town_id_ == 29 || town_id_ == 31) complete_plague(2); // Under Castle Troglo / Lower Caves of the Giants
-    else if (town_id_ == 63 || town_id_ == 60) complete_plague(3); // New Factory / Tower of Shifting Floors (L3)
-    else if (town_id_ == 64 || town_id_ == 38) complete_plague(4); // Keep of Rentar-Ihrno (L2 / L1)
-}
-
-void Engine::enter_town(int town_id, int enter_dir) {
-    int plague_banner_idx = -1;
-    int plague_banner_stage = 0;
-    if (town_id == 0 || town_id == 4 || town_id == 8 || town_id == 12 || town_id == 16) {
-        const int pidx = town_id / 4;
-        const int st = plague_stage(pidx);
-        if (st > 0 && world_.town(town_id + st) != nullptr) {
-            town_id += st;
-        }
-        plague_banner_idx = pidx;
-        plague_banner_stage = st;
-    }
+void Engine::enter_town(int town_id, int enter_dir, int at_x, int at_y) {
+    town_id = plague_town(town_id);
     const auto* t = world_.town(town_id);
     if (!t) return;
+    if (mode_ == GameMode::Town && !encounter_.active) remember_current_town();
 
     talk_.active = false;
-    popup_.active = false;
     spells_.active = false;
     shop_.active = false;
     charsheet_.active = false;
@@ -507,7 +434,8 @@ void Engine::enter_town(int town_id, int enter_dir) {
     encounter_.active = false;
     combat_mode_ = false;
     town_hostile_ = false;
-    std::erase_if(spent_specials_, [](uint32_t k) { return (k & 0x80000000u) != 0; });
+    // A town with no remembered slot starts with every special live again.
+    if (town_memory_.slot_of(town_id) < 0) specials::forget_town(town_id, spent_specials_);
     fields_.clear();
     vfx_.clear();
     floats_.clear();
@@ -515,6 +443,7 @@ void Engine::enter_town(int town_id, int enter_dir) {
     mode_ = GameMode::Town;
     town_terrain_ = t->terrain;
     active_creatures_ = t->creatures;
+    apply_creature_start_rules(active_creatures_);
     town_items_.clear();
     for (const auto& pi : t->preset_items) {
         if (pi.item_code > 0 && static_cast<size_t>(pi.item_code) < tables_.master_items.size()) {
@@ -547,20 +476,16 @@ void Engine::enter_town(int town_id, int enter_dir) {
         sx = t->size / 2;
         sy = t->size / 2;
     }
+    if (at_x >= 0 && at_y >= 0 && at_x < t->size && at_y < t->size) {
+        sx = at_x;
+        sy = at_y;
+    }
     town_x_ = sx;
     town_y_ = sy;
     town_explored_.assign(static_cast<size_t>(t->size * t->size), 0);
     update_explored();
 
     log("Entered " + town_name(town_id_) + (t->lighting_type > 0 ? " (Dark)." : "."));
-    if (plague_banner_idx >= 0) {
-        if (sdf(250, plague_banner_idx) != 0) {
-            log("The citizens cheer — " + town_name(town_id_) + " is free from the plague!");
-        } else if (plague_banner_stage > 0) {
-            log("WARNING: " + town_name(town_id_) + " is under siege by the plague (Stage " +
-                std::to_string(plague_banner_stage) + "/3)!");
-        }
-    }
 }
 
 void Engine::exit_town(int exit_dx, int exit_dy) {
@@ -569,7 +494,6 @@ void Engine::exit_town(int exit_dx, int exit_dy) {
         return;
     }
     talk_.active = false;
-    popup_.active = false;
     spells_.active = false;
     shop_.active = false;
     charsheet_.active = false;
@@ -585,7 +509,12 @@ void Engine::exit_town(int exit_dx, int exit_dy) {
     fields_.clear();
     vfx_.clear();
     floats_.clear();
-    if (auto pos = world_.find_entrance_for_town(town_id_)) {
+    remember_current_town();
+    if (pending_exit_pos_) {
+        out_x_ = pending_exit_pos_->first;
+        out_y_ = pending_exit_pos_->second;
+        pending_exit_pos_.reset();
+    } else if (auto pos = world_.find_entrance_for_town(town_id_)) {
         out_x_ = pos->first;
         out_y_ = pos->second;
         const int sx = (exit_dx > 0) ? 1 : (exit_dx < 0 ? -1 : 0);
@@ -671,103 +600,9 @@ void Engine::rest_and_camp() {
 
 void Engine::run_town_special(int tid, int sid) {
     if (tid < 0 || sid <= 0 || sid >= 100) return;
-
-    if (run_ported_town_special(tid, sid)) return;
-
-    // Bespoke early-game town specials (Ghikra #41, Goblin Lair #44, Bandit Hideout #45).
-    // These predate the EXE ports and are not taken from the original game.
-    if (tid == 41 && sid == 1 && sdf(41, 1) == 0) {
-        set_sdf(41, 1, 1);
-        for (auto& pc : party_pcs_) {
-            if (pc.main_status == 1 && pc.cur_health > 0) pc.cur_sp = pc.max_sp;
-        }
-        if (sfx_enabled_) assets_.play_sound(kSfxMage);
-        show_popup("Ghikra Crystal Spire", "The Vahnatai crystal hums with resonant energy, restoring your party's spell energy!");
-        return;
-    }
-    if (tid == 44 && sid == 1 && sdf(44, 1) == 0) {
-        set_sdf(44, 1, 1);
-        party_gold_ += 75;
-        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
-        show_popup("Goblin Lair Stash", "You discover the goblins' plundered cache (+75 gold) and clear their foothold!");
-        return;
-    }
-    if (tid == 45 && sid == 1 && sdf(45, 1) == 0) {
-        set_sdf(45, 1, 1);
-        party_gold_ += 100;
-        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
-        show_popup("Bandit Strongbox", "You recover stolen merchant coin from the bandits (+100 gold)!");
-        return;
-    }
-
-    // Bespoke Plague Lair & Endgame Scripts (all 5 Valorim Plagues + Rentar-Ihrno Finale)
-    if (tid == 21 && sid == 1 && sdf(210, 0) == 0) { // Fort Emergence briefing
-        set_sdf(210, 0, 1);
-        show_popup("Fort Emergence Command",
-                   "Commander Anaximander briefs you: five devastating plagues threaten Valorim — Slimes near Krizsan, "
-                   "Cockroaches near Shayder, Troglodytes & Giants near Sharimik, Golems near Lorelei, and an unseen "
-                   "Vahnatai force menacing Gale. Check your Jobs journal anytime to track the plagues!");
-        return;
-    }
-    if ((tid == 24 || tid == 25) && sid == 1 && sdf(210, 5) == 0) { // Tower of Magi
-        set_sdf(210, 5, 1);
-        for (auto& pc : party_pcs_) {
-            if (pc.main_status == 1 && pc.cur_health > 0) pc.cur_sp = pc.max_sp;
-        }
-        if (sfx_enabled_) assets_.play_sound(kSfxMage);
-        show_popup("Tower of Magi",
-                   "The archmages attune your party to the surface leylines (full SP restored) and warn that the "
-                   "plagues are engineered by a vengeful Vahnatai crystal-wright!");
-        return;
-    }
-    if (tid == 23 && sid >= 1 && sdf(250, 0) == 0) { // Slime Pit (L2)
-        show_choice_popup("Alien Slime Spawner",
-                          "A pulsing alien pool of corrosive ooze churns before you, spawning endless slimes toward Krizsan. "
-                          "Shatter the crystal conduit feeding it?",
-                          "Destroy (Y)", "Wait (N)", [this](bool yes) {
-                              if (yes) complete_plague(0);
-                          });
-        return;
-    }
-    if (tid == 27 && sid >= 1 && sdf(250, 1) == 0) { // Filth Factory (L2)
-        show_choice_popup("Roach Breeding Vats",
-                          "Towering vats of foul ichor hatch waves of giant cockroaches bound for Shayder. "
-                          "Sabotage the breeding core?",
-                          "Sabotage (Y)", "Wait (N)", [this](bool yes) {
-                              if (yes) complete_plague(1);
-                          });
-        return;
-    }
-    if ((tid == 29 || tid == 31) && sid >= 1 && sdf(250, 2) == 0) { // Under Castle Troglo / Lower Caves of the Giants
-        show_choice_popup("Warlord Sanctum",
-                          "You uncover the Vahnatai war-beacon driving the Troglodytes and Giants to besiege Sharimik. "
-                          "Smash the crystal beacon?",
-                          "Smash (Y)", "Wait (N)", [this](bool yes) {
-                              if (yes) complete_plague(2);
-                          });
-        return;
-    }
-    if ((tid == 63 || tid == 60) && sid >= 1 && sdf(250, 3) == 0) { // New Factory / Tower of Shifting Floors (L3)
-        show_choice_popup("Golem Control Core",
-                          "A blinding matrix of crystal gears animates the Golem legions marching on Lorelei. "
-                          "Overload the control core?",
-                          "Overload (Y)", "Wait (N)", [this](bool yes) {
-                              if (yes) complete_plague(3);
-                          });
-        return;
-    }
-    if ((tid == 64 || tid == 38) && sid >= 1 && sdf(250, 4) == 0) { // Keep of Rentar-Ihrno (L2 / L1)
-        show_choice_popup("Rentar-Ihrno's Crystal Engine",
-                          "At the heart of the Keep stands Rentar-Ihrno's great vengeance crystal, channeling ruin across Valorim. "
-                          "Strike the crystal and end the plagues forever?",
-                          "Strike! (Y)", "Step Back (N)", [this](bool yes) {
-                              if (yes) complete_plague(4);
-                          });
-        return;
-    }
-
-    // Remaining scripted ids belong to per-town handlers in EXILE3.EXE that are
-    // not ported yet (see docs/specials.md).
+    // Ids without a ported handler belong to per-town functions in EXILE3.EXE
+    // that aren't ported yet (see docs/specials.md); they do nothing.
+    run_ported_town_special(tid, sid);
 }
 
 void Engine::run_outdoor_special(int /*gx*/, int /*gy*/, int /*sid*/) {
@@ -785,6 +620,13 @@ bool Engine::show_special_text(const specials::Resolution& r, const std::string&
     if (body.empty()) return false;
     show_popup(title, format_exile_text(body));
     return true;
+}
+
+// Town exit (Code28): the town keeps its slot or takes the next one; the town
+// that loses a slot forgets its erased specials.
+void Engine::remember_current_town() {
+    const int evicted = town_memory_.remember(town_id_);
+    if (evicted >= 0 && evicted != town_id_) specials::forget_town(evicted, spent_specials_);
 }
 
 void Engine::check_special_encounter(int x, int y) {

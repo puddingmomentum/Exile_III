@@ -269,6 +269,9 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
                 tc.mobile = cp[4];
                 tc.facial_pic = cp[7];
                 tc.personality = static_cast<uint16_t>((cp[12] << 8) | cp[13]);
+                tc.group = cp[8];
+                tc.start_idx = c;
+                tc.kill_flag = cp[9];
                 tc.active = true;
                 t.creatures.push_back(tc);
             }
@@ -321,6 +324,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
     for (size_t i = 0; i < kPartyLen; ++i) {
         party[i] = static_cast<uint8_t>(raw[kPartyOff + i] ^ 0x5c);
     }
+    std::memcpy(out.party_record.data(), party.data(), kPartyLen);
     out.age = read_le32(party.data() + 0);
     out.gold = read_le32(party.data() + 4);
     out.food = read_le32(party.data() + 8);
@@ -331,7 +335,11 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
     out.p_loc_y = party[0x12e7];
 
     // spec_items[55] @ 0x0c, stuff_done[300][10] @ 0x84
-    std::memcpy(out.spec_items.data(), party.data() + 0x0c, out.spec_items.size());
+    // Special items are 16-bit counts: item k at party + 0x0c + 2k (FUN_10e0_00ec
+    // indexes them as item * 2 - 0x24c for codes 300 + k).
+    for (size_t k = 0; k < out.spec_items.size(); ++k) {
+        out.spec_items[k] = static_cast<uint8_t>(std::min<int>(255, std::max<int>(0, read_le_i16(party.data() + 0x0c + k * 2))));
+    }
     std::memcpy(out.stuff_done.data(), party.data() + 0x84, out.stuff_done.size());
 
     // boats[30] @ 0x12ea, in_boat @ 0x6a66, horses[30] @ 0x6a68, in_horse @ 0x6b94
@@ -350,6 +358,14 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         out.horses[i] = read_vehicle(party.data() + 0x6a68 + i * 10);
     }
     out.in_boat = read_le_i16(party.data() + 0x6a66);
+    for (size_t i = 0; i < 4; ++i) {
+        out.remembered_towns[i] = read_le_i16(party.data() + 0x29a6 + i * 0x1594);
+    }
+    out.remembered_next = read_le_i16(party.data() + 0x831c);
+    std::memcpy(out.town_setup.data(), raw.data() + kPartyOff + kPartyLen, kSetupLen);
+    if (sz >= SaveGame::kMiscOffset + out.town_misc.size()) {
+        std::memcpy(out.town_misc.data(), raw.data() + SaveGame::kMiscOffset, out.town_misc.size());
+    }
     out.in_horse = read_le_i16(party.data() + 0x6b94);
 
     // out_c[10] @ 0x6b96 (31 bytes each)
@@ -451,6 +467,9 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 tc.save_slot = static_cast<int>(m);
                 tc.facial_pic = raw[mo + 0x55]; // m_start[7]
                 tc.personality = read_le16(raw.data() + mo + 0x5a); // m_start[12..13] LE in save
+                tc.group = raw[mo + 0x56];     // m_start[8]
+                tc.start_idx = static_cast<int>(m);
+                tc.kill_flag = raw[mo + 0x57]; // m_start[9]
                 if (tc.species != 0) {
                     out.town_monsters.push_back(tc);
                 }
@@ -524,10 +543,9 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
     write_le16(raw.data() + 0, sg.in_town ? SaveGame::kFlagInTown : SaveGame::kFlagOutdoors);
 
     // Patch party_record_type (XOR 0x5c)
-    std::vector<uint8_t> party(kPartyLen);
-    for (size_t i = 0; i < kPartyLen; ++i) {
-        party[i] = static_cast<uint8_t>(raw[kPartyOff + i] ^ 0x5c);
-    }
+    // Start from sg.party_record so fields the engine doesn't model by name
+    // (plot flags, journal) round-trip; the named fields are patched over it.
+    std::vector<uint8_t> party(sg.party_record.begin(), sg.party_record.end());
     write_le32(party.data() + 0, sg.age);
     write_le32(party.data() + 4, sg.gold);
     write_le32(party.data() + 8, sg.food);
@@ -536,7 +554,9 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
     party[0x12e3] = sg.out_c_y;
     party[0x12e6] = sg.p_loc_x;
     party[0x12e7] = sg.p_loc_y;
-    std::memcpy(party.data() + 0x0c, sg.spec_items.data(), sg.spec_items.size());
+    for (size_t k = 0; k < sg.spec_items.size(); ++k) {
+        write_le16(party.data() + 0x0c + k * 2, sg.spec_items[k]);
+    }
     std::memcpy(party.data() + 0x84, sg.stuff_done.data(), sg.stuff_done.size());
     auto write_vehicle = [&](uint8_t* vp, const VehicleRecord& v) {
         vp[0] = v.loc_x; vp[1] = v.loc_y;
@@ -551,6 +571,10 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         write_vehicle(party.data() + 0x6a68 + i * 10, sg.horses[i]);
     }
     write_le16(party.data() + 0x6a66, static_cast<uint16_t>(sg.in_boat));
+    for (size_t i = 0; i < 4; ++i) {
+        write_le16(party.data() + 0x29a6 + i * 0x1594, static_cast<uint16_t>(sg.remembered_towns[i]));
+    }
+    write_le16(party.data() + 0x831c, static_cast<uint16_t>(sg.remembered_next));
     write_le16(party.data() + 0x6b94, static_cast<uint16_t>(sg.in_horse));
     for (size_t i = 0; i < 10; ++i) {
         uint8_t* op = party.data() + 0x6b96 + i * 0x1f;
@@ -620,6 +644,11 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         for (size_t j = 0; j < kPcLen; ++j) {
             raw[base + j] = static_cast<uint8_t>(pc[j] ^ 0x6b);
         }
+    }
+
+    std::memcpy(raw.data() + kPartyOff + kPartyLen, sg.town_setup.data(), sg.town_setup.size());
+    if (raw.size() >= SaveGame::kMiscOffset + sg.town_misc.size()) {
+        std::memcpy(raw.data() + SaveGame::kMiscOffset, sg.town_misc.data(), sg.town_misc.size());
     }
 
     // Write out_info (96x96 = 0x2400 explored outdoor tiles)

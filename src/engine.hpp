@@ -7,7 +7,9 @@
 
 #include <SDL.h>
 
+#include <deque>
 #include <functional>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_set>
@@ -46,10 +48,19 @@ struct TalkState {
     bool ask_mode = false;
     std::string ask_input;
     SDL_Rect ask_rect{};
+    int creature_idx = -1; // index in active_creatures_ of the person talked to
 };
 
 struct PopupState {
     bool active = false;
+    std::string title;
+    std::string body;
+    std::string yes_label;
+    std::string no_label;
+    std::function<void(bool)> on_choice;
+};
+
+struct PendingPopup {
     std::string title;
     std::string body;
     std::string yes_label;
@@ -289,16 +300,71 @@ public:
     size_t priest_spell_count() const { return spells_.priest_spells.size(); }
     int current_day() const { return static_cast<int>(party_age_ / 3700u) + 1; }
     int plague_stage(int plague_idx) const;
-    void complete_plague(int plague_idx);
-    void check_plague_lair_cleared();
+    bool town_special_spent(int town, int x, int y) const {
+        return spent_specials_.count(specials::spent_key(true, town, x, y)) != 0;
+    }
+    const specials::TownMemory& town_memory() const { return town_memory_; }
     bool save_current_game(const std::filesystem::path& dest_path, std::string& error);
 
     void print_summary() const;
 
+    // Test hooks for tests/test_exile3.cpp: drive town specials headlessly.
+    void test_enter_town(int town, int x, int y) { mode_ = GameMode::Outdoors; enter_town(town, 0, x, y); }
+    void test_run_special(int sid) { run_town_special(town_id_, sid); }
+    bool test_popup_open() const { return popup_.active; }
+    bool test_popup_is_choice() const { return popup_.active && popup_.on_choice != nullptr; }
+    const std::string& test_popup_body() const { return popup_.body; }
+    // Closes the current popup; for a choice popup, answers Yes or No.
+    void test_answer(bool yes) {
+        if (!popup_.active) return;
+        if (popup_.on_choice) {
+            auto cb = std::move(popup_.on_choice);
+            popup_.active = false;
+            cb(yes);
+            if (!popup_.active) close_popup();
+        } else {
+            close_popup();
+        }
+    }
+    void test_set_day(int day) { party_age_ = static_cast<uint32_t>((day - 1) * 3700); }
+    void test_set_pword(int off, int16_t v) { set_pword(off, v); }
+    int16_t test_pword(int off) const { return pword(off); }
+    const std::string& test_talk_body() const { return talk_.body; }
+    void test_talk_special(int node) { talk_special(node, TalkTopic{}); }
+    void test_close_all_popups() { for (int i = 0; i < 64 && popup_.active; ++i) test_answer(false); }
+    uint8_t test_pbyte(int off) const { return pbyte(off); }
+    void test_set_pbyte(int off, uint8_t v) { set_pbyte(off, v); }
+    uint8_t test_tile(int x, int y) const { return current_tile(x, y); }
+    int test_town() const { return town_id_; }
+    std::pair<int, int> test_party_pos() const { return {town_x_, town_y_}; }
+    uint32_t test_gold() const { return party_gold_; }
+    uint8_t test_spec_item(int k) const { return spec_items_[static_cast<size_t>(k)]; }
+    const PcRecord& test_pc(int i) const { return party_pcs_[static_cast<size_t>(i)]; }
+    bool test_creature_active(int start_idx) {
+        const auto* c = creature_by_start(start_idx);
+        return c && c->active;
+    }
+    int test_count_group(int group) const {
+        int n = 0;
+        for (const auto& c : active_creatures_) n += (c.group == group) ? 1 : 0;
+        return n;
+    }
+    int test_count_active() const {
+        int n = 0;
+        for (const auto& c : active_creatures_) n += (c.active && c.species != 0) ? 1 : 0;
+        return n;
+    }
+    void test_kill_creature(int start_idx) {
+        if (auto* c = creature_by_start(start_idx)) {
+            c->active = false;
+            on_monster_killed(*c);
+        }
+    }
+
 private:
     void init_spellbook();
     void load_save_slot(size_t idx);
-    void enter_town(int town_id, int enter_dir);
+    void enter_town(int town_id, int enter_dir, int at_x = -1, int at_y = -1);
     void exit_town(int exit_dx = 0, int exit_dy = 0);
     bool read_outdoor_sign_at(int wx, int wy);
     void move_player(int dx, int dy);
@@ -307,6 +373,7 @@ private:
     bool try_bump_terrain(int x, int y);
     void operate_nearby_door_or_lever();
     void show_popup(const std::string& title, const std::string& body);
+    void close_popup(); // closes the current popup and shows the next queued one
     void show_choice_popup(const std::string& title, const std::string& body,
                            const std::string& yes_label, const std::string& no_label,
                            std::function<void(bool)> on_choice);
@@ -340,6 +407,7 @@ private:
     void next_combat_pc();
     void rest_and_camp();
     void check_special_encounter(int x, int y);
+    void remember_current_town();
     bool show_special_text(const specials::Resolution& r, const std::string& title);
     // Ported per-map special handlers from EXILE3.EXE (engine_specials.cpp).
     bool run_exe_dialog(uint16_t dialog_id, std::function<void(int)> on_button = nullptr);
@@ -347,6 +415,68 @@ private:
     void damage_party(int amount, const std::string& cause);
     bool run_ported_town_special(int tid, int sid);
     bool town_special_krizsan(int sid);
+    bool town_special_fort_emergence(int sid);
+    void fort_emergence_briefing();
+    bool town_special_slime_pit_l2(int sid);
+    bool town_special_tower_of_magi(int sid);
+    bool town_special_tower_of_magi_upper(int sid);
+    bool town_special_filth_factory_l2(int sid);
+    bool town_special_under_castle_troglo(int sid);
+    bool town_special_lower_giant_caves(int sid);
+    bool town_special_keep_l1(int sid);
+    bool town_special_ghikra(int sid);
+    bool town_special_goblin_lair(int sid);
+    bool town_special_bandit_hideout(int sid);
+    bool town_special_shifting_floors_l3(int sid);
+    bool town_special_new_factory(int sid);
+    bool town_special_keep_l2(int sid);
+
+    // EXE helpers used by the ported handlers (engine_specials.cpp).
+    // Party-record bytes by DS offset (party record starts at DS:0). Offsets in
+    // stuff_done (0x84..0xc3b) go to stuff_done_.
+    uint8_t pbyte(int ds_off) const;
+    void set_pbyte(int ds_off, uint8_t v);
+    int16_t pword(int ds_off) const;
+    void set_pword(int ds_off, int16_t v);
+    static constexpr int sdf_off(int row, int col) { return 0x84 + row * 10 + col; }
+    void town_text(int idx, int idx2 = -1);                     // FUN_1008_37de / 3812, town list
+    void list_text(int list, int idx, int idx2 = -1);           // same, explicit list
+    void one_time_text(int flag_off, int idx, int idx2 = 0);    // FUN_10e0_0044
+    void ask_exe(uint16_t dialog, std::function<void()> on_yes); // FUN_10e0_0097
+    void exe_treasure(int item, int flag_off, uint16_t dialog, int code,
+                      std::function<void()> on_taken = nullptr); // FUN_10e0_00ec
+    void exe_trap(int flag_off, uint16_t dialog, int type);     // FUN_10e0_03ae (who = 7)
+    void exe_lever(std::pair<int, int> loc, std::function<void(int)> on_pulled); // FUN_10e0_09e5
+    std::pair<int, int> special_loc(int sid) const;             // FUN_10e0_07b7
+    void party_heal(int amount);                                // FUN_10b0_1509
+    void party_restore_sp(int amount);                          // FUN_10b0_1fb3
+    void party_award_xp(int amount);                            // FUN_10b0_1ff2
+    void party_learn_spell(int code);                           // FUN_10b0_366a
+    int party_mage_lore() const;                                // FUN_10b0_302f
+    void party_set_status(int status);                          // FUN_10b0_95db
+    void damage_pc(int pc, int amount);                         // FUN_10b0_9676
+    void set_town_tile(int x, int y, uint8_t t);                // FUN_1080_1b76
+    void swap_town_tile(int x, int y, uint8_t a, uint8_t b);    // FUN_1080_1b1f
+    void move_party_in_town(int x, int y);                      // FUN_10c0_46a4
+    void change_town(int town, int x, int y);                   // FUN_10c0_4a61
+    void set_outdoor_pos(int cx, int cy, int x, int y);         // FUN_1040_2c2d
+    void activate_group(int group, int attitude);               // FUN_1090_4053
+    void add_job(int job);                                      // FUN_1008_3780
+    void plot_text(int idx, int idx2);                          // FUN_1008_386f
+    void on_monster_killed(const TownCreature& m);
+    void apply_creature_start_rules(std::vector<TownCreature>& creatures) const;
+    int town_level() const;                                     // atoi(string 30002 + 20 * town)
+    void area_blast(std::pair<int, int> loc, int amount);       // FUN_1018_99f2 (approximation)
+    TownCreature* creature_by_start(int idx);
+    bool event_day_passed(int day, int idx) const;              // FUN_10d0_54b8
+    bool plague_stopped(int plague_idx) const;
+    int plague_town(int town);                                  // town entry redirect for 0/4/8/12/16
+    void init_party_record_defaults();                          // new party (Code23)
+    void special_death(const TownCreature& m);                  // FUN_10c0_5051 table
+    bool take_item_of_class(int cls);                           // FUN_1070_079e
+    bool give_master_item(int item, int charges = 0);           // FUN_1070_0564 / 0464
+    bool pay_gold(int amount);                                  // FUN_1070_0623
+    void talk_special(int node, const TalkTopic& tp);           // FUN_1020_2eb0
     int pc_at_combat(int x, int y) const;
     int active_x() const;
     int active_y() const;
@@ -493,6 +623,7 @@ private:
 
     TalkState talk_;
     PopupState popup_;
+    std::deque<PendingPopup> popup_queue_; // popups shown while another is open wait here
     ContainerState container_;
     SpellBookState spells_;
     TargetState targeting_;
@@ -508,8 +639,10 @@ private:
     bool combat_mode_ = false;
     bool town_hostile_ = false;
     std::array<CombatPc, 6> combat_pcs_{};
-    std::array<uint8_t, 55> spec_items_{};
+    std::array<uint8_t, 60> spec_items_{};
     std::array<uint8_t, 300 * 10> stuff_done_{};
+    std::optional<std::pair<int, int>> pending_exit_pos_; // FUN_1040_2c2d: where the next town exit lands
+    std::array<uint8_t, 0x8525> party_rec_{}; // decoded party record; plot bytes outside stuff_done live here
     std::array<VehicleRecord, 30> boats_{};
     int16_t in_boat_ = 0;
     std::array<VehicleRecord, 30> horses_{};
@@ -522,6 +655,11 @@ private:
     OutdoorEncounterState encounter_;
     std::vector<std::string> button_labels_; // EXE dialog button captions
     std::unordered_set<uint32_t> spent_specials_; // erased one-shot text specials (specials::spent_key)
+    specials::TownMemory town_memory_;            // the EXE's four remembered towns
+    std::array<uint8_t, 4 * 64 * 64> base_town_setup_{}; // setup[4][64][64] from the loaded save
+    std::array<uint8_t, 64 * 64> base_town_misc_{};      // current town's misc_i from the loaded save
+    std::array<int16_t, 4> base_remembered_towns_{200, 200, 200, 200};
+    int base_misc_town_ = -1; // town whose misc_i base_town_misc_ holds, or -1
     std::vector<ActiveVfx> vfx_;
     std::vector<FloatingText> floats_;
     uint32_t now_ms_ = 0;

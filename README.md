@@ -20,8 +20,8 @@ A clean-room **C++20 / SDL2** re-implementation of Spiderweb Software's *Exile I
   - Split-party tactical combat (`B`, 6 PCs with AP), exact weapon skill matching (Edged/Pole/Bashing/Thrown/Archery), deferred projectile impact VFX (`MISSILES.BMP`), 8-frame spell bursts & persistent floor fields (`FIELDS.BMP`: webs, fire walls, ice walls, force barriers, blood, scorch), and floating combat numbers.
   - **All 62 Mage & 62 Priest spells** loaded from each PC's learned spell flags, interactive viewport targeting cursor (single-target & 3×3 AoE), allied summoning (`Summon Beast`, `Weak Summoning`, `Major Summoning`, `Summon Spirit`), `Remove Curse`, `Identify`, and `True Sight` / `Magic Map`.
   - Monster AI with ranged/magic attacks, enemy Priest healing, enemy Mage `Web`/`Slow`, `Data39` breath weapons, poison-on-hit, low-HP fleeing, Undead 2× `Turn Undead` vulnerability, and Slime splitting.
-  - NPC Dialogue (`TALKPORT.BMP` + `36000+` personality blocks) with SDF-conditional branching, `"Ask About"` keyword search (`A`), quest nodes, Buy/Sell Shops, Inns, Temple Healers, Identifiers, Spell Trainers, and Boat/Horse Vendors.
-  - Party Creator (`N`), Save/Load Slot Manager (`F2`/`F9`), Character Sheet (`X`), Alchemy (`Y`), Item Info/Identify/Enchant/Transfer (`I`), interactive Usable Special Quest Items (`Spec`), Live Quest Journal (`Jobs`), and Settings (`F10`).
+  - NPC Dialogue (`TALKPORT.BMP` + `36000+` personality blocks) with SDF-conditional branching, `"Ask About"` keyword search (`A`), the EXE's talk specials (nodes 100–170), Buy/Sell Shops, Inns, Temple Healers, Identifiers, Spell Trainers, and Boat/Horse Vendors.
+  - Party Creator (`N`), Save/Load Slot Manager (`F2`/`F9`), Character Sheet (`X`), Alchemy (`Y`), Item Info/Identify/Enchant/Transfer (`I`), interactive Usable Special Quest Items (`Spec`), Jobs list (`Jobs`, from the party's EXE job records), and Settings (`F10`).
 
 ---
 
@@ -95,7 +95,7 @@ ctest --test-dir build --output-on-failure -V
 - `src/engine.hpp` & `src/engine_internal.hpp` — Core engine state & shared inline helpers
 - `src/engine_core.cpp` — Lifecycle, menus, party creator, save/load, settings, input loop
 - `src/engine_world.cpp` — Movement, LOS/lighting, Day/Night, fog-of-war, hazards, traps, containers, vehicles, outdoor encounters, alchemy, items
-- `src/engine_talk.cpp` — SDF-branching dialogue, `"Ask About"`, quest nodes, shops, spell trainers, town hostility
+- `src/engine_talk.cpp` — SDF-branching dialogue, `"Ask About"`, shops, spell trainers, town hostility (talk specials 100–170 are in `engine_specials.cpp`)
 - `src/engine_combat.cpp` — Tactical combat, AP, spells, targeting, summoning, monster AI, breath weapons, VFX, floating text
 - `src/engine_render.cpp` — SDL2 rendering for viewport, HUD, automap, and all overlays
 - `src/engine_specials.cpp` — Per-town special handlers ported from `EXILE3.EXE` (see `docs/specials.md`)

@@ -83,6 +83,12 @@ struct TownCreature {
     int asleep = 0;
     int fear = 0;
     int save_slot = -1; // index 0..59 in current_town_type if loaded from .SAV
+    // Creature-start bytes 8 and 9 (record + 0x56/0x57 in a save). Group 200..204
+    // starts hidden until a special calls FUN_1090_4053; otherwise, if group or
+    // kill_flag is set and kill_flag < 10, killing it sets stuff_done[group][kill_flag].
+    int start_idx = -1; // creature slot 0..59 in the town record (the EXE's creature index)
+    uint8_t group = 0;
+    uint8_t kill_flag = 0;
     bool active = true;
 };
 
@@ -227,6 +233,9 @@ struct SaveGame {
     static constexpr size_t kExpectedBytes = 210745;
     static constexpr uint16_t kFlagInTown = 0x053e;
     static constexpr uint16_t kFlagOutdoors = 0x169e;
+    // misc_i of the current town: written after the stored items, the 0x9100 +
+    // 0x6540 block and the 0x1000 block from DS:5cb1 (save writer in Code9).
+    static constexpr size_t kMiscOffset = 183609;
 
     std::string filename;
     std::filesystem::path path;
@@ -243,7 +252,7 @@ struct SaveGame {
     uint8_t p_loc_x = 0;
     uint8_t p_loc_y = 0;
 
-    std::array<uint8_t, 55> spec_items{};       // party + 0x0c (55 special quest items)
+    std::array<uint8_t, 60> spec_items{};       // party + 0x0c + 2k (60 16-bit special item counts)
     std::array<uint8_t, 300 * 10> stuff_done{}; // party + 0x84
     std::array<VehicleRecord, 30> boats{};      // party + 0x12ea
     int16_t in_boat = 0;                        // party + 0x6a66 (0 = none)
@@ -251,6 +260,14 @@ struct SaveGame {
     int16_t in_horse = 0;                       // party + 0x6b94 (0 = none)
     std::array<OutdoorCreature, 10> out_creatures{}; // party + 0x6b96 (31B each)
     std::array<uint8_t, 96 * 96> out_explored{};     // out_info @ kPcBase + 6*kPcLen (0x2400 bytes)
+    // Remembered towns: creature_save[i].which_town @ party + 0x29a6 + i * 0x1594,
+    // next slot @ party + 0x831c, setup[4][64][64] after the party record, and
+    // the current town's misc_i at kMiscOffset (see specials::TownMemory).
+    std::array<uint8_t, 0x8525> party_record{}; // decoded party record (XOR 0x5c removed)
+    std::array<int16_t, 4> remembered_towns{200, 200, 200, 200};
+    int16_t remembered_next = 0;
+    std::array<uint8_t, 4 * 64 * 64> town_setup{};
+    std::array<uint8_t, 64 * 64> town_misc{};
 
     int16_t town_num = 0;
     uint8_t town_x = 0;
