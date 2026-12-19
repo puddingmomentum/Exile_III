@@ -16,6 +16,7 @@ namespace e3 {
 
 enum class GameMode {
     Title,
+    PartyCreate,
     Outdoors,
     Town,
 };
@@ -145,6 +146,41 @@ struct AlchemyState {
     std::vector<SDL_Rect> hit_rects;
 };
 
+struct SaveMenuState {
+    bool active = false;
+    bool saving = false; // false = load, true = save
+    std::vector<SDL_Rect> hit_rects;
+};
+
+struct SpellShopState {
+    bool active = false;
+    bool priest = false;
+    std::string title;
+    std::vector<SpellDef> offers;
+    std::vector<int> prices;
+    std::vector<SDL_Rect> hit_rects;
+    int scroll = 0;
+};
+
+struct PartyCreatePc {
+    std::string name;
+    int race = 0;   // 0=Human, 1=Nephilim, 2=Slith
+    int preset = 0; // 0=Fighter, 1=Archer, 2=Rogue, 3=Mage, 4=Priest
+    int graphic = 0;
+};
+
+struct PartyCreateState {
+    int selected = 0;
+    std::array<PartyCreatePc, 6> pcs{};
+    std::array<SDL_Rect, 6> row_rects{};
+    SDL_Rect race_rect{};
+    SDL_Rect preset_rect{};
+    SDL_Rect prev_pic_rect{};
+    SDL_Rect next_pic_rect{};
+    SDL_Rect start_rect{};
+    SDL_Rect back_rect{};
+};
+
 struct ItemInfoState {
     bool active = false;
     size_t item_idx = 0;
@@ -185,6 +221,7 @@ struct Config {
     bool open_combat = false;
     bool open_charsheet = false;
     bool open_shop_demo = false;
+    bool open_new_party = false;
     bool headless_check = false;
     int start_town = -1;
     int start_out_x = 428;
@@ -275,6 +312,13 @@ private:
     void open_item_info(size_t item_idx);
     void give_item_to_pc(size_t item_idx, int dest_pc);
     void identify_item(size_t item_idx, int cost_gold);
+    void open_party_create();
+    void start_new_party();
+    void open_save_menu(bool saving);
+    void refresh_save_list();
+    void open_spell_shop(bool priest, const std::string& title);
+    void buy_spell(size_t idx);
+    void trigger_town_hostility(const std::string& reason);
     TownCreature* find_nearest_visible_hostile(int max_range);
     void deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, const std::string& verb);
     void attack_monster(TownCreature& m, bool ranged = false);
@@ -307,6 +351,7 @@ private:
     const PcItem* ground_item_at(int x, int y) const;
 
     void render_title();
+    void render_party_create();
     void render_world();
     void render_stat_panel();
     void render_minimap();
@@ -314,6 +359,8 @@ private:
     void render_popup_panel();
     void render_container_panel();
     void render_spellbook_panel();
+    void render_spell_shop_panel();
+    void render_save_menu_panel();
     void render_shop_panel();
     void render_charsheet_panel();
     void render_alchemy_panel();
@@ -373,9 +420,13 @@ private:
     TargetState targeting_;
     AlchemyState alchemy_;
     ItemInfoState item_info_;
+    SaveMenuState save_menu_;
+    SpellShopState spell_shop_;
+    PartyCreateState create_;
     ShopState shop_;
     CharSheetState charsheet_;
     bool combat_mode_ = false;
+    bool town_hostile_ = false;
     std::array<CombatPc, 6> combat_pcs_{};
     std::array<uint8_t, 300 * 10> stuff_done_{};
     std::array<VehicleRecord, 30> boats_{};

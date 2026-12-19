@@ -28,6 +28,8 @@ int main(int argc, char** argv) {
             cfg.open_charsheet = true;
         } else if (std::strcmp(argv[i], "--shop-demo") == 0) {
             cfg.open_shop_demo = true;
+        } else if (std::strcmp(argv[i], "--new-party") == 0) {
+            cfg.open_new_party = true;
         } else if (std::strcmp(argv[i], "--check") == 0) {
             cfg.headless_check = true;
         } else if (std::strcmp(argv[i], "--town") == 0 && i + 1 < argc) {

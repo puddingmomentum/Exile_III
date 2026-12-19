@@ -267,8 +267,11 @@ bool Engine::init(const Config& cfg, std::string& error) {
     if (cfg.open_shop_demo && mode_ != GameMode::Title) {
         open_shop(7, "Ohar's Weaponry");
     }
+    if (cfg.open_new_party) {
+        open_party_create();
+    }
 
-    log("Exile III C++ (Milestone 8).");
+    log("Exile III C++ (Milestone 9).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -291,7 +294,7 @@ void Engine::print_summary() const {
         if (horses_[i].exists) ++active_horses;
     }
     for (const auto& oc : out_creatures_) if (oc.exists) ++active_out_c;
-    std::cout << "Exile III C++ Engine (Milestone 8) Check OK\n"
+    std::cout << "Exile III C++ Engine (Milestone 9) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -440,20 +443,8 @@ void Engine::click_toolbar_button(int col, int half_y) {
             case 2: search_nearby(); break;
             case 3: rest_and_camp(); break;
             case 4: show_minimap_ = !show_minimap_; break;
-            case 5: {
-                std::string err;
-                if (save_current_game(data_dir_ / "exile3_save.sav", err)) log("Saved to exile3_save.sav");
-                else log("Save failed: " + err);
-                break;
-            }
-            case 6: {
-                SaveGame sg; std::string err;
-                if (world_.load_save(data_dir_ / "exile3_save.sav", sg, err)) {
-                    saves_.insert(saves_.begin(), std::move(sg));
-                    load_save_slot(0);
-                } else log("No exile3_save.sav yet.");
-                break;
-            }
+            case 5: open_save_menu(true); break;
+            case 6: open_save_menu(false); break;
             default: break;
         }
     } else if (combat_mode_) {
@@ -493,6 +484,12 @@ void Engine::show_popup(const std::string& title, const std::string& body) {
     shop_.active = false;
     charsheet_.active = false;
     container_.active = false;
+    alchemy_.active = false;
+    item_info_.active = false;
+    save_menu_.active = false;
+    spell_shop_.active = false;
+    targeting_.active = false;
+    town_hostile_ = false;
     popup_.active = true;
     popup_.title = title;
     popup_.body = body;
@@ -578,7 +575,7 @@ void Engine::take_container_item(size_t list_pos) {
         pc.items.push_back(std::move(picked));
         log(pc.name + " takes " + nm + ".");
     }
-    if (it.property) log("Careful — that was someone's property!");
+    if (it.property) trigger_town_hostility("You stole private property!");
     if (sfx_enabled_) assets_.play_sound(kSfxClick);
     town_items_.erase(town_items_.begin() + static_cast<ptrdiff_t>(idx));
     // Refresh container list
@@ -926,9 +923,18 @@ void Engine::load_save_slot(size_t idx) {
     container_.active = false;
     alchemy_.active = false;
     item_info_.active = false;
+    save_menu_.active = false;
+    spell_shop_.active = false;
+    targeting_.active = false;
+    town_hostile_ = false;
+    alchemy_.active = false;
+    item_info_.active = false;
+    save_menu_.active = false;
+    spell_shop_.active = false;
     targeting_.active = false;
     encounter_.active = false;
     combat_mode_ = false;
+    town_hostile_ = false;
     triggered_specials_.clear();
     stuff_done_ = sg.stuff_done;
     boats_ = sg.boats;
@@ -1032,9 +1038,18 @@ void Engine::enter_town(int town_id, int enter_dir) {
     container_.active = false;
     alchemy_.active = false;
     item_info_.active = false;
+    save_menu_.active = false;
+    spell_shop_.active = false;
+    targeting_.active = false;
+    town_hostile_ = false;
+    alchemy_.active = false;
+    item_info_.active = false;
+    save_menu_.active = false;
+    spell_shop_.active = false;
     targeting_.active = false;
     encounter_.active = false;
     combat_mode_ = false;
+    town_hostile_ = false;
     triggered_specials_.clear();
     fields_.clear();
     vfx_.clear();
@@ -1091,6 +1106,12 @@ void Engine::exit_town() {
     shop_.active = false;
     charsheet_.active = false;
     container_.active = false;
+    alchemy_.active = false;
+    item_info_.active = false;
+    save_menu_.active = false;
+    spell_shop_.active = false;
+    targeting_.active = false;
+    town_hostile_ = false;
     combat_mode_ = false;
     triggered_specials_.clear();
     fields_.clear();
@@ -1356,8 +1377,127 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         log("Opened training (Character Sheet).");
         return;
     }
+    if (tp.node_type == 13) { // Sell Supplies
+        open_shop(6, "Sell Supplies");
+        return;
+    }
+    if (tp.node_type == 14 || tp.node_type == 122 || tp.node_type == 167) { // Mage Spell Trainer
+        open_spell_shop(false, talk_.title + " — Mage Spells");
+        return;
+    }
+    if (tp.node_type == 15) { // Priest Spell Trainer
+        open_spell_shop(true, talk_.title + " — Priest Spells");
+        return;
+    }
+    if (tp.node_type == 16) { // Alchemy
+        open_alchemy();
+        return;
+    }
+    if (tp.node_type == 18) { // Temple Healer
+        const uint32_t cost = static_cast<uint32_t>(std::max(25, tp.extra1));
+        if (party_gold_ < cost) {
+            talk_.body = "Healing & resurrection costs " + std::to_string(cost) + " gold.";
+            return;
+        }
+        party_gold_ -= cost;
+        for (auto& pc : party_pcs_) {
+            if (pc.main_status == 1) {
+                pc.cur_health = pc.max_health;
+                pc.cur_sp = pc.max_sp;
+                pc.status.fill(0);
+            }
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+        talk_.body = tp.response + "\n\n(Party healed, cured & revived! -" + std::to_string(cost) + "g)";
+        log("Healed at temple (-" + std::to_string(cost) + "g).");
+        return;
+    }
+    if (tp.node_type == 19) { // Identifier
+        const uint32_t cost = static_cast<uint32_t>(std::max(20, tp.extra1));
+        if (party_gold_ < cost) {
+            talk_.body = "Identification costs " + std::to_string(cost) + " gold.";
+            return;
+        }
+        int cnt = 0;
+        for (auto& pc : party_pcs_)
+            for (auto& it : pc.items)
+                if (!it.identified) { it.identified = true; ++cnt; }
+        if (cnt == 0) { talk_.body = "All of your items are already identified."; return; }
+        party_gold_ -= cost;
+        if (sfx_enabled_) assets_.play_sound(kSfxMage);
+        talk_.body = "Identified " + std::to_string(cnt) + " item(s) for " + std::to_string(cost) + " gold.";
+        log("Identified " + std::to_string(cnt) + " item(s).");
+        return;
+    }
+    if (tp.node_type == 21) { // Boat Vendor
+        const uint32_t cost = static_cast<uint32_t>(std::max(250, tp.extra1));
+        if (party_gold_ < cost) {
+            talk_.body = "A boat costs " + std::to_string(cost) + " gold.";
+            return;
+        }
+        party_gold_ -= cost;
+        bool unlocked = false;
+        for (int i = 1; i < 30; ++i) {
+            if (boats_[static_cast<size_t>(i)].exists && boats_[static_cast<size_t>(i)].which_town == town_id_ &&
+                boats_[static_cast<size_t>(i)].property) {
+                boats_[static_cast<size_t>(i)].property = 0;
+                unlocked = true;
+            }
+        }
+        if (!unlocked) {
+            for (int i = 1; i < 30; ++i) {
+                if (!boats_[static_cast<size_t>(i)].exists) {
+                    auto& b = boats_[static_cast<size_t>(i)];
+                    b.exists = 1; b.property = 0; b.which_town = static_cast<int16_t>(town_id_);
+                    b.loc_x = static_cast<uint8_t>(active_x()); b.loc_y = static_cast<uint8_t>(active_y());
+                    break;
+                }
+            }
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxClick);
+        talk_.body = tp.response + "\n\n(Boat purchased! -" + std::to_string(cost) + "g)";
+        log("Purchased a boat (-" + std::to_string(cost) + "g).");
+        return;
+    }
+    if (tp.node_type == 22) { // Map Vendor
+        const uint32_t cost = static_cast<uint32_t>(std::max(50, tp.extra1));
+        if (party_gold_ < cost) { talk_.body = "Maps cost " + std::to_string(cost) + " gold."; return; }
+        party_gold_ -= cost;
+        talk_.active = false;
+        show_minimap_ = true;
+        log("Bought local map (-" + std::to_string(cost) + "g).");
+        return;
+    }
+    if (tp.node_type == 120 || tp.node_type == 146) { // Horse Vendor
+        const uint32_t cost = static_cast<uint32_t>(std::max(500, tp.extra1));
+        if (party_gold_ < cost) { talk_.body = "Horses cost " + std::to_string(cost) + " gold."; return; }
+        party_gold_ -= cost;
+        bool unlocked = false;
+        for (int i = 1; i < 30; ++i) {
+            if (horses_[static_cast<size_t>(i)].exists && horses_[static_cast<size_t>(i)].which_town == town_id_ &&
+                horses_[static_cast<size_t>(i)].property) {
+                horses_[static_cast<size_t>(i)].property = 0;
+                unlocked = true;
+            }
+        }
+        if (!unlocked) {
+            for (int i = 1; i < 30; ++i) {
+                if (!horses_[static_cast<size_t>(i)].exists) {
+                    auto& h = horses_[static_cast<size_t>(i)];
+                    h.exists = 1; h.property = 0; h.which_town = static_cast<int16_t>(town_id_);
+                    h.loc_x = static_cast<uint8_t>(active_x()); h.loc_y = static_cast<uint8_t>(active_y());
+                    break;
+                }
+            }
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxClick);
+        talk_.body = tp.response + "\n\n(Horses purchased! -" + std::to_string(cost) + "g)";
+        log("Purchased horses (-" + std::to_string(cost) + "g).");
+        return;
+    }
     if (tp.node_type == 5 || tp.node_type == 6 || tp.node_type == 7 ||
-        tp.node_type == 8 || tp.node_type == 11 || tp.node_type == 12) {
+        tp.node_type == 8 || tp.node_type == 11 || tp.node_type == 12 ||
+        tp.node_type == 17 || tp.node_type == 20) {
         const std::string title = tp.response.empty() ? (talk_.title + "'s Shop") : tp.response.substr(0, 28);
         open_shop(tp.node_type, title);
         return;
@@ -1383,6 +1523,7 @@ void Engine::open_shop(int node_type, const std::string& title) {
             else if (node_type == 5) ok = (mi.variety >= 12 && mi.variety <= 16);
             else if (node_type == 11) ok = (mi.variety == 7 || mi.variety == 4 || mi.variety == 11);
             else if (node_type == 12) ok = (mi.variety == 7 || mi.variety == 8 || mi.variety == 18 || mi.variety == 19 || mi.variety == 20);
+            else if (node_type == 17 || node_type == 20) ok = (mi.variety == 7 || mi.bonus > 0 || mi.ability > 0 || mi.variety == 18 || mi.variety == 19);
             if (ok) {
                 shop_.stock.push_back(make_pc_item(mi));
                 if (shop_.stock.size() >= 28) break;
@@ -1872,6 +2013,7 @@ void Engine::pickup_nearby_item() {
             pc.items.push_back(std::move(picked));
             log(pc.name + " picks up " + nm + ".");
         }
+        if (it.property) trigger_town_hostility("You stole private property!");
         if (sfx_enabled_) assets_.play_sound(1);
         town_items_.erase(town_items_.begin() + static_cast<ptrdiff_t>(i));
         return;
@@ -2399,7 +2541,177 @@ void Engine::identify_item(size_t item_idx, int cost_gold) {
     log("Identified: " + it.display_name() + "!");
 }
 
+void Engine::trigger_town_hostility(const std::string& reason) {
+    if (mode_ != GameMode::Town || encounter_.active) return;
+    if (!town_hostile_) {
+        town_hostile_ = true;
+        for (auto& c : active_creatures_) {
+            if (c.active && c.species != 0) c.attitude = 1;
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxSword);
+        log("CRIME! " + reason + " The town turns hostile!");
+    }
+}
+
+void Engine::open_spell_shop(bool priest, const std::string& title) {
+    talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = false;
+    spell_shop_ = SpellShopState{};
+    spell_shop_.active = true;
+    spell_shop_.priest = priest;
+    spell_shop_.title = title;
+    const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    const auto& cat = priest ? spells_.priest_spells : spells_.mage_spells;
+    for (const auto& sp : cat) {
+        if (sp.id < 0 || sp.id >= 62) continue;
+        const bool knows = priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
+                                  : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0);
+        if (!knows) {
+            spell_shop_.offers.push_back(sp);
+            spell_shop_.prices.push_back(sp.min_skill * 40 + sp.sp_cost * 15);
+        }
+    }
+    if (spell_shop_.offers.empty()) {
+        spell_shop_.active = false;
+        log(pc.name + " already knows all spells taught here!");
+    }
+}
+
+void Engine::buy_spell(size_t idx) {
+    if (idx >= spell_shop_.offers.size()) return;
+    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    const auto& sp = spell_shop_.offers[idx];
+    const uint32_t price = static_cast<uint32_t>(spell_shop_.prices[idx]);
+    if (party_gold_ < price) {
+        log("Need " + std::to_string(price) + " gold to learn " + sp.name + ".");
+        return;
+    }
+    party_gold_ -= price;
+    if (spell_shop_.priest) pc.priest_spells[static_cast<size_t>(sp.id)] = 1;
+    else pc.mage_spells[static_cast<size_t>(sp.id)] = 1;
+    if (sfx_enabled_) assets_.play_sound(spell_shop_.priest ? kSfxPriest : kSfxMage);
+    log(pc.name + " learned " + sp.name + " (-" + std::to_string(price) + "g)!");
+    spell_shop_.offers.erase(spell_shop_.offers.begin() + static_cast<ptrdiff_t>(idx));
+    spell_shop_.prices.erase(spell_shop_.prices.begin() + static_cast<ptrdiff_t>(idx));
+    if (spell_shop_.offers.empty()) spell_shop_.active = false;
+}
+
+void Engine::refresh_save_list() {
+    saves_.clear();
+    std::error_code ec;
+    std::vector<std::filesystem::path> paths;
+    for (const auto& entry : std::filesystem::directory_iterator(data_dir_, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".sav") paths.push_back(entry.path());
+    }
+    std::sort(paths.begin(), paths.end());
+    for (const auto& p : paths) {
+        SaveGame sg;
+        std::string err;
+        if (world_.load_save(p, sg, err)) saves_.push_back(std::move(sg));
+    }
+}
+
+void Engine::open_save_menu(bool saving) {
+    refresh_save_list();
+    talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = spell_shop_.active = false;
+    save_menu_.active = true;
+    save_menu_.saving = saving;
+}
+
+void Engine::open_party_create() {
+    save_menu_.active = false;
+    create_ = PartyCreateState{};
+    create_.pcs = {{
+        {"Alaric", 0, 0, 0},
+        {"Bryn",   2, 0, 8},
+        {"Kael",   1, 1, 16},
+        {"Lyra",   0, 2, 4},
+        {"Orin",   0, 3, 24},
+        {"Sera",   0, 4, 28},
+    }};
+    mode_ = GameMode::PartyCreate;
+    SDL_StartTextInput();
+}
+
+void Engine::start_new_party() {
+    SDL_StopTextInput();
+    party_pcs_.fill(PcRecord{});
+    auto give_master = [&](PcRecord& pc, int code, bool eq) {
+        if (code > 0 && static_cast<size_t>(code) < tables_.master_items.size()) {
+            PcItem it = make_pc_item(tables_.master_items[static_cast<size_t>(code)]);
+            it.equipped = eq;
+            it.identified = true;
+            pc.items.push_back(std::move(it));
+        }
+    };
+    for (size_t i = 0; i < 6; ++i) {
+        const auto& cfg = create_.pcs[i];
+        auto& pc = party_pcs_[i];
+        pc.main_status = 1;
+        pc.name = cfg.name.empty() ? ("Hero " + std::to_string(i + 1)) : cfg.name;
+        pc.race = static_cast<int16_t>(cfg.race);
+        pc.which_graphic = static_cast<int16_t>(cfg.graphic);
+        pc.level = 1;
+        pc.skill_pts = 5;
+        pc.skills.fill(0);
+        pc.skills[0] = 4; pc.skills[1] = 4; pc.skills[2] = 4; // Str/Dex/Int
+        if (cfg.race == 1) { pc.skills[1] += 2; pc.skills[7] += 2; } // Nephilim
+        if (cfg.race == 2) { pc.skills[0] += 2; pc.skills[4] += 2; } // Slith
+        if (cfg.preset == 0) { // Fighter
+            pc.skills[0] += 3; pc.skills[3] = 4; pc.skills[8] = 3;
+            pc.max_health = pc.cur_health = 32;
+            give_master(pc, 4, true); give_master(pc, 73, true);
+        } else if (cfg.preset == 1) { // Archer
+            pc.skills[1] += 3; pc.skills[7] = 4; pc.skills[3] = 2;
+            pc.max_health = pc.cur_health = 26;
+            give_master(pc, 2, true); give_master(pc, 70, true);
+        } else if (cfg.preset == 2) { // Rogue
+            pc.skills[1] += 3; pc.skills[14] = 3; pc.skills[15] = 4; pc.skills[3] = 3;
+            pc.max_health = pc.cur_health = 26;
+            give_master(pc, 2, true); give_master(pc, 70, true);
+        } else if (cfg.preset == 3) { // Mage
+            pc.skills[2] += 3; pc.skills[9] = 3; pc.skills[12] = 2;
+            pc.max_health = pc.cur_health = 20;
+            pc.max_sp = pc.cur_sp = 28;
+            for (int s : {0, 1, 2, 3, 6, 11, 20}) pc.mage_spells[static_cast<size_t>(s)] = 1;
+            give_master(pc, 1, true);
+        } else { // Priest
+            pc.skills[2] += 3; pc.skills[10] = 3; pc.skills[12] = 2;
+            pc.max_health = pc.cur_health = 22;
+            pc.max_sp = pc.cur_sp = 28;
+            for (int s : {0, 1, 2, 3, 4, 7, 11}) pc.priest_spells[static_cast<size_t>(s)] = 1;
+            give_master(pc, 1, true);
+        }
+    }
+    base_save_raw_.clear();
+    party_age_ = 0;
+    party_gold_ = 350;
+    party_food_ = 120;
+    light_level_ = 0;
+    bless_turns_ = haste_turns_ = 0;
+    stuff_done_.fill(0);
+    boats_.fill(VehicleRecord{});
+    horses_.fill(VehicleRecord{});
+    in_boat_ = in_horse_ = 0;
+    out_creatures_.fill(OutdoorCreature{});
+    selected_pc_ = 0;
+    inv_scroll_ = 0;
+    out_x_ = 428;
+    out_y_ = 447;
+    enter_town(0, 0);
+    show_popup("New Adventure",
+               "Your new party steps onto the surface of Valorim at Krizsan!\n\n"
+               "Use F2 anytime to save to a player slot, X to spend your 5 starting skill points, "
+               "and talk to locals for quests, spells, and gear.");
+}
+
 void Engine::attack_monster(TownCreature& m, bool ranged) {
+    if (m.attitude != 1) {
+        trigger_town_hostility("You assaulted a citizen!");
+    }
     int attacker = selected_pc_;
     if (party_pcs_[static_cast<size_t>(attacker)].main_status != 1 ||
         party_pcs_[static_cast<size_t>(attacker)].cur_health <= 0) {
@@ -2767,6 +3079,104 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         return;
     }
 
+    if (save_menu_.active) {
+        static constexpr const char* kSaveSlots[5] = {
+            "exile3_slot1.sav", "exile3_slot2.sav", "exile3_slot3.sav", "exile3_slot4.sav", "exile3_save.sav"
+        };
+        auto do_slot = [&](size_t idx) {
+            if (save_menu_.saving) {
+                if (idx >= 5) return;
+                std::string err;
+                if (save_current_game(data_dir_ / kSaveSlots[idx], err)) {
+                    log(std::string("Saved to ") + kSaveSlots[idx]);
+                    refresh_save_list();
+                } else {
+                    log("Save failed: " + err);
+                }
+                save_menu_.active = false;
+            } else {
+                if (idx < saves_.size()) {
+                    save_menu_.active = false;
+                    load_save_slot(idx);
+                }
+            }
+        };
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE) save_menu_.active = false;
+            else if (key >= SDLK_1 && key <= SDLK_8) do_slot(static_cast<size_t>(key - SDLK_1));
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= 430 && mx <= 510 && my >= 384 && my <= 408) { save_menu_.active = false; return; }
+            for (size_t i = 0; i < save_menu_.hit_rects.size(); ++i) {
+                const auto& r = save_menu_.hit_rects[i];
+                if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) {
+                    do_slot(i);
+                    return;
+                }
+            }
+        }
+        return;
+    }
+
+    if (mode_ == GameMode::PartyCreate) {
+        auto& pc = create_.pcs[static_cast<size_t>(create_.selected)];
+        if (ev.type == SDL_TEXTINPUT) {
+            for (const char* p = ev.text.text; *p; ++p) {
+                if (pc.name.size() < 16 && std::isprint(static_cast<unsigned char>(*p))) pc.name.push_back(*p);
+            }
+            return;
+        }
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE) { SDL_StopTextInput(); mode_ = GameMode::Title; }
+            else if (key == SDLK_RETURN) { start_new_party(); }
+            else if (key == SDLK_BACKSPACE && !pc.name.empty()) { pc.name.pop_back(); }
+            else if (key == SDLK_TAB) { create_.selected = (create_.selected + 1) % 6; }
+            else if (key == SDLK_LEFTBRACKET) { pc.graphic = (pc.graphic + 35) % 36; }
+            else if (key == SDLK_RIGHTBRACKET) { pc.graphic = (pc.graphic + 1) % 36; }
+            else if (key >= SDLK_1 && key <= SDLK_6 && (ev.key.keysym.mod & KMOD_CTRL)) {
+                create_.selected = static_cast<int>(key - SDLK_1);
+            }
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            auto hit = [&](const SDL_Rect& r) { return mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h; };
+            for (int i = 0; i < 6; ++i) {
+                if (hit(create_.row_rects[static_cast<size_t>(i)])) { create_.selected = i; return; }
+            }
+            if (hit(create_.race_rect)) { pc.race = (pc.race + 1) % 3; return; }
+            if (hit(create_.preset_rect)) { pc.preset = (pc.preset + 1) % 5; return; }
+            if (hit(create_.prev_pic_rect)) { pc.graphic = (pc.graphic + 35) % 36; return; }
+            if (hit(create_.next_pic_rect)) { pc.graphic = (pc.graphic + 1) % 36; return; }
+            if (hit(create_.start_rect)) { start_new_party(); return; }
+            if (hit(create_.back_rect)) { SDL_StopTextInput(); mode_ = GameMode::Title; return; }
+        }
+        return;
+    }
+
+    if (spell_shop_.active) {
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE) spell_shop_.active = false;
+            else if (key == SDLK_UP || key == SDLK_PAGEUP) spell_shop_.scroll = std::max(0, spell_shop_.scroll - 1);
+            else if (key == SDLK_DOWN || key == SDLK_PAGEDOWN) spell_shop_.scroll += 1;
+            else if (key >= SDLK_1 && key <= SDLK_7) buy_spell(static_cast<size_t>(spell_shop_.scroll + (key - SDLK_1)));
+        } else if (ev.type == SDL_MOUSEWHEEL) {
+            spell_shop_.scroll = std::max(0, spell_shop_.scroll - ev.wheel.y);
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { spell_shop_.active = false; return; }
+            for (size_t i = 0; i < spell_shop_.hit_rects.size(); ++i) {
+                const auto& r = spell_shop_.hit_rects[i];
+                if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) {
+                    buy_spell(static_cast<size_t>(spell_shop_.scroll) + i);
+                    return;
+                }
+            }
+        }
+        return;
+    }
+
     if (popup_.active) {
         if (popup_.on_choice) {
             if (ev.type == SDL_KEYDOWN) {
@@ -3029,8 +3439,10 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
     if (ev.type == SDL_MOUSEBUTTONDOWN) {
         const int mx = ev.button.x, my = ev.button.y;
         if (mode_ == GameMode::Title) {
+            if (mx >= 48 && mx <= 168 && my >= 442 && my <= 462) { open_party_create(); return; }
+            if (mx >= 178 && mx <= 298 && my >= 442 && my <= 462) { open_save_menu(false); return; }
             if (!saves_.empty()) load_save_slot(0);
-            else mode_ = GameMode::Outdoors;
+            else open_party_create();
             return;
         }
         // Click on BUTTONS.BMP toolbar under viewport
@@ -3112,9 +3524,11 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
     const SDL_Keycode key = ev.key.keysym.sym;
     if (mode_ == GameMode::Title) {
         if (key == SDLK_ESCAPE) running = false;
+        else if (key == SDLK_n) open_party_create();
+        else if (key == SDLK_l) open_save_menu(false);
         else if (key == SDLK_RETURN || key == SDLK_SPACE) {
             if (!saves_.empty()) load_save_slot(0);
-            else mode_ = GameMode::Outdoors;
+            else open_party_create();
         } else if (key == SDLK_t) {
             enter_town(town_id_, 0);
         } else if (key >= SDLK_1 && key <= SDLK_4) {
@@ -3130,25 +3544,11 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
     }
 
     if (key == SDLK_F2) {
-        const auto dest = data_dir_ / "exile3_save.sav";
-        std::string err;
-        if (save_current_game(dest, err)) {
-            log("Saved to exile3_save.sav");
-        } else {
-            log("Save failed: " + err);
-        }
+        open_save_menu(true);
         return;
     }
     if (key == SDLK_F9) {
-        const auto dest = data_dir_ / "exile3_save.sav";
-        SaveGame sg;
-        std::string err;
-        if (world_.load_save(dest, sg, err)) {
-            saves_.insert(saves_.begin(), std::move(sg));
-            load_save_slot(0);
-        } else {
-            log("No exile3_save.sav yet.");
-        }
+        open_save_menu(false);
         return;
     }
 
@@ -3337,20 +3737,228 @@ void Engine::render_title() {
     SDL_SetRenderDrawColor(renderer_, 205, 180, 115, 255);
     SDL_RenderDrawRect(renderer_, &banner);
 
+    SDL_Rect bclip{40, 388, 560, 76};
+    SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ Engine (Milestone 8)  —  Enter: Load Save  |  T: Town  |  Esc: Quit",
-                      48, 396, {245, 225, 165, 255});
+                      "Exile III C++ (Milestone 9) — N: New Party | L: Load | Esc: Quit",
+                      48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
     slots << "Quick Load: ";
     for (size_t i = 0; i < saves_.size() && i < 4; ++i) {
-        if (i > 0) slots << "  |  ";
+        if (i > 0) slots << " | ";
         slots << "[" << (i + 1) << "] " << saves_[i].filename;
     }
-    assets_.draw_text(renderer_, assets_.font_small(), slots.str(), 48, 424, {220, 220, 225, 255});
+    assets_.draw_text(renderer_, assets_.font_tiny(), slots.str(), 48, 420, {220, 220, 225, 255});
+
+    SDL_Rect bnew{48, 442, 120, 20};
+    SDL_SetRenderDrawColor(renderer_, 85, 65, 35, 255);
+    SDL_RenderFillRect(renderer_, &bnew);
+    SDL_SetRenderDrawColor(renderer_, 215, 190, 125, 255);
+    SDL_RenderDrawRect(renderer_, &bnew);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "New Party (N)", 66, 445, {245, 235, 200, 255});
+
+    SDL_Rect bload{178, 442, 120, 20};
+    SDL_SetRenderDrawColor(renderer_, 85, 65, 35, 255);
+    SDL_RenderFillRect(renderer_, &bload);
+    SDL_SetRenderDrawColor(renderer_, 215, 190, 125, 255);
+    SDL_RenderDrawRect(renderer_, &bload);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
+
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Full learned spellbook, targeting cursor, monster AI/ranged, Alchemy (Y) & item ID/transfer (I).",
-                      48, 446, {175, 180, 190, 255});
+                      "Party creator, Save/Load, Hostility & Trainers.",
+                      308, 446, {175, 180, 190, 255});
+    SDL_RenderSetClipRect(renderer_, nullptr);
+    if (save_menu_.active) render_save_menu_panel();
+}
+
+void Engine::render_party_create() {
+    SDL_SetRenderDrawColor(renderer_, 28, 24, 20, 255);
+    SDL_RenderClear(renderer_);
+    SDL_Rect box{24, 20, 592, 440};
+    SDL_SetRenderDrawColor(renderer_, 236, 226, 196, 255);
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 95, 70, 35, 255);
+    SDL_RenderDrawRect(renderer_, &box);
+
+    const SDL_Color ink{25, 20, 15, 255};
+    static constexpr const char* kRaces[3] = {"Human", "Nephilim", "Slithzerikai"};
+    static constexpr const char* kPresets[5] = {"Fighter", "Archer", "Rogue", "Mage", "Priest"};
+
+    assets_.draw_text(renderer_, assets_.font_ui(), "Create Your Party — Exile III: Ruined World", 42, 34, {120, 35, 20, 255});
+    assets_.draw_text(renderer_, assets_.font_tiny(),
+                      "Click a hero (or Tab) to edit. Type to rename, click Race/Class/Portrait, then Start Adventure.",
+                      42, 58, {75, 60, 40, 255});
+
+    for (int i = 0; i < 6; ++i) {
+        const auto& pc = create_.pcs[static_cast<size_t>(i)];
+        SDL_Rect r{40, 82 + i * 50, 270, 44};
+        create_.row_rects[static_cast<size_t>(i)] = r;
+        SDL_SetRenderDrawColor(renderer_, i == create_.selected ? 210 : 224, i == create_.selected ? 222 : 214, i == create_.selected ? 245 : 184, 255);
+        SDL_RenderFillRect(renderer_, &r);
+        SDL_SetRenderDrawColor(renderer_, i == create_.selected ? 40 : 120, i == create_.selected ? 60 : 95, i == create_.selected ? 140 : 60, 255);
+        SDL_RenderDrawRect(renderer_, &r);
+        assets_.draw_pc(renderer_, pc.graphic, r.x + 6, r.y + 4, false);
+        assets_.draw_text(renderer_, assets_.font_small(),
+                          std::to_string(i + 1) + ". " + pc.name + (i == create_.selected ? "_" : ""),
+                          r.x + 42, r.y + 6, ink);
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          std::string(kRaces[pc.race]) + "  |  " + kPresets[pc.preset],
+                          r.x + 42, r.y + 24, {70, 55, 35, 255});
+    }
+
+    const auto& sel = create_.pcs[static_cast<size_t>(create_.selected)];
+    SDL_Rect pane{330, 82, 266, 294};
+    SDL_SetRenderDrawColor(renderer_, 226, 216, 186, 255);
+    SDL_RenderFillRect(renderer_, &pane);
+    SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
+    SDL_RenderDrawRect(renderer_, &pane);
+
+    assets_.draw_text(renderer_, assets_.font_ui(), "Hero #" + std::to_string(create_.selected + 1) + ": " + sel.name, 344, 94, {25, 35, 110, 255});
+    assets_.draw_pc(renderer_, sel.graphic, 448, 126, false);
+
+    auto draw_btn = [&](SDL_Rect r, const std::string& label) {
+        SDL_SetRenderDrawColor(renderer_, 196, 178, 134, 255);
+        SDL_RenderFillRect(renderer_, &r);
+        SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+        SDL_RenderDrawRect(renderer_, &r);
+        assets_.draw_text(renderer_, assets_.font_small(), label, r.x + 10, r.y + 5, ink);
+    };
+
+    create_.prev_pic_rect = {388, 132, 42, 26};
+    create_.next_pic_rect = {494, 132, 42, 26};
+    draw_btn(create_.prev_pic_rect, "<");
+    draw_btn(create_.next_pic_rect, ">");
+
+    create_.race_rect = {348, 182, 230, 28};
+    draw_btn(create_.race_rect, std::string("Race: ") + kRaces[sel.race]);
+
+    create_.preset_rect = {348, 220, 230, 28};
+    draw_btn(create_.preset_rect, std::string("Class: ") + kPresets[sel.preset]);
+
+    assets_.draw_wrapped_text(renderer_, assets_.font_tiny(),
+                              "Type on keyboard to edit name (Backspace to delete).\n"
+                              "Use [ ] or < > for portrait.\n"
+                              "Starts with 350 gold, 120 food, starting gear, spells & 5 skill pts each.",
+                              348, 262, 230, {65, 55, 40, 255});
+
+    create_.start_rect = {366, 402, 230, 34};
+    SDL_SetRenderDrawColor(renderer_, 55, 115, 55, 255);
+    SDL_RenderFillRect(renderer_, &create_.start_rect);
+    SDL_SetRenderDrawColor(renderer_, 20, 60, 20, 255);
+    SDL_RenderDrawRect(renderer_, &create_.start_rect);
+    assets_.draw_text(renderer_, assets_.font_ui(), "Start Adventure (Enter)", 382, 410, {245, 245, 230, 255});
+
+    create_.back_rect = {40, 402, 120, 34};
+    draw_btn(create_.back_rect, "Back (Esc)");
+}
+
+void Engine::render_save_menu_panel() {
+    SDL_Rect box{110, 60, 420, 360};
+    SDL_SetRenderDrawColor(renderer_, 236, 226, 196, 255);
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &box);
+
+    const SDL_Color ink{25, 20, 15, 255};
+    assets_.draw_text(renderer_, assets_.font_ui(),
+                      save_menu_.saving ? "Save Game (Choose Slot 1-5)" : "Load Saved Game (Choose 1-8)",
+                      128, 72, {115, 35, 20, 255});
+
+    save_menu_.hit_rects.clear();
+    int y = 104;
+    if (save_menu_.saving) {
+        static constexpr const char* kSaveSlots[5] = {
+            "exile3_slot1.sav", "exile3_slot2.sav", "exile3_slot3.sav", "exile3_slot4.sav", "exile3_save.sav"
+        };
+        for (int i = 0; i < 5; ++i) {
+            SDL_Rect r{126, y, 388, 44};
+            SDL_SetRenderDrawColor(renderer_, 222, 212, 180, 255);
+            SDL_RenderFillRect(renderer_, &r);
+            SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
+            SDL_RenderDrawRect(renderer_, &r);
+            std::string desc = "(Empty Slot)";
+            for (const auto& sg : saves_) {
+                if (sg.filename == kSaveSlots[i]) {
+                    desc = "Day " + std::to_string(sg.day()) + " | Gold " + std::to_string(sg.gold) + " | " +
+                           (sg.in_town ? town_name(sg.town_num) : "Outdoors");
+                    break;
+                }
+            }
+            assets_.draw_text(renderer_, assets_.font_small(), std::to_string(i + 1) + ". " + kSaveSlots[i], 136, y + 6, {25, 35, 110, 255});
+            assets_.draw_text(renderer_, assets_.font_tiny(), desc, 136, y + 24, {70, 55, 35, 255});
+            save_menu_.hit_rects.push_back(r);
+            y += 50;
+        }
+    } else {
+        for (size_t i = 0; i < saves_.size() && i < 8; ++i) {
+            const auto& sg = saves_[i];
+            SDL_Rect r{126, y, 388, 30};
+            SDL_SetRenderDrawColor(renderer_, 222, 212, 180, 255);
+            SDL_RenderFillRect(renderer_, &r);
+            SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
+            SDL_RenderDrawRect(renderer_, &r);
+            const std::string loc = sg.in_town ? town_name(sg.town_num) : "Outdoors";
+            assets_.draw_text(renderer_, assets_.font_tiny(),
+                              std::to_string(i + 1) + ". " + sg.filename + " — Day " + std::to_string(sg.day()) +
+                                  " | " + loc + " | " + std::to_string(sg.gold) + "g",
+                              134, y + 8, ink);
+            save_menu_.hit_rects.push_back(r);
+            y += 34;
+        }
+    }
+
+    SDL_Rect done{430, 384, 80, 24};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &done);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &done);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Close (Esc)", 438, 389, ink);
+}
+
+void Engine::render_spell_shop_panel() {
+    SDL_Rect box{12, 36, 286, 348};
+    SDL_SetRenderDrawColor(renderer_, 235, 226, 198, 255);
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 35, 255);
+    SDL_RenderDrawRect(renderer_, &box);
+
+    const SDL_Color ink{25, 20, 15, 255};
+    const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    assets_.draw_text(renderer_, assets_.font_ui(), spell_shop_.title, 22, 46, {110, 35, 20, 255});
+    assets_.draw_text(renderer_, assets_.font_tiny(),
+                      "Student: " + pc.name + "  |  Gold: " + std::to_string(party_gold_),
+                      22, 68, {70, 55, 35, 255});
+
+    spell_shop_.hit_rects.clear();
+    const int kPerPage = 7;
+    const int max_scroll = std::max(0, static_cast<int>(spell_shop_.offers.size()) - kPerPage);
+    if (spell_shop_.scroll > max_scroll) spell_shop_.scroll = max_scroll;
+    int y = 92;
+    for (int row = 0; row < kPerPage; ++row) {
+        const size_t idx = static_cast<size_t>(spell_shop_.scroll + row);
+        if (idx >= spell_shop_.offers.size()) break;
+        const auto& sp = spell_shop_.offers[idx];
+        const int price = spell_shop_.prices[idx];
+        SDL_Rect r{22, y, 264, 30};
+        SDL_SetRenderDrawColor(renderer_, 220, 210, 178, 255);
+        SDL_RenderFillRect(renderer_, &r);
+        SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
+        SDL_RenderDrawRect(renderer_, &r);
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          std::to_string(row + 1) + ". " + sp.name + " (" + std::to_string(price) + "g)",
+                          28, y + 3, {25, 35, 110, 255});
+        assets_.draw_text(renderer_, assets_.font_tiny(), sp.short_desc, 165, y + 15, {65, 55, 45, 255});
+        spell_shop_.hit_rects.push_back(r);
+        y += 34;
+    }
+
+    SDL_Rect done{210, 352, 78, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &done);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &done);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Done (Esc)", 220, 356, ink);
 }
 
 void Engine::render_popup_panel() {
@@ -4179,7 +4787,9 @@ void Engine::render_world() {
     if (container_.active) render_container_panel();
     if (alchemy_.active) render_alchemy_panel();
     if (item_info_.active) render_item_info_panel();
+    if (spell_shop_.active) render_spell_shop_panel();
     if (popup_.active) render_popup_panel();
+    if (save_menu_.active) render_save_menu_panel();
 
     render_stat_panel();
 
@@ -4212,6 +4822,7 @@ void Engine::render_world() {
     }
     if (in_boat_ > 0) pos_str += " [Boat]";
     if (in_horse_ > 0) pos_str += " [Horse]";
+    if (town_hostile_) pos_str += " [HOSTILE]";
     if (combat_mode_) {
         pos_str += " [AP:" + std::to_string(combat_pcs_[static_cast<size_t>(selected_pc_)].ap) + "]";
     }
@@ -4252,6 +4863,7 @@ void Engine::render_world() {
 
 void Engine::render() {
     if (mode_ == GameMode::Title) render_title();
+    else if (mode_ == GameMode::PartyCreate) render_party_create();
     else render_world();
     SDL_RenderPresent(renderer_);
 }

@@ -485,11 +485,14 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
 }
 
 bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest_path, std::string& error) const {
-    if (sg.raw_bytes.size() < 0x113f7) {
-        error = "No base save buffer available (load a .SAV file first)";
-        return false;
-    }
     std::vector<uint8_t> raw = sg.raw_bytes;
+    if (raw.size() < SaveGame::kExpectedBytes) {
+        raw.assign(SaveGame::kExpectedBytes, 0);
+        // Initialize XOR-encoded regions for brand-new party saves
+        for (size_t i = 0; i < 0x8525; ++i) raw[6 + i] = 0x5c;
+        constexpr size_t kPcBaseInit = 6 + 0x8525 + 0x4000;
+        for (size_t i = 0; i < 6 * 0x722; ++i) raw[kPcBaseInit + i] = 0x6b;
+    }
 
     auto write_le16 = [](uint8_t* p, uint16_t v) {
         p[0] = static_cast<uint8_t>(v & 0xff);
@@ -569,6 +572,9 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
             pc[j] = static_cast<uint8_t>(raw[base + j] ^ 0x6b);
         }
         const auto& src = sg.pcs[i];
+        write_le16(pc.data() + 0, static_cast<uint16_t>(src.main_status));
+        std::memset(pc.data() + 2, 0, 20);
+        std::strncpy(reinterpret_cast<char*>(pc.data() + 2), src.name.c_str(), 19);
         for (size_t s = 0; s < 19; ++s) {
             write_le16(pc.data() + 22 + s * 2, static_cast<uint16_t>(src.skills[s]));
         }
@@ -582,6 +588,10 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         for (size_t s = 0; s < 15; ++s) {
             write_le16(pc.data() + 96 + s * 2, static_cast<uint16_t>(src.status[s]));
         }
+        std::memcpy(pc.data() + 0x67e, src.mage_spells.data(), 62);
+        std::memcpy(pc.data() + 0x6bc, src.priest_spells.data(), 62);
+        write_le16(pc.data() + 0x6fa, static_cast<uint16_t>(src.which_graphic));
+        write_le16(pc.data() + 0x71c, static_cast<uint16_t>(src.race));
         // Rewrite items[24] and equip[24]
         std::memset(pc.data() + 126, 0, 24 * 63);
         std::memset(pc.data() + 0x666, 0, 24);
