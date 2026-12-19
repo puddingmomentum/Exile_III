@@ -1,0 +1,1065 @@
+#include "engine.hpp"
+#include "engine_internal.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <unordered_set>
+
+namespace e3 {
+
+void Engine::add_field(int x, int y, int row, int col, int turns, int kind) {
+    for (auto& f : fields_) {
+        if (f.x == x && f.y == y && f.kind == kind) {
+            f.turns = std::max(f.turns, turns);
+            return;
+        }
+    }
+    fields_.push_back({x, y, row, col, turns, kind});
+}
+
+bool Engine::has_field_kind(int x, int y, int kind) const {
+    for (const auto& f : fields_) {
+        if (f.x == x && f.y == y && f.kind == kind) return true;
+    }
+    return false;
+}
+
+void Engine::tick_fields() {
+    for (auto& f : fields_) {
+        if (f.kind == 2) { // Fire wall damages monsters standing on it
+            if (auto* m = monster_at_mut(f.x, f.y)) {
+                if (m->attitude == 1) {
+                    const int dmg = 3 + static_cast<int>(rng_() % 5);
+                    deal_damage_to_monster(party_pcs_[static_cast<size_t>(selected_pc_)], *m, dmg, "fire burns");
+                }
+            }
+        }
+        if (f.turns > 0) --f.turns;
+    }
+    fields_.erase(std::remove_if(fields_.begin(), fields_.end(),
+                                 [](const FloorField& f) { return f.turns == 0; }),
+                  fields_.end());
+}
+
+void Engine::check_level_up(PcRecord& pc) {
+    while (pc.level < 50 && pc.experience >= pc.level * 100) {
+        ++pc.level;
+        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4;
+        pc.max_health = static_cast<int16_t>(pc.max_health + hp_gain);
+        pc.cur_health = pc.max_health;
+        if (pc.skills[9] > 0 || pc.skills[10] > 0) {
+            const int sp_gain = 3 + static_cast<int>(rng_() % 4) + pc.skills[2] / 3;
+            pc.max_sp = static_cast<int16_t>(pc.max_sp + sp_gain);
+            pc.cur_sp = pc.max_sp;
+        }
+        pc.skill_pts = static_cast<int16_t>(pc.skill_pts + 5);
+        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
+        if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+        log(pc.name + " reached Lv" + std::to_string(pc.level) + "! (+5 SPts)");
+    }
+}
+
+void Engine::tick_statuses() {
+    for (auto& pc : party_pcs_) {
+        if (pc.main_status != 1 || pc.cur_health <= 0) continue;
+        if (pc.status[2] > 0) { // Poison
+            const int dmg = 1 + (pc.status[2] > 4 ? 1 : 0);
+            pc.cur_health = static_cast<int16_t>(std::max(1, pc.cur_health - dmg));
+            --pc.status[2];
+        }
+        if (pc.status[1] > 0) --pc.status[1];
+        if (pc.status[3] > 0) --pc.status[3];
+        else if (pc.status[3] < 0) ++pc.status[3];
+        if (pc.status[11] > 0) --pc.status[11];
+    }
+}
+
+bool Engine::has_live_hostiles() const {
+    for (const auto& c : active_creatures_) {
+        if (c.active && c.species != 0 && c.attitude == 1) return true;
+    }
+    return false;
+}
+
+void Engine::init_creature_hp() {
+    for (auto& c : active_creatures_) {
+        c.max_hp = tables_.monster_max_hp(c.species);
+        c.hp = c.max_hp;
+    }
+}
+
+const TownCreature* Engine::monster_at(int x, int y) const {
+    if (mode_ != GameMode::Town) return nullptr;
+    for (const auto& c : active_creatures_) {
+        if (!c.active || c.species == 0) continue;
+        const int w = tables_.monster_width(c.species);
+        const int h = tables_.monster_height(c.species);
+        if (x >= c.x && x < c.x + w && y >= c.y && y < c.y + h) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+TownCreature* Engine::monster_at_mut(int x, int y) {
+    if (mode_ != GameMode::Town) return nullptr;
+    for (auto& c : active_creatures_) {
+        if (!c.active || c.species == 0) continue;
+        const int w = tables_.monster_width(c.species);
+        const int h = tables_.monster_height(c.species);
+        if (x >= c.x && x < c.x + w && y >= c.y && y < c.y + h) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+const PcItem* Engine::ground_item_at(int x, int y) const {
+    if (mode_ != GameMode::Town) return nullptr;
+    for (const auto& it : town_items_) {
+        if (it.variety > 0 && it.x == x && it.y == y) return &it;
+    }
+    return nullptr;
+}
+
+int Engine::direction_index(int dx, int dy) {
+    if (dx == 0 && dy < 0) return 0; // N
+    if (dx > 0 && dy < 0) return 1;  // NE
+    if (dx > 0 && dy == 0) return 2; // E
+    if (dx > 0 && dy > 0) return 3;  // SE
+    if (dx == 0 && dy > 0) return 4; // S
+    if (dx < 0 && dy > 0) return 5;  // SW
+    if (dx < 0 && dy == 0) return 6; // W
+    return 7;                        // NW
+}
+
+int Engine::creature_index(const TownCreature* ptr) const {
+    if (!ptr || active_creatures_.empty()) return -1;
+    const auto base = active_creatures_.data();
+    const ptrdiff_t diff = ptr - base;
+    if (diff < 0 || static_cast<size_t>(diff) >= active_creatures_.size()) return -1;
+    return static_cast<int>(diff);
+}
+
+void Engine::spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst_row, uint32_t ms) {
+    ActiveVfx v;
+    v.x0 = x0; v.y0 = y0; v.x1 = x1; v.y1 = y1;
+    v.row = row;
+    v.dir = direction_index(x1 - x0, y1 - y0);
+    v.burst_row = burst_row;
+    v.is_burst = false;
+    v.start_ms = now_ms_;
+    v.duration_ms = ms;
+    vfx_.push_back(v);
+}
+
+void Engine::spawn_attack_projectile(int attacker_idx, int target_idx, int row, int burst_row,
+                                     int damage, bool is_miss, int impact_sfx,
+                                     const std::string& verb, const std::string& miss_msg,
+                                     uint32_t ms) {
+    if (target_idx < 0 || static_cast<size_t>(target_idx) >= active_creatures_.size()) return;
+    const auto& tgt = active_creatures_[static_cast<size_t>(target_idx)];
+    ActiveVfx v;
+    v.x0 = active_x(); v.y0 = active_y();
+    v.x1 = tgt.x;   v.y1 = tgt.y;
+    v.row = row;
+    v.dir = direction_index(tgt.x - active_x(), tgt.y - active_y());
+    v.burst_row = burst_row;
+    v.is_burst = false;
+    v.start_ms = now_ms_;
+    v.duration_ms = ms;
+    v.attacker_idx = attacker_idx;
+    v.target_idx = target_idx;
+    v.damage = damage;
+    v.is_miss = is_miss;
+    v.impact_sfx = impact_sfx;
+    v.verb = verb;
+    v.miss_msg = miss_msg;
+    vfx_.push_back(v);
+}
+
+void Engine::spawn_floating_text(int x, int y, const std::string& text, SDL_Color color) {
+    floats_.push_back({static_cast<double>(x), static_cast<double>(y), text, color, now_ms_, 850});
+}
+
+void Engine::summon_ally(uint8_t species, int count) {
+    if (mode_ != GameMode::Town) { log("Summoning requires a town or combat map."); return; }
+    const int dim = town_dim();
+    const int ax = active_x(), ay = active_y();
+    int placed = 0;
+    for (int r = 1; r <= 3 && placed < count; ++r) {
+        for (int dx = -r; dx <= r && placed < count; ++dx) {
+            for (int dy = -r; dy <= r && placed < count; ++dy) {
+                const int nx = ax + dx, ny = ay + dy;
+                if (nx < 0 || ny < 0 || nx >= dim || ny >= dim) continue;
+                if (tables_.is_impassable(current_tile(nx, ny)) || has_field_kind(nx, ny, 3)) continue;
+                if (monster_at(nx, ny) != nullptr) continue;
+                if (combat_mode_ && pc_at_combat(nx, ny) != -1) continue;
+                if (!combat_mode_ && nx == town_x_ && ny == town_y_) continue;
+                TownCreature ally;
+                ally.species = species;
+                ally.attitude = 2; // friendly / summoned ally
+                ally.x = static_cast<uint8_t>(nx);
+                ally.y = static_cast<uint8_t>(ny);
+                ally.mobile = 1;
+                ally.hp = ally.max_hp = std::max(12, species < 200 ? static_cast<int>(tables_.monst_health[species]) : 20);
+                ally.active = true;
+                active_creatures_.push_back(ally);
+                spawn_burst(nx, ny, 14, 220);
+                spawn_floating_text(nx, ny, "ALLY!", {90, 240, 120, 255});
+                ++placed;
+            }
+        }
+    }
+    if (placed > 0) log("Summoned " + std::to_string(placed) + " allied " + monster_name(species) + "!");
+    else log("No room to summon an ally.");
+}
+
+void Engine::spawn_burst(int x, int y, int row, uint32_t ms) {
+    ActiveVfx v;
+    v.x0 = v.x1 = x; v.y0 = v.y1 = y;
+    v.row = row;
+    v.is_burst = true;
+    v.start_ms = now_ms_;
+    v.duration_ms = ms;
+    vfx_.push_back(v);
+}
+
+int Engine::active_x() const {
+    if (combat_mode_ && combat_pcs_[static_cast<size_t>(selected_pc_)].placed) {
+        return combat_pcs_[static_cast<size_t>(selected_pc_)].x;
+    }
+    return town_x_;
+}
+
+int Engine::active_y() const {
+    if (combat_mode_ && combat_pcs_[static_cast<size_t>(selected_pc_)].placed) {
+        return combat_pcs_[static_cast<size_t>(selected_pc_)].y;
+    }
+    return town_y_;
+}
+
+int Engine::pc_at_combat(int x, int y) const {
+    if (!combat_mode_) return -1;
+    for (int i = 0; i < 6; ++i) {
+        if (combat_pcs_[static_cast<size_t>(i)].placed &&
+            party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
+            party_pcs_[static_cast<size_t>(i)].cur_health > 0 &&
+            combat_pcs_[static_cast<size_t>(i)].x == x &&
+            combat_pcs_[static_cast<size_t>(i)].y == y) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void Engine::toggle_combat_mode() {
+    if (mode_ != GameMode::Town) {
+        log("Tactical combat is used in town.");
+        return;
+    }
+    if (combat_mode_) {
+        if (encounter_.active) {
+            end_outdoor_encounter(false);
+            return;
+        }
+        town_x_ = active_x();
+        town_y_ = active_y();
+        combat_mode_ = false;
+        log("Combat ended. Party regrouped.");
+        return;
+    }
+    const int dim = town_dim();
+    combat_mode_ = true;
+    combat_pcs_.fill({});
+    int first_alive = -1;
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status != 1 ||
+            party_pcs_[static_cast<size_t>(i)].cur_health <= 0) continue;
+        if (first_alive < 0) first_alive = i;
+        int px = town_x_, py = town_y_;
+        bool placed = false;
+        for (int r = 0; r <= 3 && !placed; ++r) {
+            for (int dx = -r; dx <= r && !placed; ++dx) {
+                for (int dy = -r; dy <= r && !placed; ++dy) {
+                    const int nx = town_x_ + dx, ny = town_y_ + dy;
+                    if (nx < 0 || ny < 0 || nx >= dim || ny >= dim) continue;
+                    if (tables_.is_impassable(current_tile(nx, ny))) continue;
+                    if (monster_at(nx, ny) != nullptr) continue;
+                    if (pc_at_combat(nx, ny) != -1) continue;
+                    px = nx; py = ny; placed = true;
+                }
+            }
+        }
+        combat_pcs_[static_cast<size_t>(i)] = {px, py, 4 + (haste_turns_ > 0 ? 2 : 0), facing_left_, true};
+    }
+    if (first_alive >= 0) selected_pc_ = first_alive;
+    log("COMBAT MODE! (Enter: pass, B: regroup)");
+}
+
+void Engine::next_combat_pc() {
+    if (!combat_mode_) return;
+    for (int step = 1; step <= 6; ++step) {
+        const int idx = (selected_pc_ + step) % 6;
+        if (combat_pcs_[static_cast<size_t>(idx)].placed &&
+            party_pcs_[static_cast<size_t>(idx)].main_status == 1 &&
+            party_pcs_[static_cast<size_t>(idx)].cur_health > 0 &&
+            combat_pcs_[static_cast<size_t>(idx)].ap > 0) {
+            selected_pc_ = idx;
+            inv_scroll_ = 0;
+            return;
+        }
+    }
+    // Round complete -> monsters act and refill AP
+    party_age_ += 1;
+    if (light_level_ > 0) --light_level_;
+    if (bless_turns_ > 0) --bless_turns_;
+    if (haste_turns_ > 0) --haste_turns_;
+    tick_statuses();
+    tick_fields();
+    step_monsters();
+    if (encounter_.active && !has_live_hostiles()) {
+        end_outdoor_encounter(true);
+        return;
+    }
+    int first_alive = -1;
+    for (int i = 0; i < 6; ++i) {
+        if (combat_pcs_[static_cast<size_t>(i)].placed &&
+            party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
+            party_pcs_[static_cast<size_t>(i)].cur_health > 0) {
+            combat_pcs_[static_cast<size_t>(i)].ap = 4 + (haste_turns_ > 0 ? 2 : 0);
+            if (first_alive < 0) first_alive = i;
+        }
+    }
+    if (first_alive >= 0) selected_pc_ = first_alive;
+}
+
+void Engine::consume_ap(int cost) {
+    if (!combat_mode_) {
+        advance_turn();
+        return;
+    }
+    auto& cpc = combat_pcs_[static_cast<size_t>(selected_pc_)];
+    cpc.ap = std::max(0, cpc.ap - cost);
+    if (cpc.ap == 0) {
+        next_combat_pc();
+    }
+}
+
+int Engine::roll_monster_damage(uint8_t species) {
+    if (species >= 200) return 3;
+    int total = 0;
+    const uint16_t attacks[3] = {tables_.monst_a1[species], tables_.monst_a2[species], tables_.monst_a3[species]};
+    for (uint16_t a : attacks) {
+        if (a >= 100 && (a / 100) <= 12 && (a % 100) >= 2) {
+            const int dice = a / 100;
+            const int sides = a % 100;
+            for (int d = 0; d < dice; ++d) {
+                total += static_cast<int>(rng_() % static_cast<uint32_t>(sides)) + 1;
+            }
+        }
+    }
+    if (total == 0) {
+        total = 2 + tables_.monster_lvl(species) / 2 + static_cast<int>(rng_() % 5);
+    }
+    return total;
+}
+
+int Engine::pc_weapon_damage(const PcRecord& pc) const {
+    int best = 2 + pc.skills[0] / 2; // unarmed + Str
+    for (const auto& it : pc.items) {
+        if (it.equipped && (it.variety == 1 || it.variety == 2)) {
+            const int skill = std::max({pc.skills[3], pc.skills[4], pc.skills[5]});
+            const int w = std::max(1, static_cast<int>(it.item_level)) + it.bonus + pc.skills[0] / 2 + skill / 2;
+            if (w > best) best = w;
+        }
+    }
+    if (bless_turns_ > 0) best += 3;
+    return best;
+}
+
+int Engine::pc_armor_defense(const PcRecord& pc) const {
+    int def = pc.skills[1] / 3 + pc.skills[8] / 2; // Dex + Defense
+    for (const auto& it : pc.items) {
+        if (it.equipped && it.variety >= 12 && it.variety <= 19) {
+            def += it.item_level + it.bonus + it.protection;
+        }
+    }
+    if (bless_turns_ > 0) def += 2;
+    return def;
+}
+
+TownCreature* Engine::find_nearest_visible_hostile(int max_range) {
+    if (mode_ != GameMode::Town) return nullptr;
+    TownCreature* best = nullptr;
+    int best_d = 999;
+    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
+        auto& c = active_creatures_[ci];
+        if (!c.active || c.species == 0 || c.attitude != 1) continue;
+        const bool doomed = std::any_of(vfx_.begin(), vfx_.end(), [&](const ActiveVfx& v) {
+            return !v.is_burst && v.target_idx == static_cast<int>(ci) && !v.is_miss && v.damage >= c.hp;
+        });
+        if (doomed) continue;
+        const int d = std::max(std::abs(c.x - active_x()), std::abs(c.y - active_y()));
+        if (d <= max_range && d < best_d && is_tile_visible(c.x, c.y)) {
+            best = &c;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, const std::string& verb) {
+    m.hp -= dmg;
+    spawn_floating_text(m.x, m.y, "-" + std::to_string(dmg), {255, 110, 60, 255});
+    if (m.hp <= 0) {
+        m.active = false;
+        const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
+        pc.experience = static_cast<int16_t>(pc.experience + xp);
+        add_field(m.x, m.y, 3, 0, -1, 0); // blood splatter
+        if (sfx_enabled_) assets_.play_sound(kSfxDeath);
+        log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
+        check_level_up(pc);
+    } else {
+        log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
+    }
+}
+
+void Engine::begin_spell_target(const SpellDef& sp) {
+    if (mode_ != GameMode::Town) {
+        log("That spell requires a town or combat target.");
+        return;
+    }
+    targeting_.active = true;
+    targeting_.pending_spell = sp;
+    targeting_.range = 6;
+    targeting_.aoe_radius = (sp.target_mode == TargetMode::AoE3) ? 1 : 0;
+    if (auto* h = find_nearest_visible_hostile(6)) {
+        targeting_.x = h->x;
+        targeting_.y = h->y;
+    } else {
+        targeting_.x = active_x();
+        targeting_.y = active_y();
+    }
+    log("Target " + sp.name + ": click or arrows+Enter (Esc cancel).");
+}
+
+void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
+    targeting_.active = false;
+    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    const int skill = sp.is_priest ? pc.skills[10] : pc.skills[9];
+    const int dist = std::max(std::abs(tx - active_x()), std::abs(ty - active_y()));
+    if (dist > targeting_.range || !is_tile_visible(tx, ty)) {
+        log("Target out of range or sight.");
+        return;
+    }
+    auto* tgt = monster_at_mut(tx, ty);
+    if (sp.target_mode == TargetMode::Enemy && (!tgt || tgt->attitude != 1)) {
+        log("No hostile enemy at that tile.");
+        return;
+    }
+
+    pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+    if (!sp.is_priest) {
+        if (sp.id == 1 || sp.id == 11 || sp.id == 27 || sp.id == 31 || sp.id == 48) { // Spark / Flame / Flame Arrows / Ice Bolt / Kill
+            const int dmg = (sp.id == 1)  ? (6 + static_cast<int>(rng_() % 7) + skill)
+                          : (sp.id == 11) ? (12 + static_cast<int>(rng_() % 13) + skill * 2)
+                          : (sp.id == 27) ? (20 + static_cast<int>(rng_() % 16) + skill * 3)
+                          : (sp.id == 31) ? (22 + static_cast<int>(rng_() % 17) + skill * 3)
+                                          : (45 + static_cast<int>(rng_() % 35) + skill * 4);
+            const int mrow = (sp.id == 1 || sp.id == 31) ? 6 : (sp.id == 48 ? 8 : 2);
+            const int brow = (sp.id == 1 || sp.id == 31 || sp.id == 48) ? 14 : 13;
+            const uint16_t sfx = (sp.id == 11 || sp.id == 27) ? kSfxFire : kSfxMage;
+            if (sfx_enabled_) assets_.play_sound(sfx);
+            spawn_attack_projectile(selected_pc_, creature_index(tgt), mrow, brow, dmg, false, sfx,
+                                    sp.id == 31 ? "freezes" : (sp.id == 48 ? "blasts" : (sp.id == 1 ? "zaps" : "burns")));
+        } else if (sp.id == 4 || sp.id == 24) { // Scare / Fear
+            tgt->fear = std::max(tgt->fear, sp.id == 4 ? 5 : 10);
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(monster_name(tgt->species) + " is terrified!");
+        } else if (sp.id == 5) { // Flame Cloud / Wall of Fire
+            add_field(tx, ty, 0, 0, 10, 2);
+            spawn_burst(tx, ty, 13);
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            log(pc.name + " summons a flame cloud!");
+        } else if (sp.id == 7) { // Scry Monster
+            std::ostringstream oss;
+            oss << monster_name(tgt->species) << " (Lv " << static_cast<int>(tables_.monster_lvl(tgt->species)) << ")\n"
+                << "HP: " << tgt->hp << "/" << tgt->max_hp
+                << "  |  Armor: " << static_cast<int>(tables_.monster_arm(tgt->species)) << "\n"
+                << "Mage: " << static_cast<int>(tables_.monst_mu[tgt->species])
+                << "  |  Priest: " << static_cast<int>(tables_.monst_cl[tgt->species])
+                << "  |  Poison: " << static_cast<int>(tables_.monst_poison[tgt->species]);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            show_popup("Scry Monster", oss.str());
+        } else if (sp.id == 8) { // Goo (Web)
+            add_field(tx, ty, 0, 5, 10, 1);
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " traps the tile in goo!");
+        } else if (sp.id == 10 || sp.id == 30) { // Minor Poison / Poison
+            tgt->poison += (sp.id == 10 ? 4 : 8) + skill;
+            spawn_burst(tx, ty, 15);
+            spawn_floating_text(tx, ty, "POISON!", {80, 230, 80, 255});
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(monster_name(tgt->species) + " is poisoned!");
+        } else if (sp.id == 12) { // Slow
+            tgt->slow += 6 + skill;
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(monster_name(tgt->species) + " is slowed!");
+        } else if (sp.id == 15) { // Stinking Cloud 3x3
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy) {
+                    add_field(tx + dx, ty + dy, 0, 2, 8, 1);
+                    if (auto* m = monster_at_mut(tx + dx, ty + dy)) if (m->attitude == 1) m->poison += 3;
+                }
+            spawn_burst(tx, ty, 15);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " summons a stinking cloud!");
+        } else if (sp.id == 18 || sp.id == 41) { // Dispel Fields / Dispel Barrier 3x3
+            fields_.erase(std::remove_if(fields_.begin(), fields_.end(), [&](const FloorField& f) {
+                return f.kind > 0 && std::abs(f.x - tx) <= 1 && std::abs(f.y - ty) <= 1;
+            }), fields_.end());
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " dispels magical barriers & fields!");
+        } else if (sp.id == 19) { // Sleep Cloud 3x3
+            int slept = 0;
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                    if (auto* m = monster_at_mut(tx + dx, ty + dy))
+                        if (m->attitude == 1) { m->asleep += 5; ++slept; }
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " casts Sleep Cloud (" + std::to_string(slept) + " affected)!");
+        } else if (sp.id == 22 || sp.id == 40) { // Fireball / Fire Storm 3x3 AoE
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            spawn_projectile(active_x(), active_y(), tx, ty, 2, 13, 180);
+            int hits = 0;
+            for (int dx = -1; dx <= 1; ++dx) {
+                for (int dy = -1; dy <= 1; ++dy) {
+                    if (sp.id == 40) add_field(tx + dx, ty + dy, 0, 0, 8, 2);
+                    else add_field(tx + dx, ty + dy, 3, 5, -1, 0);
+                    spawn_burst(tx + dx, ty + dy, 13, 220);
+                    if (auto* m = monster_at_mut(tx + dx, ty + dy)) {
+                        if (m->attitude == 1) {
+                            const int dmg = (sp.id == 40 ? 24 : 14) + static_cast<int>(rng_() % 15) + skill * 2;
+                            deal_damage_to_monster(pc, *m, dmg, "blasts");
+                            ++hits;
+                        }
+                    }
+                }
+            }
+            if (hits == 0) log(pc.name + " casts " + sp.name + "!");
+            if (encounter_.active && !has_live_hostiles()) { end_outdoor_encounter(true); return; }
+        } else if (sp.id == 25 || sp.id == 37) { // Wall of Force / Wall of Ice
+            add_field(tx, ty, 0, sp.id == 37 ? 4 : 1, 10, sp.id == 37 ? 2 : 3);
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " raises a " + sp.name + "!");
+        } else if (sp.id == 28) { // Web 3x3
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                    add_field(tx + dx, ty + dy, 0, 5, 10, 1);
+            spawn_burst(tx, ty, 14);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " fills the area with webs!");
+        }
+    } else {
+        if (sp.id == 3 || sp.id == 14 || sp.id == 22) { // Turn Undead / Wound / Holy Scourge
+            const int dmg = (sp.id == 3) ? (10 + static_cast<int>(rng_() % 11) + skill * 2)
+                          : (sp.id == 14) ? (12 + static_cast<int>(rng_() % 11) + skill * 2)
+                                          : (18 + static_cast<int>(rng_() % 16) + skill * 3);
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            spawn_attack_projectile(selected_pc_, creature_index(tgt),
+                                    8, 15, dmg, false, kSfxPriest, "smites");
+        } else if (sp.id == 12) { // Curse
+            tgt->slow += 6;
+            spawn_burst(tx, ty, 15);
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            log(monster_name(tgt->species) + " is cursed!");
+        } else if (sp.id == 29 || sp.id == 41 || sp.id == 57) { // Smite / Flamestrike / Divine Thud 3x3 AoE
+            if (sfx_enabled_) assets_.play_sound(sp.id == 41 ? kSfxFire : kSfxPriest);
+            for (int dx = -1; dx <= 1; ++dx) {
+                for (int dy = -1; dy <= 1; ++dy) {
+                    spawn_burst(tx + dx, ty + dy, sp.id == 41 ? 13 : 15, 220);
+                    if (auto* m = monster_at_mut(tx + dx, ty + dy)) {
+                        if (m->attitude == 1) {
+                            const int base = (sp.id == 57) ? 28 : (sp.id == 41 ? 22 : 16);
+                            const int dmg = base + static_cast<int>(rng_() % 15) + skill * 2;
+                            if (sp.id == 29) m->slow += 4;
+                            deal_damage_to_monster(pc, *m, dmg, sp.id == 41 ? "scorches" : "smites");
+                        }
+                    }
+                }
+            }
+            if (encounter_.active && !has_live_hostiles()) { end_outdoor_encounter(true); return; }
+        }
+    }
+    consume_ap(3);
+}
+
+void Engine::cast_spell(const SpellDef& sp) {
+    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    if (pc.main_status != 1 || pc.cur_health <= 0) {
+        log("Selected PC is unable to cast.");
+        return;
+    }
+    if (pc.cur_sp < sp.sp_cost) {
+        log(pc.name + " needs " + std::to_string(sp.sp_cost) + " SP.");
+        return;
+    }
+    const int skill = sp.is_priest ? pc.skills[10] : pc.skills[9];
+    if (skill < sp.min_skill && !noclip_) {
+        log(pc.name + " lacks " + std::string(sp.is_priest ? "Priest" : "Mage") + " " +
+            std::to_string(sp.min_skill) + ".");
+        return;
+    }
+
+    spells_.active = false;
+
+    if (sp.target_mode != TargetMode::None) {
+        begin_spell_target(sp);
+        return;
+    }
+
+    if (!sp.is_priest) {
+        if (sp.id == 0 || sp.id == 23) { // Light / Long Light
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            const int amt = (sp.id == 0) ? 80 : 200;
+            light_level_ += amt;
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
+            log(pc.name + " casts " + sp.name + " (+" + std::to_string(amt) + ").");
+        } else if (sp.id == 2 || sp.id == 21 || sp.id == 39) { // Minor Haste / Haste / Major Haste
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            haste_turns_ += (sp.id == 2) ? 6 : (sp.id == 21 ? 10 : 14);
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health > 0) {
+                    m.status[3] = static_cast<int16_t>(std::min<int>(8, m.status[3] + (sp.id == 2 ? 6 : 8)));
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
+            log(pc.name + " casts " + sp.name + "!");
+        } else if (sp.id == 3 || sp.id == 55) { // Strength / Major Blessing
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            bless_turns_ += (sp.id == 55) ? 16 : 10;
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health > 0) {
+                    m.status[1] = static_cast<int16_t>(std::min<int>(8, m.status[1] + 8));
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+            log(pc.name + " casts " + sp.name + "!");
+        } else if (sp.id == 16 || sp.id == 26 || sp.id == 58) { // Summon Beast / Weak Summoning / Major Summoning
+            if (mode_ != GameMode::Town) { log("Summon in town or combat."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            static constexpr uint8_t kBeasts[3] = {78, 82, 108};           // Cave Rat, Bat, Lizard
+            static constexpr uint8_t kWeak[4]   = {115, 117, 72, 118};     // Wolf, Bear, Giant Lizard, Giant Spider
+            static constexpr uint8_t kMajor[4]  = {45, 85, 159, 73};       // Ogre, Demon, Golem of Blades, Fire Lizard
+            const uint8_t spc = (sp.id == 16) ? kBeasts[rng_() % 3]
+                              : (sp.id == 26) ? kWeak[rng_() % 4]
+                                              : kMajor[rng_() % 4];
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            summon_ally(spc, sp.id == 58 ? 2 : 1);
+        } else if (sp.id == 54) { // Shockwave
+            if (mode_ != GameMode::Town) { log("No enemies outdoors."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            for (auto& m : active_creatures_) {
+                if (!m.active || m.species == 0 || m.attitude != 1) continue;
+                const int d = std::max(std::abs(m.x - active_x()), std::abs(m.y - active_y()));
+                if (d <= 4 && is_tile_visible(m.x, m.y)) {
+                    spawn_burst(m.x, m.y, 14, 220);
+                    deal_damage_to_monster(pc, m, 24 + static_cast<int>(rng_() % 20) + skill * 2, "shocks");
+                }
+            }
+            if (encounter_.active && !has_live_hostiles()) { end_outdoor_encounter(true); return; }
+        } else if (sp.id == 6) { // Identify
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            int cnt = 0;
+            for (auto& m : party_pcs_) {
+                for (auto& it : m.items) {
+                    if (!it.identified) { it.identified = true; ++cnt; }
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(cnt > 0 ? ("Identified " + std::to_string(cnt) + " item(s)!") : "All items already identified.");
+        } else if (sp.id == 9 || sp.id == 33) { // True Sight / Magic Map
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            reveal_current_map();
+            show_minimap_ = true;
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " reveals the entire map!");
+        } else if (sp.id == 20) { // Unlock Doors
+            if (mode_ != GameMode::Town) { log("No doors outdoors."); return; }
+            const int dim = town_dim();
+            const int ax = active_x(), ay = active_y();
+            int opened = 0;
+            for (int dx = -1; dx <= 1; ++dx) {
+                for (int dy = -1; dy <= 1; ++dy) {
+                    const int nx = ax + dx, ny = ay + dy;
+                    if (nx >= 0 && ny >= 0 && nx < dim && ny < dim) {
+                        uint8_t& tile = town_terrain_[static_cast<size_t>(nx * dim + ny)];
+                        if (is_locked_door(tile) || is_unlocked_door(tile)) {
+                            tile = open_door_variant(tile);
+                            spawn_burst(nx, ny, 14);
+                            ++opened;
+                        }
+                    }
+                }
+            }
+            if (opened == 0) { log("No locked doors adjacent."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            if (sfx_enabled_) assets_.play_sound(kSfxDoor);
+            log(pc.name + " unlocks " + std::to_string(opened) + " door(s)!");
+        }
+    } else {
+        if (sp.id == 0 || sp.id == 10 || sp.id == 38) { // Minor Bless / Bless / Bless Party
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            bless_turns_ += (sp.id == 0) ? 10 : 18;
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health > 0) {
+                    m.status[1] = static_cast<int16_t>(std::min<int>(8, m.status[1] + (sp.id == 0 ? 6 : 8)));
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+            log(pc.name + " casts " + sp.name + "!");
+        } else if (sp.id == 1 || sp.id == 2 || sp.id == 11 || sp.id == 20 || sp.id == 30 || sp.id == 39) { // Heal / Poison variants
+            int best_pc = selected_pc_;
+            for (int i = 0; i < 6; ++i) {
+                if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
+                    party_pcs_[static_cast<size_t>(i)].cur_health > 0 &&
+                    (party_pcs_[static_cast<size_t>(i)].max_health - party_pcs_[static_cast<size_t>(i)].cur_health) >
+                    (party_pcs_[static_cast<size_t>(best_pc)].max_health - party_pcs_[static_cast<size_t>(best_pc)].cur_health)) {
+                    best_pc = i;
+                }
+            }
+            auto& target = party_pcs_[static_cast<size_t>(best_pc)];
+            const int amt = (sp.id == 2 || sp.id == 11 || sp.id == 30) ? (4 + static_cast<int>(rng_() % 5))
+                          : (sp.id == 1)  ? (8 + static_cast<int>(rng_() % 9) + skill)
+                          : (sp.id == 20) ? (22 + static_cast<int>(rng_() % 19) + skill * 2)
+                                          : (40 + static_cast<int>(rng_() % 31) + skill * 3);
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            target.cur_health = static_cast<int16_t>(std::min<int>(target.max_health, target.cur_health + amt));
+            if (sp.id == 2 || sp.id == 11 || sp.id == 30) {
+                for (auto& m : party_pcs_) {
+                    if (m.main_status == 1 && m.status[2] > 0) {
+                        m.status[2] = (sp.id == 2) ? static_cast<int16_t>(std::max(0, m.status[2] - 4)) : 0;
+                    }
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            if (mode_ == GameMode::Town) {
+                spawn_burst(active_x(), active_y(), 15);
+                spawn_floating_text(active_x(), active_y(), "+" + std::to_string(amt), {85, 240, 110, 255});
+            }
+            log(pc.name + " casts " + sp.name + " on " + target.name + " (+" + std::to_string(amt) + " HP).");
+        } else if (sp.id == 15) { // Summon Spirit
+            if (mode_ != GameMode::Town) { log("Summon in town or combat."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            static constexpr uint8_t kSpirits[3] = {65, 61, 125}; // Spirit, Ghost, Shade
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            summon_ally(kSpirits[rng_() % 3], 1);
+        } else if (sp.id == 4) { // Location
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            log("Location: Outdoors (" + std::to_string(out_x_) + "," + std::to_string(out_y_) +
+                ") Town (" + std::to_string(active_x()) + "," + std::to_string(active_y()) + ").");
+        } else if (sp.id == 7 || sp.id == 25) { // Minor Manna / Manna
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            const uint32_t f = (sp.id == 7) ? 15u : 40u;
+            party_food_ += f;
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            log(pc.name + " conjures +" + std::to_string(f) + " food!");
+        } else if (sp.id == 13) { // Priest Light
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            light_level_ += 100;
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            log(pc.name + " casts Light (+100).");
+        } else if (sp.id == 19) { // Awaken
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            for (auto& m : party_pcs_) m.status[11] = 0;
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            log(pc.name + " awakens the party!");
+        } else if (sp.id == 21 || sp.id == 46) { // Light Heal All / Heal All
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            const int amt = (sp.id == 46 ? 28 : 14) + static_cast<int>(rng_() % 15) + skill * 2;
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health > 0) {
+                    m.cur_health = static_cast<int16_t>(std::min<int>(m.max_health, m.cur_health + amt));
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+            if (mode_ == GameMode::Town) {
+                spawn_burst(active_x(), active_y(), 15);
+                spawn_floating_text(active_x(), active_y(), "+" + std::to_string(amt), {85, 240, 110, 255});
+            }
+            log(pc.name + " heals party (+" + std::to_string(amt) + " HP).");
+        } else if (sp.id == 40 || sp.id == 56) { // Raise Dead / Resurrect
+            bool revived = false;
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health <= 0) {
+                    if (!revived) pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+                    m.cur_health = std::max<int16_t>(1, static_cast<int16_t>(m.max_health / 2));
+                    m.status[2] = 0;
+                    if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+                    log(pc.name + " revives " + m.name + "!");
+                    revived = true;
+                    if (sp.id == 40) break;
+                }
+            }
+            if (!revived) { log("No fallen party member to revive."); return; }
+        }
+    }
+    consume_ap(3);
+}
+
+void Engine::check_party_wipe() {
+    bool any_alive = false;
+    for (const auto& pc : party_pcs_) {
+        if (pc.main_status == 1 && pc.cur_health > 0) { any_alive = true; break; }
+    }
+    if (any_alive || popup_.active) return;
+    show_choice_popup("Party Defeated!",
+                      "Every member of your party has fallen. Reload your last save or revive at Fort Emergence?",
+                      "Reload Save (Y)", "Revive (N)",
+                      [this](bool reload) {
+                          if (reload && !saves_.empty()) {
+                              load_save_slot(0);
+                          } else {
+                              if (encounter_.active) end_outdoor_encounter(false);
+                              combat_mode_ = false;
+                              for (auto& pc : party_pcs_) {
+                                  if (pc.main_status == 1) {
+                                      pc.cur_health = std::max<int16_t>(1, static_cast<int16_t>(pc.max_health / 2));
+                                      pc.cur_sp = std::max<int16_t>(0, static_cast<int16_t>(pc.max_sp / 2));
+                                      pc.status.fill(0);
+                                  }
+                              }
+                              enter_town(0, 0);
+                              log("A passing healer revives your party in Krizsan.");
+                          }
+                      });
+}
+
+void Engine::attack_monster(TownCreature& m, bool ranged) {
+    if (m.attitude != 1) {
+        trigger_town_hostility("You assaulted a citizen!");
+    }
+    int attacker = selected_pc_;
+    if (party_pcs_[static_cast<size_t>(attacker)].main_status != 1 ||
+        party_pcs_[static_cast<size_t>(attacker)].cur_health <= 0) {
+        attacker = -1;
+        for (int i = 0; i < 6; ++i) {
+            if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
+                party_pcs_[static_cast<size_t>(i)].cur_health > 0) {
+                attacker = i;
+                break;
+            }
+        }
+    }
+    if (attacker < 0) {
+        log("No conscious party member!");
+        return;
+    }
+
+    auto& pc = party_pcs_[static_cast<size_t>(attacker)];
+    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
+    const int target = 8 + tables_.monster_arm(m.species) / 3;
+    const bool missed = (roll < target);
+
+    if (ranged) {
+        if (sfx_enabled_) assets_.play_sound(kSfxBow);
+        const int base = 4 + pc.skills[7] + pc.level;
+        const int dmg = std::max(1, base + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
+        spawn_attack_projectile(attacker, creature_index(&m), 3, missed ? -1 : 13,
+                                missed ? 0 : dmg, missed, missed ? kSfxMiss : kSfxHit,
+                                "shoots", pc.name + " misses " + monster_name(m.species) + ".");
+        return;
+    }
+
+    if (missed) {
+        if (sfx_enabled_) assets_.play_sound(kSfxMiss);
+        spawn_floating_text(m.x, m.y, "MISS", {200, 200, 210, 255});
+        log(pc.name + " misses " + monster_name(m.species) + ".");
+        return;
+    }
+
+    const int dmg = std::max(1, pc_weapon_damage(pc) + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
+    if (sfx_enabled_) assets_.play_sound(kSfxSword);
+    spawn_burst(m.x, m.y, 13, 140);
+    deal_damage_to_monster(pc, m, dmg, "hits");
+    if (encounter_.active && !has_live_hostiles()) {
+        end_outdoor_encounter(true);
+    }
+}
+
+void Engine::fire_ranged_at_nearest() {
+    auto* best = find_nearest_visible_hostile(4);
+    if (!best) {
+        log("No visible hostile within range 4.");
+        return;
+    }
+    attack_monster(*best, true);
+    consume_ap(3);
+}
+
+void Engine::step_monsters() {
+    if (mode_ != GameMode::Town) return;
+    const int dim = town_dim();
+
+    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
+        auto& c = active_creatures_[ci];
+        if (!c.active || c.species == 0 || c.attitude != 1) continue;
+        const bool doomed = std::any_of(vfx_.begin(), vfx_.end(), [&](const ActiveVfx& v) {
+            return !v.is_burst && v.target_idx == static_cast<int>(ci) && !v.is_miss && v.damage >= c.hp;
+        });
+        if (doomed) continue;
+
+        // Monster status ticks
+        if (c.poison > 0) {
+            const int pdmg = 2 + static_cast<int>(rng_() % 3);
+            c.hp -= pdmg;
+            --c.poison;
+            if (c.hp <= 0) {
+                c.active = false;
+                add_field(c.x, c.y, 3, 0, -1, 0);
+                log(monster_name(c.species) + " dies of poison!");
+                continue;
+            }
+        }
+        if (c.asleep > 0) { --c.asleep; continue; }
+        if (c.slow > 0) {
+            --c.slow;
+            if (c.slow % 2 == 1) continue;
+        }
+        if (c.fear > 0) --c.fear;
+
+        // Choose target (nearest living PC in combat mode, or party coord otherwise)
+        int tx = town_x_, ty = town_y_, tgt_pc = -1;
+        if (combat_mode_) {
+            int best_d = 999;
+            for (int i = 0; i < 6; ++i) {
+                if (combat_pcs_[static_cast<size_t>(i)].placed &&
+                    party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
+                    party_pcs_[static_cast<size_t>(i)].cur_health > 0) {
+                    const int d = std::max(std::abs(combat_pcs_[static_cast<size_t>(i)].x - static_cast<int>(c.x)),
+                                           std::abs(combat_pcs_[static_cast<size_t>(i)].y - static_cast<int>(c.y)));
+                    if (d < best_d) { best_d = d; tx = combat_pcs_[static_cast<size_t>(i)].x; ty = combat_pcs_[static_cast<size_t>(i)].y; tgt_pc = i; }
+                }
+            }
+            if (tgt_pc < 0) continue;
+        }
+        const int dx = tx - static_cast<int>(c.x);
+        const int dy = ty - static_cast<int>(c.y);
+        const int dist = std::max(std::abs(dx), std::abs(dy));
+        if (dist > 8 || !can_see(c.x, c.y, tx, ty)) continue;
+
+        auto pick_victim = [&]() -> int {
+            if (tgt_pc >= 0) return tgt_pc;
+            std::vector<int> alive;
+            for (int i = 0; i < 6; ++i) {
+                if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
+                    party_pcs_[static_cast<size_t>(i)].cur_health > 0) alive.push_back(i);
+            }
+            return alive.empty() ? -1 : alive[rng_() % alive.size()];
+        };
+
+        const bool fleeing = (c.fear > 0) || (c.max_hp > 0 && c.hp * 4 < c.max_hp && tables_.monster_lvl(c.species) < 12);
+        const bool can_cast = (tables_.monst_mu[c.species] > 0 || tables_.monst_cl[c.species] > 0);
+        const bool can_shoot = (tables_.monst_spec_skill[c.species] == 1 || tables_.monst_spec_skill[c.species] == 2);
+
+        if (!fleeing && dist <= 1) {
+            const int vi = pick_victim();
+            if (vi < 0) continue;
+            auto& victim = party_pcs_[static_cast<size_t>(vi)];
+            const int def = pc_armor_defense(victim);
+            const int raw = roll_monster_damage(c.species);
+            const int dmg = std::max(1, raw - def / 4);
+            victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+            if (sfx_enabled_) assets_.play_sound(kSfxHit);
+            hit_flash_ms_ = now_ms_ + 150;
+            spawn_floating_text(tx, ty, "-" + std::to_string(dmg), {255, 55, 55, 255});
+            log(monster_name(c.species) + " hits " + victim.name + " (" + std::to_string(dmg) + ")!");
+            if (tables_.monst_poison[c.species] > 0 && (rng_() % 3 == 0)) {
+                victim.status[2] = static_cast<int16_t>(std::min<int>(8, victim.status[2] + std::max(1, static_cast<int>(tables_.monst_poison[c.species]) / 2)));
+                log(victim.name + " is poisoned!");
+            }
+        } else if (!fleeing && dist >= 2 && dist <= 6 && (can_cast || can_shoot) && (rng_() % 2 == 0)) {
+            const int vi = pick_victim();
+            if (vi < 0) continue;
+            auto& victim = party_pcs_[static_cast<size_t>(vi)];
+            const int power = can_cast ? (5 + tables_.monst_mu[c.species] * 2 + tables_.monst_cl[c.species] * 2)
+                                       : (4 + tables_.monster_lvl(c.species));
+            const int dmg = std::max(1, power + static_cast<int>(rng_() % 7) - pc_armor_defense(victim) / 5);
+            victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+            spawn_projectile(c.x, c.y, tx, ty, can_cast ? 2 : 3, can_cast ? 13 : -1, 180);
+            if (sfx_enabled_) assets_.play_sound(can_cast ? kSfxFire : kSfxBow);
+            log(monster_name(c.species) + (can_cast ? " blasts " : " shoots ") + victim.name + " (" + std::to_string(dmg) + ")!");
+        } else if (c.mobile != 0) {
+            if (has_field_kind(c.x, c.y, 1) && (rng_() % 2 == 0)) continue;
+            const int dir = fleeing ? -1 : 1;
+            const int sx = ((dx > 0) ? 1 : (dx < 0 ? -1 : 0)) * dir;
+            const int sy = ((dy > 0) ? 1 : (dy < 0 ? -1 : 0)) * dir;
+            const int nx = c.x + sx;
+            const int ny = c.y + sy;
+            const bool occ_pc = combat_mode_ ? (pc_at_combat(nx, ny) != -1) : (nx == town_x_ && ny == town_y_);
+            if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
+                !occ_pc && !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
+                c.x = static_cast<uint8_t>(nx);
+                c.y = static_cast<uint8_t>(ny);
+            }
+        }
+    }
+    // Allied summoned creatures (attitude == 2) pursue and fight hostile enemies
+    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
+        auto& ally = active_creatures_[ci];
+        if (!ally.active || ally.species == 0 || ally.attitude != 2) continue;
+        TownCreature* best = nullptr;
+        int best_d = 999;
+        for (auto& foe : active_creatures_) {
+            if (!foe.active || foe.species == 0 || foe.attitude != 1) continue;
+            const int d = std::max(std::abs(static_cast<int>(foe.x) - static_cast<int>(ally.x)),
+                                   std::abs(static_cast<int>(foe.y) - static_cast<int>(ally.y)));
+            if (d < best_d && d <= 8) { best_d = d; best = &foe; }
+        }
+        if (!best) continue;
+        if (best_d <= 1) {
+            const int dmg = std::max(2, roll_monster_damage(ally.species));
+            best->hp -= dmg;
+            spawn_burst(best->x, best->y, 13, 140);
+            spawn_floating_text(best->x, best->y, "-" + std::to_string(dmg), {110, 235, 130, 255});
+            if (sfx_enabled_) assets_.play_sound(kSfxSword);
+            if (best->hp <= 0) {
+                best->active = false;
+                add_field(best->x, best->y, 3, 0, -1, 0);
+                log("Allied " + monster_name(ally.species) + " slays " + monster_name(best->species) + "!");
+            } else {
+                log("Allied " + monster_name(ally.species) + " hits " + monster_name(best->species) + " (" + std::to_string(dmg) + ").");
+            }
+        } else {
+            const int sx = (best->x > ally.x) ? 1 : (best->x < ally.x ? -1 : 0);
+            const int sy = (best->y > ally.y) ? 1 : (best->y < ally.y ? -1 : 0);
+            const int nx = ally.x + sx, ny = ally.y + sy;
+            if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
+                !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
+                ally.x = static_cast<uint8_t>(nx);
+                ally.y = static_cast<uint8_t>(ny);
+            }
+        }
+    }
+    check_party_wipe();
+}
+
+} // namespace e3

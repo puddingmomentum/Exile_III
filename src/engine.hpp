@@ -357,6 +357,8 @@ private:
     void click_toolbar_button(int col, int half_y);
     void open_jobs_popup();
     void open_spec_popup();
+    void open_help_popup();
+    void swap_party_members(int a, int b);
 
     void init_creature_hp();
     void spawn_projectile(int x0, int y0, int x1, int y1, int row, int burst_row, uint32_t ms = 220);
@@ -474,6 +476,7 @@ private:
     std::vector<ActiveVfx> vfx_;
     std::vector<FloatingText> floats_;
     uint32_t now_ms_ = 0;
+    uint32_t hit_flash_ms_ = 0;
     bool fullscreen_ = false;
     std::mt19937 rng_{1997};
 
