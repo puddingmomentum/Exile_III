@@ -13,6 +13,7 @@ namespace e3 {
 
 namespace {
 
+constexpr uint16_t kSfxStep = 0;
 constexpr uint16_t kSfxMiss = 2;
 constexpr uint16_t kSfxSword = 3;
 constexpr uint16_t kSfxBow = 4;
@@ -80,6 +81,7 @@ void Engine::init_spellbook() {
         {11, false, 3, 2, TargetMode::Enemy, mname(11, "Flame"),         "Fire 12-24 dmg", {}},
         {12, false, 3, 2, TargetMode::Enemy, mname(12, "Slow"),          "Slow enemy", {}},
         {15, false, 4, 2, TargetMode::AoE3,  mname(15, "Stinking Cloud"),"Cloud 3x3 foes", {}},
+        {16, false, 4, 2, TargetMode::None,  mname(16, "Summon Beast"),  "Summon allied beast", {}},
         {18, false, 3, 2, TargetMode::AoE3,  mname(18, "Dispel Fields"), "Clear 3x3 fields", {}},
         {19, false, 4, 3, TargetMode::AoE3,  mname(19, "Sleep Cloud"),   "Sleep 3x3 foes", {}},
         {20, false, 3, 2, TargetMode::None,  mname(20, "Unlock Doors"),  "Open locked doors", {}},
@@ -88,8 +90,20 @@ void Engine::init_spellbook() {
         {23, false, 3, 2, TargetMode::None,  mname(23, "Long Light"),    "Light +200 turns", {}},
         {24, false, 4, 3, TargetMode::Enemy, mname(24, "Fear"),          "Make foe flee", {}},
         {25, false, 4, 3, TargetMode::Tile,  mname(25, "Wall of Force"), "Force field 10t", {}},
+        {26, false, 5, 3, TargetMode::None,  mname(26, "Weak Summoning"),"Summon allied wolf", {}},
         {27, false, 5, 4, TargetMode::Enemy, mname(27, "Flame Arrows"),  "Heavy fire bolt", {}},
         {28, false, 4, 3, TargetMode::AoE3,  mname(28, "Web"),           "3x3 web trap", {}},
+        {30, false, 4, 3, TargetMode::Enemy, mname(30, "Poison"),        "Strong poison", {}},
+        {31, false, 5, 4, TargetMode::Enemy, mname(31, "Ice Bolt"),      "Cold 22-38 dmg", {}},
+        {33, false, 4, 3, TargetMode::None,  mname(33, "Magic Map"),     "Reveal full map", {}},
+        {37, false, 5, 4, TargetMode::Tile,  mname(37, "Wall of Ice"),   "Ice barrier 10t", {}},
+        {39, false, 6, 4, TargetMode::None,  mname(39, "Major Haste"),   "Party haste 12t", {}},
+        {40, false, 8, 5, TargetMode::AoE3,  mname(40, "Fire Storm"),    "3x3 fire + walls!", {}},
+        {41, false, 5, 4, TargetMode::AoE3,  mname(41, "Dispel Barrier"),"Break magic barriers", {}},
+        {48, false, 9, 6, TargetMode::Enemy, mname(48, "Kill"),          "Massive death bolt", {}},
+        {54, false, 9, 6, TargetMode::None,  mname(54, "Shockwave"),     "Hit all nearby foes!", {}},
+        {55, false, 7, 5, TargetMode::None,  mname(55, "Major Blessing"),"Strong party bless", {}},
+        {58, false, 9, 6, TargetMode::None,  mname(58, "Major Summoning"),"Summon mighty ally", {}},
     };
     spells_.priest_spells = {
         {0,  true, 1, 1, TargetMode::None,  pname(0, "Minor Bless"),    "Bless party 10t", {}},
@@ -103,13 +117,21 @@ void Engine::init_spellbook() {
         {12, true, 3, 2, TargetMode::Enemy, pname(12, "Curse"),         "Slow & weaken foe", {}},
         {13, true, 2, 1, TargetMode::None,  pname(13, "Light"),         "Light +100 turns", {}},
         {14, true, 3, 2, TargetMode::Enemy, pname(14, "Wound"),         "Bolt 12-22 dmg", {}},
+        {15, true, 4, 2, TargetMode::None,  pname(15, "Summon Spirit"), "Summon allied spirit", {}},
         {19, true, 2, 2, TargetMode::None,  pname(19, "Awaken"),        "Wake sleeping PCs", {}},
         {20, true, 4, 2, TargetMode::None,  pname(20, "Heal"),          "Heal 22-40 HP", {}},
         {21, true, 5, 3, TargetMode::None,  pname(21, "Light Heal All"),"Party +14-24 HP", {}},
         {22, true, 5, 3, TargetMode::Enemy, pname(22, "Holy Scourge"),  "Heavy holy bolt", {}},
         {25, true, 4, 3, TargetMode::None,  pname(25, "Manna"),         "Conjure +40 food", {}},
         {29, true, 6, 4, TargetMode::AoE3,  pname(29, "Smite"),         "3x3 holy burst!", {}},
-        {50, true, 8, 3, TargetMode::None,  "Revive Ally",              "Revive fallen PC", {}},
+        {30, true, 4, 3, TargetMode::None,  pname(30, "Cure All Poison"),"Cure party poison", {}},
+        {38, true, 5, 3, TargetMode::None,  pname(38, "Bless Party"),   "Bless party 16t", {}},
+        {39, true, 6, 4, TargetMode::None,  pname(39, "Major Heal"),    "Heal 40-70 HP", {}},
+        {40, true, 8, 4, TargetMode::None,  pname(40, "Raise Dead"),    "Revive fallen PC", {}},
+        {41, true, 7, 4, TargetMode::AoE3,  pname(41, "Flamestrike"),   "3x3 fire blast!", {}},
+        {46, true, 8, 5, TargetMode::None,  pname(46, "Heal All"),      "Party +28-48 HP", {}},
+        {56, true, 10,6, TargetMode::None,  pname(56, "Resurrect"),     "Revive all fallen", {}},
+        {57, true, 9, 5, TargetMode::AoE3,  pname(57, "Divine Thud"),   "3x3 heavy holy!", {}},
     };
 
     alchemy_.recipes = {
@@ -272,7 +294,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (Milestone 10).");
+    log("Exile III C++ (Milestone 11).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -297,7 +319,7 @@ void Engine::print_summary() const {
     for (const auto& oc : out_creatures_) if (oc.exists) ++active_out_c;
     int exp_out = 0;
     for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
-    std::cout << "Exile III C++ Engine (Milestone 10) Check OK\n"
+    std::cout << "Exile III C++ Engine (Milestone 11) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -768,6 +790,7 @@ void Engine::start_outdoor_encounter(int group_idx) {
     town_items_.clear();
     fields_.clear();
     vfx_.clear();
+    floats_.clear();
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = false;
 
     int spawned = 0;
@@ -814,6 +837,7 @@ void Engine::end_outdoor_encounter(bool victory) {
     town_items_.clear();
     fields_.clear();
     vfx_.clear();
+    floats_.clear();
     mode_ = GameMode::Outdoors;
     out_x_ = rx;
     out_y_ = ry;
@@ -951,6 +975,7 @@ void Engine::load_save_slot(size_t idx) {
     out_steps_ = 0;
     fields_.clear();
     vfx_.clear();
+    floats_.clear();
     party_pcs_ = sg.pcs;
     party_age_ = sg.age;
     party_gold_ = sg.gold;
@@ -1063,6 +1088,7 @@ void Engine::enter_town(int town_id, int enter_dir) {
     triggered_specials_.clear();
     fields_.clear();
     vfx_.clear();
+    floats_.clear();
     town_id_ = town_id;
     mode_ = GameMode::Town;
     town_terrain_ = t->terrain;
@@ -1128,6 +1154,7 @@ void Engine::exit_town() {
     triggered_specials_.clear();
     fields_.clear();
     vfx_.clear();
+    floats_.clear();
     if (auto pos = world_.find_entrance_for_town(town_id_)) {
         out_x_ = pos->first;
         out_y_ = pos->second;
@@ -1226,6 +1253,73 @@ void Engine::spawn_attack_projectile(int attacker_idx, int target_idx, int row, 
     v.verb = verb;
     v.miss_msg = miss_msg;
     vfx_.push_back(v);
+}
+
+void Engine::spawn_floating_text(int x, int y, const std::string& text, SDL_Color color) {
+    floats_.push_back({static_cast<double>(x), static_cast<double>(y), text, color, now_ms_, 850});
+}
+
+void Engine::summon_ally(uint8_t species, int count) {
+    if (mode_ != GameMode::Town) { log("Summoning requires a town or combat map."); return; }
+    const int dim = town_dim();
+    const int ax = active_x(), ay = active_y();
+    int placed = 0;
+    for (int r = 1; r <= 3 && placed < count; ++r) {
+        for (int dx = -r; dx <= r && placed < count; ++dx) {
+            for (int dy = -r; dy <= r && placed < count; ++dy) {
+                const int nx = ax + dx, ny = ay + dy;
+                if (nx < 0 || ny < 0 || nx >= dim || ny >= dim) continue;
+                if (tables_.is_impassable(current_tile(nx, ny)) || has_field_kind(nx, ny, 3)) continue;
+                if (monster_at(nx, ny) != nullptr) continue;
+                if (combat_mode_ && pc_at_combat(nx, ny) != -1) continue;
+                if (!combat_mode_ && nx == town_x_ && ny == town_y_) continue;
+                TownCreature ally;
+                ally.species = species;
+                ally.attitude = 2; // friendly / summoned ally
+                ally.x = static_cast<uint8_t>(nx);
+                ally.y = static_cast<uint8_t>(ny);
+                ally.mobile = 1;
+                ally.hp = ally.max_hp = std::max(12, species < 200 ? static_cast<int>(tables_.monst_health[species]) : 20);
+                ally.active = true;
+                active_creatures_.push_back(ally);
+                spawn_burst(nx, ny, 14, 220);
+                spawn_floating_text(nx, ny, "ALLY!", {90, 240, 120, 255});
+                ++placed;
+            }
+        }
+    }
+    if (placed > 0) log("Summoned " + std::to_string(placed) + " allied " + monster_name(species) + "!");
+    else log("No room to summon an ally.");
+}
+
+void Engine::inspect_tile(int tx, int ty) {
+    std::string msg = "Look: " + terrain_name(current_tile(tx, ty));
+    if (mode_ == GameMode::Town) {
+        if (const auto* m = monster_at(tx, ty)) {
+            msg += " — " + monster_name(m->species) + " (" + std::to_string(m->hp) + "/" + std::to_string(m->max_hp) + " HP, " +
+                   (m->attitude == 1 ? "Hostile" : (m->attitude == 2 ? "Ally" : "Friendly")) + ")";
+        } else if (const auto* gi = ground_item_at(tx, ty)) {
+            if (!gi->contained) msg += " — " + gi->display_name();
+        }
+    } else {
+        if (auto dest = world_.find_outdoor_entrance(tx, ty)) {
+            msg += " — Entrance to " + town_name(*dest);
+        }
+        for (const auto& oc : out_creatures_) {
+            if (oc.exists && oc.world_x == tx && oc.world_y == ty && oc.lead_species() != 0) {
+                msg += " — Wandering " + monster_name(oc.lead_species());
+                break;
+            }
+        }
+    }
+    log(msg);
+}
+
+void Engine::toggle_fullscreen() {
+    fullscreen_ = !fullscreen_;
+    if (window_) {
+        SDL_SetWindowFullscreen(window_, fullscreen_ ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    }
 }
 
 void Engine::spawn_burst(int x, int y, int row, uint32_t ms) {
@@ -2085,6 +2179,7 @@ TownCreature* Engine::find_nearest_visible_hostile(int max_range) {
 
 void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, const std::string& verb) {
     m.hp -= dmg;
+    spawn_floating_text(m.x, m.y, "-" + std::to_string(dmg), {255, 110, 60, 255});
     if (m.hp <= 0) {
         m.active = false;
         const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
@@ -2134,15 +2229,18 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
 
     pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
     if (!sp.is_priest) {
-        if (sp.id == 1 || sp.id == 11 || sp.id == 27) { // Spark / Flame / Flame Arrows
-            const int dmg = (sp.id == 1) ? (6 + static_cast<int>(rng_() % 7) + skill)
+        if (sp.id == 1 || sp.id == 11 || sp.id == 27 || sp.id == 31 || sp.id == 48) { // Spark / Flame / Flame Arrows / Ice Bolt / Kill
+            const int dmg = (sp.id == 1)  ? (6 + static_cast<int>(rng_() % 7) + skill)
                           : (sp.id == 11) ? (12 + static_cast<int>(rng_() % 13) + skill * 2)
-                                          : (20 + static_cast<int>(rng_() % 16) + skill * 3);
-            if (sfx_enabled_) assets_.play_sound(sp.id == 1 ? kSfxMage : kSfxFire);
-            spawn_attack_projectile(selected_pc_, creature_index(tgt),
-                                    sp.id == 1 ? 6 : 2, sp.id == 1 ? 14 : 13,
-                                    dmg, false, sp.id == 1 ? kSfxMage : kSfxFire,
-                                    sp.id == 1 ? "zaps" : "burns");
+                          : (sp.id == 27) ? (20 + static_cast<int>(rng_() % 16) + skill * 3)
+                          : (sp.id == 31) ? (22 + static_cast<int>(rng_() % 17) + skill * 3)
+                                          : (45 + static_cast<int>(rng_() % 35) + skill * 4);
+            const int mrow = (sp.id == 1 || sp.id == 31) ? 6 : (sp.id == 48 ? 8 : 2);
+            const int brow = (sp.id == 1 || sp.id == 31 || sp.id == 48) ? 14 : 13;
+            const uint16_t sfx = (sp.id == 11 || sp.id == 27) ? kSfxFire : kSfxMage;
+            if (sfx_enabled_) assets_.play_sound(sfx);
+            spawn_attack_projectile(selected_pc_, creature_index(tgt), mrow, brow, dmg, false, sfx,
+                                    sp.id == 31 ? "freezes" : (sp.id == 48 ? "blasts" : (sp.id == 1 ? "zaps" : "burns")));
         } else if (sp.id == 4 || sp.id == 24) { // Scare / Fear
             tgt->fear = std::max(tgt->fear, sp.id == 4 ? 5 : 10);
             spawn_burst(tx, ty, 14);
@@ -2168,9 +2266,10 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
             spawn_burst(tx, ty, 14);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(pc.name + " traps the tile in goo!");
-        } else if (sp.id == 10) { // Minor Poison
-            tgt->poison += 4 + skill;
+        } else if (sp.id == 10 || sp.id == 30) { // Minor Poison / Poison
+            tgt->poison += (sp.id == 10 ? 4 : 8) + skill;
             spawn_burst(tx, ty, 15);
+            spawn_floating_text(tx, ty, "POISON!", {80, 230, 80, 255});
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(monster_name(tgt->species) + " is poisoned!");
         } else if (sp.id == 12) { // Slow
@@ -2187,13 +2286,13 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
             spawn_burst(tx, ty, 15);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(pc.name + " summons a stinking cloud!");
-        } else if (sp.id == 18) { // Dispel Fields 3x3
+        } else if (sp.id == 18 || sp.id == 41) { // Dispel Fields / Dispel Barrier 3x3
             fields_.erase(std::remove_if(fields_.begin(), fields_.end(), [&](const FloorField& f) {
                 return f.kind > 0 && std::abs(f.x - tx) <= 1 && std::abs(f.y - ty) <= 1;
             }), fields_.end());
             spawn_burst(tx, ty, 14);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
-            log(pc.name + " dispels magical fields!");
+            log(pc.name + " dispels magical barriers & fields!");
         } else if (sp.id == 19) { // Sleep Cloud 3x3
             int slept = 0;
             for (int dx = -1; dx <= 1; ++dx)
@@ -2203,30 +2302,31 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
             spawn_burst(tx, ty, 14);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(pc.name + " casts Sleep Cloud (" + std::to_string(slept) + " affected)!");
-        } else if (sp.id == 22) { // Fireball 3x3 AoE
+        } else if (sp.id == 22 || sp.id == 40) { // Fireball / Fire Storm 3x3 AoE
             if (sfx_enabled_) assets_.play_sound(kSfxFire);
             spawn_projectile(active_x(), active_y(), tx, ty, 2, 13, 180);
             int hits = 0;
             for (int dx = -1; dx <= 1; ++dx) {
                 for (int dy = -1; dy <= 1; ++dy) {
-                    add_field(tx + dx, ty + dy, 3, 5, -1, 0);
+                    if (sp.id == 40) add_field(tx + dx, ty + dy, 0, 0, 8, 2);
+                    else add_field(tx + dx, ty + dy, 3, 5, -1, 0);
                     spawn_burst(tx + dx, ty + dy, 13, 220);
                     if (auto* m = monster_at_mut(tx + dx, ty + dy)) {
                         if (m->attitude == 1) {
-                            const int dmg = 14 + static_cast<int>(rng_() % 15) + skill * 2;
+                            const int dmg = (sp.id == 40 ? 24 : 14) + static_cast<int>(rng_() % 15) + skill * 2;
                             deal_damage_to_monster(pc, *m, dmg, "blasts");
                             ++hits;
                         }
                     }
                 }
             }
-            if (hits == 0) log(pc.name + " hurls a Fireball!");
+            if (hits == 0) log(pc.name + " casts " + sp.name + "!");
             if (encounter_.active && !has_live_hostiles()) { end_outdoor_encounter(true); return; }
-        } else if (sp.id == 25) { // Wall of Force
-            add_field(tx, ty, 0, 1, 10, 3);
+        } else if (sp.id == 25 || sp.id == 37) { // Wall of Force / Wall of Ice
+            add_field(tx, ty, 0, sp.id == 37 ? 4 : 1, 10, sp.id == 37 ? 2 : 3);
             spawn_burst(tx, ty, 14);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
-            log(pc.name + " raises a Wall of Force!");
+            log(pc.name + " raises a " + sp.name + "!");
         } else if (sp.id == 28) { // Web 3x3
             for (int dx = -1; dx <= 1; ++dx)
                 for (int dy = -1; dy <= 1; ++dy)
@@ -2248,16 +2348,17 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
             spawn_burst(tx, ty, 15);
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
             log(monster_name(tgt->species) + " is cursed!");
-        } else if (sp.id == 29) { // Smite 3x3 AoE
-            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+        } else if (sp.id == 29 || sp.id == 41 || sp.id == 57) { // Smite / Flamestrike / Divine Thud 3x3 AoE
+            if (sfx_enabled_) assets_.play_sound(sp.id == 41 ? kSfxFire : kSfxPriest);
             for (int dx = -1; dx <= 1; ++dx) {
                 for (int dy = -1; dy <= 1; ++dy) {
-                    spawn_burst(tx + dx, ty + dy, 15, 220);
+                    spawn_burst(tx + dx, ty + dy, sp.id == 41 ? 13 : 15, 220);
                     if (auto* m = monster_at_mut(tx + dx, ty + dy)) {
                         if (m->attitude == 1) {
-                            const int dmg = 16 + static_cast<int>(rng_() % 15) + skill * 2;
-                            m->slow += 4;
-                            deal_damage_to_monster(pc, *m, dmg, "smites");
+                            const int base = (sp.id == 57) ? 28 : (sp.id == 41 ? 22 : 16);
+                            const int dmg = base + static_cast<int>(rng_() % 15) + skill * 2;
+                            if (sp.id == 29) m->slow += 4;
+                            deal_damage_to_monster(pc, *m, dmg, sp.id == 41 ? "scorches" : "smites");
                         }
                     }
                 }
@@ -2300,9 +2401,9 @@ void Engine::cast_spell(const SpellDef& sp) {
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
             log(pc.name + " casts " + sp.name + " (+" + std::to_string(amt) + ").");
-        } else if (sp.id == 2 || sp.id == 21) { // Minor Haste / Haste
+        } else if (sp.id == 2 || sp.id == 21 || sp.id == 39) { // Minor Haste / Haste / Major Haste
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
-            haste_turns_ += (sp.id == 2) ? 6 : 10;
+            haste_turns_ += (sp.id == 2) ? 6 : (sp.id == 21 ? 10 : 14);
             for (auto& m : party_pcs_) {
                 if (m.main_status == 1 && m.cur_health > 0) {
                     m.status[3] = static_cast<int16_t>(std::min<int>(8, m.status[3] + (sp.id == 2 ? 6 : 8)));
@@ -2311,13 +2412,36 @@ void Engine::cast_spell(const SpellDef& sp) {
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
             log(pc.name + " casts " + sp.name + "!");
-        } else if (sp.id == 3) { // Strength
+        } else if (sp.id == 3 || sp.id == 55) { // Strength / Major Blessing
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
-            bless_turns_ += 10;
-            pc.status[1] = static_cast<int16_t>(std::min<int>(8, pc.status[1] + 8));
+            bless_turns_ += (sp.id == 55) ? 16 : 10;
+            for (auto& m : party_pcs_) {
+                if (m.main_status == 1 && m.cur_health > 0) {
+                    m.status[1] = static_cast<int16_t>(std::min<int>(8, m.status[1] + 8));
+                }
+            }
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
-            log(pc.name + " casts Strength (+dmg/def)!");
+            log(pc.name + " casts " + sp.name + "!");
+        } else if (sp.id == 16 || sp.id == 26 || sp.id == 58) { // Summon Beast / Weak Summoning / Major Summoning
+            if (mode_ != GameMode::Town) { log("Summon in town or combat."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            const uint8_t spc = (sp.id == 16) ? 10 : (sp.id == 26 ? 33 : 60);
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            summon_ally(spc, sp.id == 58 ? 2 : 1);
+        } else if (sp.id == 54) { // Shockwave
+            if (mode_ != GameMode::Town) { log("No enemies outdoors."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            for (auto& m : active_creatures_) {
+                if (!m.active || m.species == 0 || m.attitude != 1) continue;
+                const int d = std::max(std::abs(m.x - active_x()), std::abs(m.y - active_y()));
+                if (d <= 4 && is_tile_visible(m.x, m.y)) {
+                    spawn_burst(m.x, m.y, 14, 220);
+                    deal_damage_to_monster(pc, m, 24 + static_cast<int>(rng_() % 20) + skill * 2, "shocks");
+                }
+            }
+            if (encounter_.active && !has_live_hostiles()) { end_outdoor_encounter(true); return; }
         } else if (sp.id == 6) { // Identify
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             int cnt = 0;
@@ -2328,7 +2452,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             }
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(cnt > 0 ? ("Identified " + std::to_string(cnt) + " item(s)!") : "All items already identified.");
-        } else if (sp.id == 9) { // True Sight / Magic Map
+        } else if (sp.id == 9 || sp.id == 33) { // True Sight / Magic Map
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             reveal_current_map();
             show_minimap_ = true;
@@ -2358,7 +2482,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             log(pc.name + " unlocks " + std::to_string(opened) + " door(s)!");
         }
     } else {
-        if (sp.id == 0 || sp.id == 10) { // Minor Bless / Bless
+        if (sp.id == 0 || sp.id == 10 || sp.id == 38) { // Minor Bless / Bless / Bless Party
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             bless_turns_ += (sp.id == 0) ? 10 : 18;
             for (auto& m : party_pcs_) {
@@ -2369,7 +2493,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
             if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
             log(pc.name + " casts " + sp.name + "!");
-        } else if (sp.id == 1 || sp.id == 2 || sp.id == 11 || sp.id == 20) { // Heal / Poison variants
+        } else if (sp.id == 1 || sp.id == 2 || sp.id == 11 || sp.id == 20 || sp.id == 30 || sp.id == 39) { // Heal / Poison variants
             int best_pc = selected_pc_;
             for (int i = 0; i < 6; ++i) {
                 if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
@@ -2380,21 +2504,30 @@ void Engine::cast_spell(const SpellDef& sp) {
                 }
             }
             auto& target = party_pcs_[static_cast<size_t>(best_pc)];
-            const int amt = (sp.id == 2 || sp.id == 11) ? (4 + static_cast<int>(rng_() % 5))
-                          : (sp.id == 1) ? (8 + static_cast<int>(rng_() % 9) + skill)
-                                         : (22 + static_cast<int>(rng_() % 19) + skill * 2);
+            const int amt = (sp.id == 2 || sp.id == 11 || sp.id == 30) ? (4 + static_cast<int>(rng_() % 5))
+                          : (sp.id == 1)  ? (8 + static_cast<int>(rng_() % 9) + skill)
+                          : (sp.id == 20) ? (22 + static_cast<int>(rng_() % 19) + skill * 2)
+                                          : (40 + static_cast<int>(rng_() % 31) + skill * 3);
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             target.cur_health = static_cast<int16_t>(std::min<int>(target.max_health, target.cur_health + amt));
-            if (sp.id == 2 || sp.id == 11) {
+            if (sp.id == 2 || sp.id == 11 || sp.id == 30) {
                 for (auto& m : party_pcs_) {
                     if (m.main_status == 1 && m.status[2] > 0) {
-                        m.status[2] = (sp.id == 11) ? 0 : static_cast<int16_t>(std::max(0, m.status[2] - 4));
+                        m.status[2] = (sp.id == 2) ? static_cast<int16_t>(std::max(0, m.status[2] - 4)) : 0;
                     }
                 }
             }
             if (sfx_enabled_) assets_.play_sound(kSfxHeal);
-            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+            if (mode_ == GameMode::Town) {
+                spawn_burst(active_x(), active_y(), 15);
+                spawn_floating_text(active_x(), active_y(), "+" + std::to_string(amt), {85, 240, 110, 255});
+            }
             log(pc.name + " casts " + sp.name + " on " + target.name + " (+" + std::to_string(amt) + " HP).");
+        } else if (sp.id == 15) { // Summon Spirit
+            if (mode_ != GameMode::Town) { log("Summon in town or combat."); return; }
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            if (sfx_enabled_) assets_.play_sound(kSfxPriest);
+            summon_ally(40, 1);
         } else if (sp.id == 4) { // Location
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             if (sfx_enabled_) assets_.play_sound(kSfxPriest);
@@ -2416,28 +2549,31 @@ void Engine::cast_spell(const SpellDef& sp) {
             for (auto& m : party_pcs_) m.status[11] = 0;
             if (sfx_enabled_) assets_.play_sound(kSfxHeal);
             log(pc.name + " awakens the party!");
-        } else if (sp.id == 21) { // Light Heal All
+        } else if (sp.id == 21 || sp.id == 46) { // Light Heal All / Heal All
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
-            const int amt = 14 + static_cast<int>(rng_() % 11) + skill * 2;
+            const int amt = (sp.id == 46 ? 28 : 14) + static_cast<int>(rng_() % 15) + skill * 2;
             for (auto& m : party_pcs_) {
                 if (m.main_status == 1 && m.cur_health > 0) {
                     m.cur_health = static_cast<int16_t>(std::min<int>(m.max_health, m.cur_health + amt));
                 }
             }
             if (sfx_enabled_) assets_.play_sound(kSfxHeal);
-            if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
+            if (mode_ == GameMode::Town) {
+                spawn_burst(active_x(), active_y(), 15);
+                spawn_floating_text(active_x(), active_y(), "+" + std::to_string(amt), {85, 240, 110, 255});
+            }
             log(pc.name + " heals party (+" + std::to_string(amt) + " HP).");
-        } else if (sp.id == 50) { // Revive Ally
+        } else if (sp.id == 40 || sp.id == 56) { // Raise Dead / Resurrect
             bool revived = false;
             for (auto& m : party_pcs_) {
                 if (m.main_status == 1 && m.cur_health <= 0) {
-                    pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+                    if (!revived) pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
                     m.cur_health = std::max<int16_t>(1, static_cast<int16_t>(m.max_health / 2));
                     m.status[2] = 0;
                     if (sfx_enabled_) assets_.play_sound(kSfxHeal);
                     log(pc.name + " revives " + m.name + "!");
                     revived = true;
-                    break;
+                    if (sp.id == 40) break;
                 }
             }
             if (!revived) { log("No fallen party member to revive."); return; }
@@ -2902,6 +3038,7 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
 
     if (missed) {
         if (sfx_enabled_) assets_.play_sound(kSfxMiss);
+        spawn_floating_text(m.x, m.y, "MISS", {200, 200, 210, 255});
         log(pc.name + " misses " + monster_name(m.species) + ".");
         return;
     }
@@ -2999,6 +3136,7 @@ void Engine::step_monsters() {
             const int dmg = std::max(1, raw - def / 4);
             victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
             if (sfx_enabled_) assets_.play_sound(kSfxHit);
+            spawn_floating_text(tx, ty, "-" + std::to_string(dmg), {255, 55, 55, 255});
             log(monster_name(c.species) + " hits " + victim.name + " (" + std::to_string(dmg) + ")!");
             if (tables_.monst_poison[c.species] > 0 && (rng_() % 3 == 0)) {
                 victim.status[2] = static_cast<int16_t>(std::min<int>(8, victim.status[2] + std::max(1, static_cast<int>(tables_.monst_poison[c.species]) / 2)));
@@ -3027,6 +3165,43 @@ void Engine::step_monsters() {
                 !occ_pc && !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
                 c.x = static_cast<uint8_t>(nx);
                 c.y = static_cast<uint8_t>(ny);
+            }
+        }
+    }
+    // Allied summoned creatures (attitude == 2) pursue and fight hostile enemies
+    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
+        auto& ally = active_creatures_[ci];
+        if (!ally.active || ally.species == 0 || ally.attitude != 2) continue;
+        TownCreature* best = nullptr;
+        int best_d = 999;
+        for (auto& foe : active_creatures_) {
+            if (!foe.active || foe.species == 0 || foe.attitude != 1) continue;
+            const int d = std::max(std::abs(static_cast<int>(foe.x) - static_cast<int>(ally.x)),
+                                   std::abs(static_cast<int>(foe.y) - static_cast<int>(ally.y)));
+            if (d < best_d && d <= 8) { best_d = d; best = &foe; }
+        }
+        if (!best) continue;
+        if (best_d <= 1) {
+            const int dmg = std::max(2, roll_monster_damage(ally.species));
+            best->hp -= dmg;
+            spawn_burst(best->x, best->y, 13, 140);
+            spawn_floating_text(best->x, best->y, "-" + std::to_string(dmg), {110, 235, 130, 255});
+            if (sfx_enabled_) assets_.play_sound(kSfxSword);
+            if (best->hp <= 0) {
+                best->active = false;
+                add_field(best->x, best->y, 3, 0, -1, 0);
+                log("Allied " + monster_name(ally.species) + " slays " + monster_name(best->species) + "!");
+            } else {
+                log("Allied " + monster_name(ally.species) + " hits " + monster_name(best->species) + " (" + std::to_string(dmg) + ").");
+            }
+        } else {
+            const int sx = (best->x > ally.x) ? 1 : (best->x < ally.x ? -1 : 0);
+            const int sy = (best->y > ally.y) ? 1 : (best->y < ally.y ? -1 : 0);
+            const int nx = ally.x + sx, ny = ally.y + sy;
+            if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
+                !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
+                ally.x = static_cast<uint8_t>(nx);
+                ally.y = static_cast<uint8_t>(ny);
             }
         }
     }
@@ -3126,6 +3301,7 @@ void Engine::move_player(int dx, int dy) {
         }
         out_x_ = nx;
         out_y_ = ny;
+        if (sfx_enabled_) assets_.play_sound(kSfxStep);
         update_explored();
         apply_tile_hazard(out_x_, out_y_);
         check_special_encounter(out_x_, out_y_);
@@ -3195,6 +3371,7 @@ void Engine::move_player(int dx, int dy) {
         } else {
             town_x_ = cx;
             town_y_ = cy;
+            if (sfx_enabled_) assets_.play_sound(kSfxStep);
             update_explored();
             apply_tile_hazard(town_x_, town_y_);
             if (!encounter_.active && current_tile(town_x_, town_y_) == 78) {
@@ -3253,6 +3430,10 @@ bool Engine::is_tile_visible(int tx, int ty) const {
 void Engine::handle_event(const SDL_Event& ev, bool& running) {
     if (ev.type == SDL_QUIT) {
         running = false;
+        return;
+    }
+    if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F11) {
+        toggle_fullscreen();
         return;
     }
 
@@ -3627,23 +3808,41 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             click_toolbar_button((mx - 12) / 37, my - 389);
             return;
         }
-        // Click on viewport NPC to talk or attack
-        if (mode_ == GameMode::Town && mx >= kViewX && my >= kViewY &&
+        // Click on 9x9 viewport: right-click Look, left-click talk/attack NPC or step toward tile!
+        if (mx >= kViewX && my >= kViewY &&
             mx < kViewX + kViewTiles * Assets::kTileW && my < kViewY + kViewTiles * Assets::kTileH) {
-            const int ax = active_x(), ay = active_y();
-            const int tx = ax + (mx - kViewX) / Assets::kTileW - 4;
-            const int ty = ay + (my - kViewY) / Assets::kTileH - 4;
-            if (auto* m = monster_at_mut(tx, ty)) {
-                const int d = std::max(std::abs(tx - ax), std::abs(ty - ay));
-                if (m->attitude != 1 && d <= 2) {
-                    start_talk(*m);
-                    return;
-                } else if (m->attitude == 1 && d <= 4 && is_tile_visible(tx, ty)) {
-                    attack_monster(*m, d > 1);
-                    consume_ap(3);
-                    return;
+            const int vx = (mx - kViewX) / Assets::kTileW;
+            const int vy = (my - kViewY) / Assets::kTileH;
+            const int cx = (mode_ == GameMode::Outdoors) ? out_x_ : active_x();
+            const int cy = (mode_ == GameMode::Outdoors) ? out_y_ : active_y();
+            const int tx = cx + vx - 4;
+            const int ty = cy + vy - 4;
+            if (ev.button.button == SDL_BUTTON_RIGHT) {
+                inspect_tile(tx, ty);
+                return;
+            }
+            if (mode_ == GameMode::Town) {
+                if (auto* m = monster_at_mut(tx, ty)) {
+                    const int d = std::max(std::abs(tx - cx), std::abs(ty - cy));
+                    if (m->attitude != 1 && d <= 2) {
+                        start_talk(*m);
+                        return;
+                    } else if (m->attitude == 1 && d <= 4 && is_tile_visible(tx, ty)) {
+                        attack_monster(*m, d > 1);
+                        if (mode_ == GameMode::Town) consume_ap(3);
+                        return;
+                    }
                 }
             }
+            const int sx = (vx > 4) ? 1 : (vx < 4 ? -1 : 0);
+            const int sy = (vy > 4) ? 1 : (vy < 4 ? -1 : 0);
+            if (sx == 0 && sy == 0) {
+                if (combat_mode_) { combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0; next_combat_pc(); }
+                else { advance_turn(); log("Wait."); }
+            } else {
+                move_player(sx, sy);
+            }
+            return;
         }
         // Click on STATAREA PC rows
         if (mx >= kStatX && mx <= kStatX + 270 && my >= kStatY + 17 && my < kStatY + 95) {
@@ -3853,6 +4052,9 @@ void Engine::update(uint32_t ticks_ms) {
         return false;
     }), vfx_.end());
     for (auto& b : next_bursts) vfx_.push_back(b);
+    floats_.erase(std::remove_if(floats_.begin(), floats_.end(), [&](const FloatingText& ft) {
+        return ticks_ms >= ft.start_ms + ft.duration_ms;
+    }), floats_.end());
     if (encounter_.active && !has_live_hostiles()) {
         end_outdoor_encounter(true);
     }
@@ -3917,7 +4119,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ (Milestone 10) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ (Milestone 11) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -3943,7 +4145,7 @@ void Engine::render_title() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
 
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Hazards, traps, Day/Night, fog automap & trainers.",
+                      "Summoning, high-level spells, mouse move & F11.",
                       308, 446, {175, 180, 190, 255});
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (save_menu_.active) render_save_menu_panel();
@@ -4613,6 +4815,18 @@ void Engine::render_targeting_cursor() {
     }
 }
 
+void Engine::render_floating_text() {
+    if (floats_.empty() || mode_ != GameMode::Town) return;
+    const int cx = active_x(), cy = active_y();
+    for (const auto& ft : floats_) {
+        const double t = std::clamp(static_cast<double>(now_ms_ - ft.start_ms) / std::max<uint32_t>(1, ft.duration_ms), 0.0, 1.0);
+        const int sx = kViewX + static_cast<int>((ft.x - cx + 4.0) * Assets::kTileW) + 2;
+        const int sy = kViewY + static_cast<int>((ft.y - cy + 4.0) * Assets::kTileH) - static_cast<int>(t * 16.0);
+        assets_.draw_text(renderer_, assets_.font_tiny(), ft.text, sx + 1, sy + 1, {0, 0, 0, 255});
+        assets_.draw_text(renderer_, assets_.font_tiny(), ft.text, sx, sy, ft.color);
+    }
+}
+
 void Engine::render_vfx() {
     if (vfx_.empty() || mode_ != GameMode::Town) return;
     const int cx = active_x(), cy = active_y();
@@ -4912,6 +5126,14 @@ void Engine::render_world() {
                                               kViewY + vy * Assets::kTileH, face_left);
                 }
             }
+            if (c.attitude == 2) {
+                const int vx = c.x - cx + 4, vy = c.y - cy + 4;
+                if (vx >= 0 && vx < kViewTiles && vy >= 0 && vy < kViewTiles && is_tile_visible(c.x, c.y)) {
+                    SDL_SetRenderDrawColor(renderer_, 70, 235, 95, 255);
+                    SDL_Rect dot{kViewX + vx * Assets::kTileW + 2, kViewY + vy * Assets::kTileH + 2, 5, 5};
+                    SDL_RenderFillRect(renderer_, &dot);
+                }
+            }
             if (c.hp < c.max_hp && c.max_hp > 0) {
                 const int vx = c.x - cx + 4, vy = c.y - cy + 4;
                 if (vx >= 0 && vx < kViewTiles && vy >= 0 && vy < kViewTiles && is_tile_visible(c.x, c.y)) {
@@ -4957,6 +5179,7 @@ void Engine::render_world() {
     }
 
     render_vfx();
+    render_floating_text();
     render_targeting_cursor();
 
     // Outdoor Day/Night atmospheric tint

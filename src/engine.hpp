@@ -190,6 +190,15 @@ struct ItemInfoState {
     SDL_Rect drop_rect{};
 };
 
+struct FloatingText {
+    double x = 0;
+    double y = 0;
+    std::string text;
+    SDL_Color color{255, 255, 255, 255};
+    uint32_t start_ms = 0;
+    uint32_t duration_ms = 850;
+};
+
 struct ActiveVfx {
     double x0 = 0, y0 = 0; // map coords
     double x1 = 0, y1 = 0;
@@ -347,6 +356,10 @@ private:
                                  const std::string& verb, const std::string& miss_msg = "",
                                  uint32_t ms = 220);
     void spawn_burst(int x, int y, int row, uint32_t ms = 200);
+    void spawn_floating_text(int x, int y, const std::string& text, SDL_Color color);
+    void summon_ally(uint8_t species, int count);
+    void inspect_tile(int tx, int ty);
+    void toggle_fullscreen();
     int creature_index(const TownCreature* ptr) const;
     static int direction_index(int dx, int dy);
 
@@ -374,6 +387,7 @@ private:
     void render_item_info_panel();
     void render_targeting_cursor();
     void render_vfx();
+    void render_floating_text();
 
     uint8_t current_tile(int x, int y) const;
     std::string town_name(int id) const;
@@ -448,7 +462,9 @@ private:
     OutdoorEncounterState encounter_;
     std::unordered_set<uint32_t> triggered_specials_;
     std::vector<ActiveVfx> vfx_;
+    std::vector<FloatingText> floats_;
     uint32_t now_ms_ = 0;
+    bool fullscreen_ = false;
     std::mt19937 rng_{1997};
 
     bool show_minimap_ = false;
