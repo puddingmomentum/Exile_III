@@ -2,5 +2,4 @@ build/
 *.o
 *.a
 .cache/
-EXILE3/exile3_save.sav
-EXILE3/exile3_slot*.sav
+EXILE3/
