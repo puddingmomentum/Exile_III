@@ -406,7 +406,84 @@ void Engine::step_outdoor_creatures() {
     }
 }
 
+int Engine::plague_stage(int plague_idx) const {
+    if (plague_idx < 0 || plague_idx > 4) return 0;
+    if (sdf(250, plague_idx) != 0) return 0; // Plague defeated — city restored!
+    static constexpr int kStartDay[5] = {25, 50, 75, 100, 125};
+    const int d = current_day();
+    const int base = kStartDay[plague_idx];
+    if (d < base) return 0;
+    if (d < base + 25) return 1;
+    if (d < base + 50) return 2;
+    return 3;
+}
+
+void Engine::complete_plague(int plague_idx) {
+    if (plague_idx < 0 || plague_idx > 4) return;
+    if (sdf(250, plague_idx) != 0) return;
+    set_sdf(250, plague_idx, 1);
+
+    static constexpr const char* kTitles[5] = {
+        "Slime Plague Defeated!",
+        "Cockroach Plague Defeated!",
+        "Troglodyte & Giant Plague Defeated!",
+        "Golem Plague Defeated!",
+        "VALORIM SAVED! — Rentar-Ihrno Defeated!"
+    };
+    static constexpr const char* kBodies[5] = {
+        "You shatter the Alien Slime Spawner in the depths of the Slime Pit! The oozing tide recedes and Krizsan is saved! (+400 XP, +300 gold)",
+        "You smash the breeding vats of the Filth Factory! The chittering swarm collapses and Shayder is saved! (+500 XP, +400 gold)",
+        "You break the warlords' pact beneath Castle Troglo and the Giant Caves! The siege lifts and Sharimik is saved! (+650 XP, +500 gold)",
+        "You destroy the arcane control core of the Golem Factory! The rampaging constructs fall inert and Lorelei is saved! (+800 XP, +650 gold)",
+        "You shatter Rentar-Ihrno's vengeance crystal engine! The surface world of Valorim is finally safe for Exile and Empire alike! (+1500 XP, +2000 gold)"
+    };
+    static constexpr int kXp[5]   = {400, 500, 650, 800, 1500};
+    static constexpr int kGold[5] = {300, 400, 500, 650, 2000};
+
+    party_gold_ += static_cast<uint32_t>(kGold[plague_idx]);
+    for (auto& pc : party_pcs_) {
+        if (pc.main_status == 1 && pc.cur_health > 0) {
+            pc.experience += kXp[plague_idx];
+            check_level_up(pc);
+        }
+    }
+    if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
+    if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15, 300);
+
+    int cleared = 0;
+    for (int i = 0; i < 5; ++i) if (sdf(250, i) != 0) ++cleared;
+    std::string msg = kBodies[plague_idx];
+    if (cleared == 5) {
+        set_sdf(250, 5, 1);
+        msg += "\n\nAll 5 plagues have been ended on Day " + std::to_string(current_day()) +
+               "! You are hailed as the Saviors of Valorim!";
+    }
+    show_popup(kTitles[plague_idx], msg);
+    log(std::string(kTitles[plague_idx]) + " (" + std::to_string(cleared) + "/5 plagues ended)");
+}
+
+void Engine::check_plague_lair_cleared() {
+    if (mode_ != GameMode::Town || encounter_.active) return;
+    if (has_live_hostiles()) return;
+    if (town_id_ == 23) complete_plague(0);       // Slime Pit (L2)
+    else if (town_id_ == 27) complete_plague(1);  // Filth Factory (L2)
+    else if (town_id_ == 29 || town_id_ == 31) complete_plague(2); // Under Castle Troglo / Lower Caves of the Giants
+    else if (town_id_ == 63 || town_id_ == 60) complete_plague(3); // New Factory / Tower of Shifting Floors (L3)
+    else if (town_id_ == 64 || town_id_ == 38) complete_plague(4); // Keep of Rentar-Ihrno (L2 / L1)
+}
+
 void Engine::enter_town(int town_id, int enter_dir) {
+    int plague_banner_idx = -1;
+    int plague_banner_stage = 0;
+    if (town_id == 0 || town_id == 4 || town_id == 8 || town_id == 12 || town_id == 16) {
+        const int pidx = town_id / 4;
+        const int st = plague_stage(pidx);
+        if (st > 0 && world_.town(town_id + st) != nullptr) {
+            town_id += st;
+        }
+        plague_banner_idx = pidx;
+        plague_banner_stage = st;
+    }
     const auto* t = world_.town(town_id);
     if (!t) return;
 
@@ -476,6 +553,14 @@ void Engine::enter_town(int town_id, int enter_dir) {
     update_explored();
 
     log("Entered " + town_name(town_id_) + (t->lighting_type > 0 ? " (Dark)." : "."));
+    if (plague_banner_idx >= 0) {
+        if (sdf(250, plague_banner_idx) != 0) {
+            log("The citizens cheer — " + town_name(town_id_) + " is free from the plague!");
+        } else if (plague_banner_stage > 0) {
+            log("WARNING: " + town_name(town_id_) + " is under siege by the plague (Stage " +
+                std::to_string(plague_banner_stage) + "/3)!");
+        }
+    }
 }
 
 void Engine::exit_town(int exit_dx, int exit_dy) {
@@ -630,6 +715,72 @@ void Engine::run_town_special(int tid, int sid) {
         party_gold_ += 100;
         if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
         show_popup("Bandit Strongbox", "You recover stolen merchant coin from the bandits (+100 gold)!");
+        return;
+    }
+
+    // Bespoke Plague Lair & Endgame Scripts (all 5 Valorim Plagues + Rentar-Ihrno Finale)
+    if (tid == 21 && sid == 1 && sdf(210, 0) == 0) { // Fort Emergence briefing
+        set_sdf(210, 0, 1);
+        show_popup("Fort Emergence Command",
+                   "Commander Anaximander briefs you: five devastating plagues threaten Valorim — Slimes near Krizsan, "
+                   "Cockroaches near Shayder, Troglodytes & Giants near Sharimik, Golems near Lorelei, and an unseen "
+                   "Vahnatai force menacing Gale. Check your Jobs journal anytime to track the plagues!");
+        return;
+    }
+    if ((tid == 24 || tid == 25) && sid == 1 && sdf(210, 5) == 0) { // Tower of Magi
+        set_sdf(210, 5, 1);
+        for (auto& pc : party_pcs_) {
+            if (pc.main_status == 1 && pc.cur_health > 0) pc.cur_sp = pc.max_sp;
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxMage);
+        show_popup("Tower of Magi",
+                   "The archmages attune your party to the surface leylines (full SP restored) and warn that the "
+                   "plagues are engineered by a vengeful Vahnatai crystal-wright!");
+        return;
+    }
+    if (tid == 23 && sid >= 1 && sdf(250, 0) == 0) { // Slime Pit (L2)
+        show_choice_popup("Alien Slime Spawner",
+                          "A pulsing alien pool of corrosive ooze churns before you, spawning endless slimes toward Krizsan. "
+                          "Shatter the crystal conduit feeding it?",
+                          "Destroy (Y)", "Wait (N)", [this](bool yes) {
+                              if (yes) complete_plague(0);
+                          });
+        return;
+    }
+    if (tid == 27 && sid >= 1 && sdf(250, 1) == 0) { // Filth Factory (L2)
+        show_choice_popup("Roach Breeding Vats",
+                          "Towering vats of foul ichor hatch waves of giant cockroaches bound for Shayder. "
+                          "Sabotage the breeding core?",
+                          "Sabotage (Y)", "Wait (N)", [this](bool yes) {
+                              if (yes) complete_plague(1);
+                          });
+        return;
+    }
+    if ((tid == 29 || tid == 31) && sid >= 1 && sdf(250, 2) == 0) { // Under Castle Troglo / Lower Caves of the Giants
+        show_choice_popup("Warlord Sanctum",
+                          "You uncover the Vahnatai war-beacon driving the Troglodytes and Giants to besiege Sharimik. "
+                          "Smash the crystal beacon?",
+                          "Smash (Y)", "Wait (N)", [this](bool yes) {
+                              if (yes) complete_plague(2);
+                          });
+        return;
+    }
+    if ((tid == 63 || tid == 60) && sid >= 1 && sdf(250, 3) == 0) { // New Factory / Tower of Shifting Floors (L3)
+        show_choice_popup("Golem Control Core",
+                          "A blinding matrix of crystal gears animates the Golem legions marching on Lorelei. "
+                          "Overload the control core?",
+                          "Overload (Y)", "Wait (N)", [this](bool yes) {
+                              if (yes) complete_plague(3);
+                          });
+        return;
+    }
+    if ((tid == 64 || tid == 38) && sid >= 1 && sdf(250, 4) == 0) { // Keep of Rentar-Ihrno (L2 / L1)
+        show_choice_popup("Rentar-Ihrno's Crystal Engine",
+                          "At the heart of the Keep stands Rentar-Ihrno's great vengeance crystal, channeling ruin across Valorim. "
+                          "Strike the crystal and end the plagues forever?",
+                          "Strike! (Y)", "Step Back (N)", [this](bool yes) {
+                              if (yes) complete_plague(4);
+                          });
         return;
     }
 

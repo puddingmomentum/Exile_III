@@ -286,6 +286,10 @@ public:
     bool save_screenshot(const std::filesystem::path& path) const;
     size_t mage_spell_count() const { return spells_.mage_spells.size(); }
     size_t priest_spell_count() const { return spells_.priest_spells.size(); }
+    int current_day() const { return static_cast<int>(party_age_ / 3700u) + 1; }
+    int plague_stage(int plague_idx) const;
+    void complete_plague(int plague_idx);
+    void check_plague_lair_cleared();
     bool save_current_game(const std::filesystem::path& dest_path, std::string& error);
 
     void print_summary() const;

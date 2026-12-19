@@ -384,29 +384,45 @@ void Engine::log(const std::string& msg) {
 
 void Engine::open_jobs_popup() {
     std::ostringstream oss;
-    int qcount = 0;
-    auto add_q = [&](const char* label, bool done) {
-        oss << (done ? "[DONE] " : "[OPEN] ") << label << "\n";
-        ++qcount;
-    };
-    add_q("Report to Fort Emergence", sdf(210, 0) != 0);
-    add_q("Clear Krizsan / Goblin Lair", sdf(44, 1) != 0 || sdf(210, 1) != 0);
-    add_q("Investigate Bandit Hideout", sdf(45, 1) != 0 || sdf(210, 3) != 0);
-    add_q("Investigate Tower of Magi", sdf(308 % 300, 5) != 0 || sdf(210, 5) != 0);
-    add_q("Retrieve Amulet of Returning", spec_items_[7] != 0);
+    int defeated = 0;
+    for (int i = 0; i < 5; ++i) if (sdf(250, i) != 0) ++defeated;
+    oss << "Day " << current_day() << "  |  Plagues Ended: " << defeated << "/5"
+        << (sdf(250, 5) != 0 ? "  [VALORIM SAVED!]" : "") << "\n\n";
 
-    oss << "\n--- Journal Notes ---\n";
-    int notes = 0;
-    for (uint16_t id = 5101; id <= 5104; ++id) {
-        if (const auto* s = ne_.get_string(id)) {
-            if (!s->empty()) {
-                oss << "- " << format_exile_text(*s) << "\n";
-                ++notes;
+    static constexpr const char* kPlagueNames[5] = {
+        "Slimes (Krizsan / Slime Pit)",
+        "Cockroaches (Shayder / Filth Factory)",
+        "Troglos & Giants (Sharimik / Troglo)",
+        "Golems (Lorelei / New Factory)",
+        "Vahnatai (Gale / Rentar-Ihrno)"
+    };
+    static constexpr int kStartDay[5] = {25, 50, 75, 100, 125};
+    for (int i = 0; i < 5; ++i) {
+        if (sdf(250, i) != 0) {
+            oss << "[SAVED] " << kPlagueNames[i] << "\n";
+        } else {
+            const int st = plague_stage(i);
+            if (st == 0) {
+                oss << "[DAY " << kStartDay[i] << "] " << kPlagueNames[i] << "\n";
+            } else if (st == 3) {
+                oss << "[RUINED] " << kPlagueNames[i] << "\n";
+            } else {
+                oss << "[STG " << st << "/3] " << kPlagueNames[i] << "\n";
             }
         }
     }
-    if (notes == 0 && qcount == 0) oss << "No journal entries recorded.";
-    show_popup("Quests & Journal", oss.str());
+
+    oss << "\n--- Side Quests ---\n";
+    auto add_q = [&](const char* label, bool done) {
+        oss << (done ? "[DONE] " : "[OPEN] ") << label << "\n";
+    };
+    add_q("Report to Fort Emergence", sdf(210, 0) != 0);
+    add_q("Clear Goblin Lair", sdf(44, 1) != 0 || sdf(210, 1) != 0);
+    add_q("Investigate Bandit Hideout", sdf(45, 1) != 0 || sdf(210, 3) != 0);
+    add_q("Visit Tower of Magi", sdf(210, 5) != 0);
+    add_q("Amulet of Rapid Returning", spec_items_[7] != 0);
+
+    show_popup("Quests & Valorim Plagues", oss.str());
 }
 
 void Engine::open_spec_popup() {

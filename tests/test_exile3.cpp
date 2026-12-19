@@ -108,6 +108,9 @@ int main(int argc, char** argv) {
     check(engine.init(cfg, err), "Headless Engine::init on exile3.sav");
     check(engine.mage_spell_count() == 62, "Full 62 Mage spells loaded");
     check(engine.priest_spell_count() == 62, "Full 62 Priest spells loaded");
+    check(engine.plague_stage(0) == 0 && engine.plague_stage(4) == 0, "Early-day plague stages start at 0");
+    engine.complete_plague(0);
+    check(engine.plague_stage(0) == 0, "Defeated plague stays restored at stage 0");
     engine.update(100);
     engine.render();
     const std::filesystem::path shot_path = "/tmp/e3_ctest_shot.bmp";

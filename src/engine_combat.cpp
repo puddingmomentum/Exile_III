@@ -454,6 +454,7 @@ void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, cons
         if (sfx_enabled_) assets_.play_sound(kSfxDeath);
         log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
         check_level_up(pc);
+        if (m.attitude == 1) check_plague_lair_cleared();
     } else {
         log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
         // Slime splitting trait on hit
