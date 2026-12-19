@@ -3,3 +3,4 @@ build/
 *.a
 .cache/
 EXILE3/
+ghidra/
