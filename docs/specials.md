@@ -17,7 +17,7 @@ from your own `EXILE3.EXE`.
 | Text-only specials (583 in the maps: 490 town, 93 outdoor) | `Engine::check_special_encounter` | Done |
 | EXE dialog templates + button captions | `NeResources::read_dialog`, `load_button_labels` | Done (624/624 parse) |
 | Running an EXE dialog (`FUN_1070_31cd`) | `Engine::run_exe_dialog` | Done for 1-, 2- and 3-button dialogs (3 buttons as two chained choices) |
-| Per-town scripted handlers | `src/engine_specials.cpp` | 15 handlers ported (towns 0–3, 21, 23–25, 27, 29, 31, 38, 41, 44, 45, 60, 63, 64); 86 to go |
+| Per-town scripted handlers | `src/engine_specials.cpp` | 16 handlers ported (towns 0–3, 21, 23–25, 27, 29, 31, 38, 41, 44, 45, 60, 63, 64, 103); 85 to go |
 | Per-sector outdoor handlers | (none yet) | Not started |
 
 Scripted ids with no ported handler do nothing. Every bespoke town special that
@@ -45,7 +45,7 @@ Entering town 12 also sets `stuff_done[12][9]` to 1 while it is below 2.
 | 4 | 16 | 140, 200, 250 |
 
 What stops each plague: plague 0 the slime creator's death (kill flag 201),
-plague 1 Filth Factory special 2, plague 2 town 103's handler (not ported yet),
+plague 1 Filth Factory special 2, plague 2 Barrier Cavern (town 103) special 1,
 plague 3 the golem controller's death (kill flag 9, group 60), plague 4 Tower of
 Magi upper special 2.
 
@@ -277,7 +277,7 @@ From the switch in `FUN_10c0_0000`. Towns above 119 aren't in `TOWN.DAT`'s
 | 99 | `FUN_10b8_2220` | Code24 |  |
 | 101 | `FUN_10b8_2848` | Code24 |  |
 | 102 | `FUN_10b8_2a00` | Code24 |  |
-| 103 | `FUN_10b8_2def` | Code24 |  |
+| 103 | `FUN_10b8_2def` | Code24 | Ported (Barrier Cavern) |
 | 104 | `FUN_10b8_3288` | Code24 |  |
 | 105 | `FUN_10b8_3477` | Code24 |  |
 | 106, 107 | `FUN_10b8_3941` | Code24 |  |

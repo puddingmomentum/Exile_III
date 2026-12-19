@@ -538,7 +538,6 @@ void Engine::show_popup(const std::string& title, const std::string& body) {
     save_menu_.active = false;
     spell_shop_.active = false;
     targeting_.active = false;
-    town_hostile_ = false;
     popup_.active = true;
     popup_.title = title;
     popup_.body = body;

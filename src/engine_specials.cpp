@@ -445,6 +445,7 @@ bool Engine::run_ported_town_special(int tid, int sid) {
     case 60: return town_special_shifting_floors_l3(sid);
     case 63: return town_special_new_factory(sid);
     case 64: return town_special_keep_l2(sid);
+    case 103: return town_special_barrier_cavern(sid);
     default: return false;
     }
 }
@@ -1581,6 +1582,62 @@ bool Engine::town_special_keep_l2(int sid) {
         });
         return true;
     }
+    default:
+        return false;
+    }
+}
+
+
+// FUN_10b8_2def: Barrier Cavern (town 103). Special 1 stops plague 2.
+bool Engine::town_special_barrier_cavern(int sid) {
+    switch (sid) {
+    case 1:
+        if (pbyte(0x48b) != 0) { // stuff_done[103][7]: the barrier is already down
+            town_text(0x15);
+            set_pword(0x44, 1); // special item 28
+            set_pbyte(0x48b, specials::kDisabledFlag);
+            return true;
+        }
+        ask_exe(0xfbf, [this] {
+            set_pword(0x8501, static_cast<int16_t>(current_day())); // plague 2's stop day
+            set_pbyte(0x48b, 1);
+            run_exe_dialog(0xfc0);
+            damage_party(0x32, "The barrier explodes!");
+            run_exe_dialog(0xfc1);
+            party_award_xp(0x19);
+            add_job(0xb);
+            activate_group(200, 1);
+            set_pbyte(0xc8a, 1);
+            for (int off : {0x1bd, 0x1a1, 0x19f, 0x19e, 0x1ab}) set_pbyte(off, specials::kDisabledFlag);
+            for (int x = 0; x < 0x20; ++x) {
+                for (int y = 0; y < 0x20; ++y) {
+                    if (current_tile(x, y) == 255) set_town_tile(x, y, 0);
+                }
+            }
+        });
+        return true;
+    case 2:
+        set_pbyte(0x48c, specials::kDisabledFlag);
+        run_exe_dialog(0xfc2);
+        return true;
+    case 11:
+        ask_exe(0xfbe, [this] {
+            set_outdoor_pos(4, 5, 0x1e, 0x22);
+            change_town(0x1f, 0x15, 0x39);
+        });
+        return true;
+    case 12:
+        ask_exe(0xfbe, [this] {
+            set_outdoor_pos(4, 6, 0x24, 3);
+            change_town(0x1d, 0x20, 6);
+        });
+        return true;
+    case 14:
+        ask_exe(0xfbe, [this] {
+            set_outdoor_pos(5, 6, 0x13, 0x11);
+            change_town(0x36, 5, 0x12);
+        });
+        return true;
     default:
         return false;
     }

@@ -336,6 +336,8 @@ public:
     void test_set_pbyte(int off, uint8_t v) { set_pbyte(off, v); }
     uint8_t test_tile(int x, int y) const { return current_tile(x, y); }
     int test_town() const { return town_id_; }
+    bool test_town_hostile() const { return town_hostile_; }
+    void test_make_town_hostile() { trigger_town_hostility("Test."); }
     std::pair<int, int> test_party_pos() const { return {town_x_, town_y_}; }
     uint32_t test_gold() const { return party_gold_; }
     uint8_t test_spec_item(int k) const { return spec_items_[static_cast<size_t>(k)]; }
@@ -430,6 +432,7 @@ private:
     bool town_special_shifting_floors_l3(int sid);
     bool town_special_new_factory(int sid);
     bool town_special_keep_l2(int sid);
+    bool town_special_barrier_cavern(int sid);
 
     // EXE helpers used by the ported handlers (engine_specials.cpp).
     // Party-record bytes by DS offset (party record starts at DS:0). Offsets in

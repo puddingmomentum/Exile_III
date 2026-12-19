@@ -345,6 +345,23 @@ int main(int argc, char** argv) {
         check(eng.test_pword(0x84fd) == 3 && eng.test_pbyte(0xc85) == 1 && eng.test_count_active() == 0,
               "Killing the slime creator stops plague 0 on day 3, flags the report and empties the pit");
 
+        // Barrier Cavern special 1 stops plague 2.
+        eng.test_enter_town(103, 4, 26);
+        eng.test_close_all_popups();
+        eng.test_set_pbyte(0x48b, 0);
+        eng.test_set_pword(0x8501, 30000);
+        eng.test_run_special(1);
+        eng.test_answer(true);
+        eng.test_close_all_popups();
+        check(eng.test_pword(0x8501) == 3 && eng.test_pbyte(0x48b) == 1 && eng.test_pbyte(0xc8a) == 1,
+              "Breaking the barrier in town 103 stops plague 2 and sets plot byte 0xc8a");
+
+        // A popup no longer calms a hostile town.
+        eng.test_make_town_hostile();
+        eng.test_run_special(2);
+        eng.test_close_all_popups();
+        check(eng.test_town_hostile(), "Town stays hostile after a popup");
+
         // Talk special 100: Levy's per diem, once a day.
         eng.test_set_pbyte(0x15d, 0);
         const uint32_t g0 = eng.test_gold();
