@@ -2,6 +2,7 @@
 
 #include "assets.hpp"
 #include "ne_resources.hpp"
+#include "specials.hpp"
 #include "world_data.hpp"
 
 #include <SDL.h>
@@ -339,6 +340,13 @@ private:
     void next_combat_pc();
     void rest_and_camp();
     void check_special_encounter(int x, int y);
+    bool show_special_text(const specials::Resolution& r, const std::string& title);
+    // Ported per-map special handlers from EXILE3.EXE (engine_specials.cpp).
+    bool run_exe_dialog(uint16_t dialog_id, std::function<void(int)> on_button = nullptr);
+    std::string special_text(int list, int idx) const;
+    void damage_party(int amount, const std::string& cause);
+    bool run_ported_town_special(int tid, int sid);
+    bool town_special_krizsan(int sid);
     int pc_at_combat(int x, int y) const;
     int active_x() const;
     int active_y() const;
@@ -512,7 +520,8 @@ private:
     std::unordered_set<uint32_t> disarmed_traps_;
     int out_steps_ = 0;
     OutdoorEncounterState encounter_;
-    std::unordered_set<uint32_t> triggered_specials_;
+    std::vector<std::string> button_labels_; // EXE dialog button captions
+    std::unordered_set<uint32_t> spent_specials_; // erased one-shot text specials (specials::spent_key)
     std::vector<ActiveVfx> vfx_;
     std::vector<FloatingText> floats_;
     uint32_t now_ms_ = 0;

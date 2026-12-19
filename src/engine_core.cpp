@@ -212,6 +212,9 @@ bool Engine::init(const Config& cfg, std::string& error) {
     if (!ne_.load_game_tables(tables_, error)) {
         return false;
     }
+    if (!ne_.load_button_labels(button_labels_)) {
+        std::cerr << "Warning: dialog button captions not found in EXILE3.EXE\n";
+    }
     init_spellbook();
 
     auto out_path = find_file_ci(cfg.data_dir, "OUTDOOR.DAT");
@@ -591,7 +594,7 @@ void Engine::load_save_slot(size_t idx) {
     encounter_.active = false;
     combat_mode_ = false;
     town_hostile_ = false;
-    triggered_specials_.clear();
+    spent_specials_.clear();
     spec_items_ = sg.spec_items;
     stuff_done_ = sg.stuff_done;
     boats_ = sg.boats;

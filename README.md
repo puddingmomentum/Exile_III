@@ -9,7 +9,7 @@ A clean-room **C++20 / SDL2** re-implementation of Spiderweb Software's *Exile I
 ## Features
 
 - **Authentic Runtime Data Loading**
-  - Direct Win16 NE resource reader (`src/ne_resources.cpp`) loading all `12,472` `RT_STRING` entries, `100` `TYPE_100` WAV SFX, and `Data33`/`Data38`/`Data39`/`Data48` game tables (`terrain_pic`, `terrain_blocked`, `415` master items, `200` monster definitions including attack dice, caster levels, poison, and breath weapons).
+  - Direct Win16 NE resource reader (`src/ne_resources.cpp`) loading all `12,472` `RT_STRING` entries, all `624` dialog templates, `100` `TYPE_100` WAV SFX, and `Data33`/`Data38`/`Data39`/`Data48` game tables (`terrain_pic`, `terrain_blocked`, `415` master items, `200` monster definitions including attack dice, caster levels, poison, and breath weapons).
   - Full `OUTDOOR.DAT` (`9×10` = `90` sectors, `95` town entrances, road signs, wandering monster tables) and `TOWN.DAT` (`120` playable towns: 40 large 64×64, 40 medium 48×48, 40 small 32×32, preset items, signs, specials, lighting bitmaps).
   - **Lossless `.SAV` compatibility** (`210,745` bytes exact): reads and writes party gold/food/age, `stuff_done[300][10]`, `spec_items[55]`, `boats[30]`, `horses[30]`, `out_c[10]`, `out_explored` (`96×96`), all 6 PCs (stats, skills, statuses, 24 items, equipment/identified/cursed/bonus flags, 62 Mage & 62 Priest spells), and active town monsters/items — plus fresh `.SAV` synthesis for brand-new parties.
 - **Overworld & Town Exploration**
@@ -18,7 +18,7 @@ A clean-room **C++20 / SDL2** re-implementation of Spiderweb Software's *Exile I
   - Doors, locked doors (Lockpicking rolls), portcullises, levers, secret passages, searchable containers (`[NY]` property theft → Town Hostility), trapped chests/doors (Disarm Traps), floor hazards (lava/swamp/pits), magic barriers, and portals.
 - **Tactical Combat, Magic & RPG Systems**
   - Split-party tactical combat (`B`, 6 PCs with AP), exact weapon skill matching (Edged/Pole/Bashing/Thrown/Archery), deferred projectile impact VFX (`MISSILES.BMP`), 8-frame spell bursts & persistent floor fields (`FIELDS.BMP`: webs, fire walls, ice walls, force barriers, blood, scorch), and floating combat numbers.
-  - **37 Mage & 27 Priest spells** loaded from each PC's learned spell flags, interactive viewport targeting cursor (single-target & 3×3 AoE), allied summoning (`Summon Beast`, `Weak Summoning`, `Major Summoning`, `Summon Spirit`), `Remove Curse`, `Identify`, and `True Sight` / `Magic Map`.
+  - **All 62 Mage & 62 Priest spells** loaded from each PC's learned spell flags, interactive viewport targeting cursor (single-target & 3×3 AoE), allied summoning (`Summon Beast`, `Weak Summoning`, `Major Summoning`, `Summon Spirit`), `Remove Curse`, `Identify`, and `True Sight` / `Magic Map`.
   - Monster AI with ranged/magic attacks, enemy Priest healing, enemy Mage `Web`/`Slow`, `Data39` breath weapons, poison-on-hit, low-HP fleeing, Undead 2× `Turn Undead` vulnerability, and Slime splitting.
   - NPC Dialogue (`TALKPORT.BMP` + `36000+` personality blocks) with SDF-conditional branching, `"Ask About"` keyword search (`A`), quest nodes, Buy/Sell Shops, Inns, Temple Healers, Identifiers, Spell Trainers, and Boat/Horse Vendors.
   - Party Creator (`N`), Save/Load Slot Manager (`F2`/`F9`), Character Sheet (`X`), Alchemy (`Y`), Item Info/Identify/Enchant/Transfer (`I`), interactive Usable Special Quest Items (`Spec`), Live Quest Journal (`Jobs`), and Settings (`F10`).
@@ -90,6 +90,7 @@ ctest --test-dir build --output-on-failure -V
 
 - `src/ne_resources.{hpp,cpp}` — Win16 NE executable parser (`RT_STRING`, `TYPE_100` WAVs, `Data33/38/39/48` binary tables)
 - `src/world_data.{hpp,cpp}` — `OUTDOOR.DAT`, `TOWN.DAT`, and lossless `.SAV` reader/writer
+- `src/specials.{hpp,cpp}` — Special-encounter dispatch rules and text lookups recovered from `EXILE3.EXE`
 - `src/assets.{hpp,cpp}` — SDL2 BMP texture atlas loader, `MAIDWORD.TTF`, and `SDL2_mixer` WAV audio
 - `src/engine.hpp` & `src/engine_internal.hpp` — Core engine state & shared inline helpers
 - `src/engine_core.cpp` — Lifecycle, menus, party creator, save/load, settings, input loop
@@ -97,5 +98,7 @@ ctest --test-dir build --output-on-failure -V
 - `src/engine_talk.cpp` — SDF-branching dialogue, `"Ask About"`, quest nodes, shops, spell trainers, town hostility
 - `src/engine_combat.cpp` — Tactical combat, AP, spells, targeting, summoning, monster AI, breath weapons, VFX, floating text
 - `src/engine_render.cpp` — SDL2 rendering for viewport, HUD, automap, and all overlays
-- `tests/test_exile3.cpp` — CTest regression suite (35 assertions)
-- `ghidra/export/` — Recovered Win16 function index, strings, and decompiled reference from `EXILE3.EXE`
+- `src/engine_specials.cpp` — Per-town special handlers ported from `EXILE3.EXE` (see `docs/specials.md`)
+- `tests/test_exile3.cpp` — CTest regression suite
+- `docs/specials.md` — How Exile III's special encounters are coded in the EXE, and the porting status of each handler
+- `ghidra/export/` (untracked) — Recovered Win16 function index, strings, and decompiled reference from `EXILE3.EXE`

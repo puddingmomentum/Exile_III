@@ -14,10 +14,12 @@ pkg_check_modules(SDL2_MIXER REQUIRED IMPORTED_TARGET SDL2_mixer)
 add_library(exile3_lib STATIC
     src/ne_resources.cpp
     src/world_data.cpp
+    src/specials.cpp
     src/assets.cpp
     src/engine_core.cpp
     src/engine_world.cpp
     src/engine_talk.cpp
+    src/engine_specials.cpp
     src/engine_combat.cpp
     src/engine_render.cpp
 )

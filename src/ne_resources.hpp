@@ -16,6 +16,27 @@ struct NeResourceEntry {
     uint32_t size = 0;
 };
 
+// One control of a Win16 DLGTEMPLATE as Exile III uses it. Exile's dialog
+// engine treats any control text of the form "A_B" as a code (button,
+// picture, ...) rather than display text.
+struct DialogItem {
+    int16_t x = 0, y = 0, cx = 0, cy = 0;
+    uint16_t id = 0;
+    uint8_t class_id = 0; // predefined class (0x80 button, 0x81 edit, 0x82 static, ...), 0 if named
+    std::string text;
+    bool is_code = false; // text matches "<digits>_<digits>"
+    int code_a = 0;       // left number of a code
+    int code_b = 0;       // right number of a code
+};
+
+struct DialogTemplate {
+    uint16_t id = 0;
+    std::string caption;
+    std::vector<DialogItem> items;
+    // Concatenated display text (non-code controls), in template order.
+    std::string body() const;
+};
+
 struct MasterItem {
     int16_t variety = 0;
     uint8_t item_level = 0;
@@ -122,6 +143,10 @@ public:
     std::string get_string_or(uint16_t id, const std::string& fallback = "") const;
 
     std::vector<uint8_t> read_resource(const NeResourceEntry& entry) const;
+    bool read_dialog(uint16_t dialog_id, DialogTemplate& out) const;
+    // Dialog button captions, indexed by the B of a button code "A_B".
+    // Read from the NUL-separated table at the start of code segment 6.
+    bool load_button_labels(std::vector<std::string>& out) const;
     const std::vector<NeResourceEntry>& entries_of_type(uint16_t type_id) const;
     const NeResourceEntry* find_wave(uint16_t res_id) const;
 

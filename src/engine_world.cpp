@@ -507,7 +507,7 @@ void Engine::enter_town(int town_id, int enter_dir) {
     encounter_.active = false;
     combat_mode_ = false;
     town_hostile_ = false;
-    triggered_specials_.clear();
+    std::erase_if(spent_specials_, [](uint32_t k) { return (k & 0x80000000u) != 0; });
     fields_.clear();
     vfx_.clear();
     floats_.clear();
@@ -582,7 +582,6 @@ void Engine::exit_town(int exit_dx, int exit_dy) {
     targeting_.active = false;
     town_hostile_ = false;
     combat_mode_ = false;
-    triggered_specials_.clear();
     fields_.clear();
     vfx_.clear();
     floats_.clear();
@@ -672,28 +671,11 @@ void Engine::rest_and_camp() {
 
 void Engine::run_town_special(int tid, int sid) {
     if (tid < 0 || sid <= 0 || sid >= 100) return;
-    const int sdf_row = (tid < 200) ? tid : (200 + (tid % 90));
-    const int sdf_col = sid % 10;
-    const uint32_t key = 20000u + static_cast<uint32_t>(tid) * 100u + static_cast<uint32_t>(sid);
 
-    // Bespoke early-game town specials (Krizsan #0, Ghikra #41, Goblin Lair #44, Bandit Hideout #45)
-    if (tid == 0 && sid == 3 && sdf(0, 3) == 0) {
-        show_choice_popup("Krizsan Shrine",
-                          "A quiet shrine to the surface sun glows warmly. Pause to pray for a blessing?",
-                          "Pray (Y)", "Leave (N)", [this](bool yes) {
-                              if (yes) {
-                                  set_sdf(0, 3, 1);
-                                  bless_turns_ += 15;
-                                  for (auto& pc : party_pcs_) {
-                                      if (pc.main_status == 1 && pc.cur_health > 0)
-                                          pc.cur_health = pc.max_health;
-                                  }
-                                  if (sfx_enabled_) assets_.play_sound(kSfxHeal);
-                                  log("The Krizsan shrine heals and blesses your party!");
-                              }
-                          });
-        return;
-    }
+    if (run_ported_town_special(tid, sid)) return;
+
+    // Bespoke early-game town specials (Ghikra #41, Goblin Lair #44, Bandit Hideout #45).
+    // These predate the EXE ports and are not taken from the original game.
     if (tid == 41 && sid == 1 && sdf(41, 1) == 0) {
         set_sdf(41, 1, 1);
         for (auto& pc : party_pcs_) {
@@ -784,70 +766,64 @@ void Engine::run_town_special(int tid, int sid) {
         return;
     }
 
-    if (sdf(sdf_row, sdf_col) != 0 && triggered_specials_.count(key)) return;
-
-    if (key <= 0xffff) {
-        if (const auto* txt = ne_.get_string(static_cast<uint16_t>(key))) {
-            if (!txt->empty()) {
-                const std::string body = format_exile_text(*txt);
-                if (body.find("fountain") != std::string::npos || body.find("basin") != std::string::npos) {
-                    show_choice_popup(town_name(tid), body, "Drink (Y)", "Leave (N)", [this, sdf_row, sdf_col](bool yes) {
-                        if (yes) {
-                            for (auto& pc : party_pcs_) {
-                                if (pc.main_status == 1 && pc.cur_health > 0) {
-                                    pc.cur_health = static_cast<int16_t>(std::min<int>(pc.max_health, pc.cur_health + 15));
-                                    pc.cur_sp = static_cast<int16_t>(std::min<int>(pc.max_sp, pc.cur_sp + 10));
-                                    pc.status[2] = 0;
-                                }
-                            }
-                            if (sfx_enabled_) assets_.play_sound(kSfxHeal);
-                            log("The cool water restores the party!");
-                            set_sdf(sdf_row, sdf_col, 1);
-                        }
-                    });
-                } else {
-                    if (sdf(sdf_row, sdf_col) != 0) return;
-                    set_sdf(sdf_row, sdf_col, 1);
-                    triggered_specials_.insert(key);
-                    show_popup(town_name(tid), body);
-                }
-            }
-        }
-    }
+    // Remaining scripted ids belong to per-town handlers in EXILE3.EXE that are
+    // not ported yet (see docs/specials.md).
 }
 
-void Engine::run_outdoor_special(int gx, int gy, int sid) {
-    if (sid <= 0 || sid >= 100) return;
-    const auto* s = world_.sector(gx, gy);
-    if (!s) return;
-    const int sec_idx = gy * OutdoorSector::kGridWidth + gx;
-    const int sdf_row = 200 + (sec_idx % 90);
-    const int sdf_col = sid % 10;
-    const uint32_t key = 10000u + static_cast<uint32_t>(sec_idx) * 100u + static_cast<uint32_t>(sid);
-    if (sdf(sdf_row, sdf_col) != 0) return;
-    if (key <= 0xffff) {
-        if (const auto* txt = ne_.get_string(static_cast<uint16_t>(key))) {
-            if (!txt->empty()) {
-                set_sdf(sdf_row, sdf_col, 1);
-                triggered_specials_.insert(key);
-                show_popup(s->name.empty() ? "Encounter" : s->name, format_exile_text(*txt));
-            }
-        }
+void Engine::run_outdoor_special(int /*gx*/, int /*gy*/, int /*sid*/) {
+    // Scripted outdoor ids belong to the four per-sector handlers in EXILE3.EXE
+    // (Code21/Code22) that are not ported yet (see docs/specials.md).
+}
+
+bool Engine::show_special_text(const specials::Resolution& r, const std::string& title) {
+    std::string body = ne_.get_string_or(static_cast<uint16_t>(specials::text_id(r.list, r.idx1)));
+    if (r.kind == specials::Kind::DoubleMessage) {
+        const std::string second =
+            ne_.get_string_or(static_cast<uint16_t>(specials::text_id(r.list, r.idx2)));
+        if (!second.empty()) body += (body.empty() ? "" : "\n\n") + second;
     }
+    if (body.empty()) return false;
+    show_popup(title, format_exile_text(body));
+    return true;
 }
 
 void Engine::check_special_encounter(int x, int y) {
-    if (mode_ == GameMode::Town && !encounter_.active) {
+    const bool in_town = (mode_ == GameMode::Town);
+    if (in_town && !encounter_.active) {
         const auto* t = world_.town(town_id_);
         if (!t) return;
+        const uint32_t key = specials::spent_key(true, town_id_, x, y);
+        if (spent_specials_.count(key)) return;
         const int sid = t->find_special_id(x, y);
-        if (sid > 0) run_town_special(town_id_, sid);
+        if (sid <= 0) return;
+        const auto r = specials::resolve_town(town_id_, sid, stuff_done_);
+        if (r.kind == specials::Kind::Message || r.kind == specials::Kind::DoubleMessage) {
+            if (show_special_text(r, town_name(town_id_)) &&
+                specials::is_one_shot(true, combat_mode_, current_tile(x, y))) {
+                spent_specials_.insert(key);
+            }
+        } else if (r.kind == specials::Kind::Scripted) {
+            run_town_special(town_id_, sid);
+        }
     } else if (mode_ == GameMode::Outdoors) {
         const int gx = x / OutdoorSector::kSize, gy = y / OutdoorSector::kSize;
         const auto* s = world_.sector(gx, gy);
         if (!s) return;
-        const int sid = s->find_special_id(x % OutdoorSector::kSize, y % OutdoorSector::kSize);
-        if (sid > 0) run_outdoor_special(gx, gy, sid);
+        const int sector = gy * OutdoorSector::kGridWidth + gx;
+        const int lx = x % OutdoorSector::kSize, ly = y % OutdoorSector::kSize;
+        const uint32_t key = specials::spent_key(false, sector, lx, ly);
+        if (spent_specials_.count(key)) return;
+        const int sid = s->find_special_id(lx, ly);
+        if (sid <= 0) return;
+        const auto r = specials::resolve_outdoor(sector, sid);
+        if (r.kind == specials::Kind::Message || r.kind == specials::Kind::DoubleMessage) {
+            if (show_special_text(r, s->name.empty() ? "Encounter" : s->name) &&
+                specials::is_one_shot(false, combat_mode_, s->tile_at(lx, ly))) {
+                spent_specials_.insert(key);
+            }
+        } else if (r.kind == specials::Kind::Scripted) {
+            run_outdoor_special(gx, gy, sid);
+        }
     }
 }
 

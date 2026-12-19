@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include "ne_resources.hpp"
+#include "specials.hpp"
 #include "world_data.hpp"
 
 #include <cstdlib>
@@ -98,6 +99,63 @@ int main(int argc, char** argv) {
           "Reload synthesized new-party .SAV");
     std::filesystem::remove(rt_path);
     std::filesystem::remove(fresh_path);
+
+    std::cout << "[3b] Special encounters (EXE dispatch rules)\n";
+    {
+        namespace sp = e3::specials;
+        check(sp::town_text_list(0) == 52 && sp::town_text_list(27) == 57 && sp::town_text_list(45) == 60,
+              "Town special text lists follow FUN_10c0_0000");
+        check(sp::outdoor_text_list(0) == 80 && sp::outdoor_text_list(89) == 88, "Outdoor special text lists");
+        check(sp::resolve(52, 55).kind == sp::Kind::None, "Special ids 50..59 do nothing");
+        const auto msg = sp::resolve(52, 102);
+        check(msg.kind == sp::Kind::Message && msg.idx1 == 2, "Special id 102 -> single text index 2");
+        const auto dbl = sp::resolve(80, 205);
+        check(dbl.kind == sp::Kind::DoubleMessage && dbl.idx1 == 5 && dbl.idx2 == 6,
+              "Special id 205 -> text indices 5 and 6");
+        check(sp::resolve(52, 7).kind == sp::Kind::Scripted, "Special id 7 is scripted");
+        std::array<uint8_t, 3000> sdf{};
+        sdf[0 * 10 + 5] = sp::kDisabledFlag;
+        check(sp::resolve_town(0, 5, sdf).kind == sp::Kind::Disabled, "stuff_done == 20 disables a town special");
+        check(sp::is_one_shot(true, false, 100) && !sp::is_one_shot(true, false, 240) &&
+              !sp::is_one_shot(false, true, 10), "One-shot rule honours terrain and combat");
+
+        // Every text special in the maps resolves to an existing EXE string.
+        int texts = 0, found = 0;
+        for (int t = 0; t < 120; ++t) {
+            const auto* town = world.town(t);
+            for (size_t i = 0; i < town->special_locs.size(); ++i) {
+                const auto loc = town->special_locs[i];
+                if (loc.first == 0 && loc.second == 0) continue;
+                const auto r = sp::resolve_town(t, town->special_ids[i], sdf);
+                if (r.kind != sp::Kind::Message && r.kind != sp::Kind::DoubleMessage) continue;
+                ++texts;
+                if (ne.get_string(static_cast<uint16_t>(sp::text_id(r.list, r.idx1)))) ++found;
+            }
+        }
+        check(texts == 490 && found == texts, "All 490 town text specials resolve to EXE strings");
+        check(ne.get_string_or(static_cast<uint16_t>(sp::text_id(sp::town_text_list(0), 2))).rfind(
+                  "This is the inn's common room", 0) == 0,
+              "Krizsan special 102 text");
+        check(ne.get_string_or(static_cast<uint16_t>(sp::text_id(sp::outdoor_text_list(0), 1))) ==
+                  "The wormgrass hasn't grown back yet.",
+              "Outdoor sector 0 text index 1");
+
+        int parsed = 0;
+        for (const auto& d : ne.entries_of_type(e3::NeResources::kRtDialog)) {
+            e3::DialogTemplate t;
+            if (ne.read_dialog(static_cast<uint16_t>(d.res_id & 0x7fff), t)) ++parsed;
+        }
+        check(parsed == 624, "All 624 EXE dialog templates parse");
+        e3::DialogTemplate dresser;
+        check(ne.read_dialog(3001, dresser) && dresser.items.size() == 4 && dresser.items[0].is_code &&
+                  dresser.items[0].code_a == 1 && dresser.items[0].code_b == 9 &&
+                  dresser.body().rfind("Odd. You start to open", 0) == 0,
+              "Dialog 3001 (Krizsan dresser) buttons and text");
+        std::vector<std::string> labels;
+        check(ne.load_button_labels(labels) && labels[9] == "Leave" && labels[51] == "Take" &&
+                  labels[63] == "OK" && labels[88] == "Pull" && labels[104] == "Touch",
+              "Dialog button captions from code segment 6");
+    }
 
     std::cout << "[4] Headless Engine Init & Render\n";
     e3::Engine engine;

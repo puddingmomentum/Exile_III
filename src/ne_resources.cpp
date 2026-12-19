@@ -265,6 +265,110 @@ std::vector<uint8_t> NeResources::read_resource(const NeResourceEntry& entry) co
     return out;
 }
 
+std::string DialogTemplate::body() const {
+    std::string out;
+    for (const auto& it : items) {
+        if (it.is_code || it.text.empty()) continue;
+        if (!out.empty()) out += "\n\n";
+        out += it.text;
+    }
+    return out;
+}
+
+// Parses a Win16 DLGTEMPLATE (byte-sized item count, 16-bit coordinates,
+// one-byte predefined class ids with the high bit set).
+bool NeResources::read_dialog(uint16_t dialog_id, DialogTemplate& out) const {
+    const NeResourceEntry* entry = nullptr;
+    for (const auto& e : entries_of_type(kRtDialog)) {
+        if ((e.res_id & 0x7fff) == dialog_id) {
+            entry = &e;
+            break;
+        }
+    }
+    if (!entry) return false;
+    const std::vector<uint8_t> b = read_resource(*entry);
+    size_t p = 0;
+    auto need = [&](size_t n) { return p + n <= b.size(); };
+    auto u8 = [&]() -> uint8_t { return need(1) ? b[p++] : 0; };
+    auto u16 = [&]() -> uint16_t {
+        if (!need(2)) { p = b.size(); return 0; }
+        const uint16_t v = static_cast<uint16_t>(b[p] | (b[p + 1] << 8));
+        p += 2;
+        return v;
+    };
+    auto cstr = [&]() {
+        std::string s;
+        while (p < b.size() && b[p] != 0) s.push_back(static_cast<char>(b[p++]));
+        if (p < b.size()) ++p;
+        return s;
+    };
+    auto name_or_ord = [&]() { // menu / class: 0xFF + ordinal, or a C string
+        if (p < b.size() && b[p] == 0xff) { p += 3; return std::string(); }
+        return cstr();
+    };
+
+    if (!need(13)) return false;
+    p += 4; // style
+    const uint8_t count = u8();
+    p += 8; // x, y, cx, cy
+    name_or_ord();
+    name_or_ord();
+    out = DialogTemplate{};
+    out.id = dialog_id;
+    out.caption = cstr();
+    for (uint8_t i = 0; i < count && need(14); ++i) {
+        DialogItem it;
+        it.x = static_cast<int16_t>(u16());
+        it.y = static_cast<int16_t>(u16());
+        it.cx = static_cast<int16_t>(u16());
+        it.cy = static_cast<int16_t>(u16());
+        it.id = u16();
+        p += 4; // style
+        if (p < b.size() && (b[p] & 0x80)) {
+            it.class_id = u8();
+        } else {
+            cstr();
+        }
+        it.text = cstr();
+        const uint8_t extra = u8();
+        p += extra;
+        const auto us = it.text.find('_');
+        if (us != std::string::npos && us > 0 && us + 1 < it.text.size() &&
+            it.text.find_first_not_of("0123456789") == us &&
+            it.text.find_first_not_of("0123456789", us + 1) == std::string::npos) {
+            it.is_code = true;
+            it.code_a = std::stoi(it.text.substr(0, us));
+            it.code_b = std::stoi(it.text.substr(us + 1));
+        }
+        out.items.push_back(std::move(it));
+    }
+    return true;
+}
+
+bool NeResources::load_button_labels(std::vector<std::string>& out) const {
+    constexpr int kSegment = 6;
+    constexpr size_t kTableEnd = 0x21e; // just past "Touch", the last caption
+    const std::vector<uint8_t> seg = read_segment(kSegment);
+    if (seg.size() < kTableEnd) return false;
+    out.clear();
+    std::string cur;
+    for (size_t i = 0; i < kTableEnd; ++i) {
+        if (seg[i] == 0) {
+            while (!cur.empty() && cur.back() == ' ') cur.pop_back();
+            out.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(static_cast<char>(seg[i]));
+        }
+    }
+    // Sanity check against known captions.
+    if (out.size() < 105 || out[0] != "Done" || out[9] != "Leave" || out[63] != "OK") {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
 const std::vector<NeResourceEntry>& NeResources::entries_of_type(uint16_t type_id) const {
     static const std::vector<NeResourceEntry> kEmpty;
     auto it = by_type_.find(type_id);
