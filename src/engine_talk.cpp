@@ -513,7 +513,7 @@ void Engine::open_spell_shop(bool priest, const std::string& title) {
     for (const auto& sp : cat) {
         if (sp.id < 0 || sp.id >= 62) continue;
         spell_shop_.offers.push_back(sp);
-        spell_shop_.prices.push_back(sp.min_skill * 40 + sp.sp_cost * 15);
+        spell_shop_.prices.push_back(sp.min_skill * sp.min_skill * 25 + sp.sp_cost * 15);
     }
 }
 

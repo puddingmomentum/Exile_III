@@ -1114,6 +1114,7 @@ void Engine::apply_tile_hazard(int x, int y) {
     if (noclip_ || flying_turns_ > 0) return;
     const uint8_t tile = current_tile(x, y);
     if (tile == 75 || tile == 76 || tile == 207) { // Lava / Fire Pit
+        if (firewalk_turns_ > 0) return;
         const int dmg = (in_boat_ > 0) ? 2 : (4 + static_cast<int>(rng_() % 7));
         if (combat_mode_) {
             auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
@@ -1191,6 +1192,8 @@ void Engine::advance_turn() {
         tick_statuses();
         if (flying_turns_ > 0) --flying_turns_;
         if (stealth_turns_ > 0) --stealth_turns_;
+        if (firewalk_turns_ > 0) --firewalk_turns_;
+        if (detect_life_turns_ > 0) --detect_life_turns_;
         step_outdoor_creatures();
         return;
     }
@@ -1199,6 +1202,8 @@ void Engine::advance_turn() {
     if (bless_turns_ > 0) --bless_turns_;
     if (flying_turns_ > 0) --flying_turns_;
     if (stealth_turns_ > 0) --stealth_turns_;
+    if (firewalk_turns_ > 0) --firewalk_turns_;
+    if (detect_life_turns_ > 0) --detect_life_turns_;
     tick_statuses();
     tick_fields();
     if (encounter_.active && !has_live_hostiles()) {

@@ -284,6 +284,8 @@ public:
     void update(uint32_t ticks_ms);
     void render();
     bool save_screenshot(const std::filesystem::path& path) const;
+    size_t mage_spell_count() const { return spells_.mage_spells.size(); }
+    size_t priest_spell_count() const { return spells_.priest_spells.size(); }
     bool save_current_game(const std::filesystem::path& dest_path, std::string& error);
 
     void print_summary() const;
@@ -459,6 +461,9 @@ private:
     int haste_turns_ = 0;
     int flying_turns_ = 0;
     int stealth_turns_ = 0;
+    int firewalk_turns_ = 0;
+    int detect_life_turns_ = 0;
+    uint8_t captured_soul_ = 0;
     int selected_pc_ = 0;
     int inv_scroll_ = 0;
     bool facing_left_ = false;

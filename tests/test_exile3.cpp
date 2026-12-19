@@ -106,6 +106,8 @@ int main(int argc, char** argv) {
     cfg.save_file = data_dir / "exile3.sav";
     cfg.headless_check = true;
     check(engine.init(cfg, err), "Headless Engine::init on exile3.sav");
+    check(engine.mage_spell_count() == 62, "Full 62 Mage spells loaded");
+    check(engine.priest_spell_count() == 62, "Full 62 Priest spells loaded");
     engine.update(100);
     engine.render();
     const std::filesystem::path shot_path = "/tmp/e3_ctest_shot.bmp";
