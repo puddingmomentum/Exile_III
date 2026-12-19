@@ -478,7 +478,7 @@ void Engine::enter_town(int town_id, int enter_dir) {
     log("Entered " + town_name(town_id_) + (t->lighting_type > 0 ? " (Dark)." : "."));
 }
 
-void Engine::exit_town() {
+void Engine::exit_town(int exit_dx, int exit_dy) {
     if (encounter_.active) {
         end_outdoor_encounter(false);
         return;
@@ -490,6 +490,7 @@ void Engine::exit_town() {
     charsheet_.active = false;
     container_.active = false;
     alchemy_.active = false;
+    spec_panel_.active = false;
     item_info_.active = false;
     save_menu_.active = false;
     spell_shop_.active = false;
@@ -503,11 +504,39 @@ void Engine::exit_town() {
     if (auto pos = world_.find_entrance_for_town(town_id_)) {
         out_x_ = pos->first;
         out_y_ = pos->second;
+        const int sx = (exit_dx > 0) ? 1 : (exit_dx < 0 ? -1 : 0);
+        const int sy = (exit_dy > 0) ? 1 : (exit_dy < 0 ? -1 : 0);
+        if (sx != 0 || sy != 0) {
+            const int nx = std::clamp(out_x_ + sx, 0, OutdoorSector::kGridWidth * OutdoorSector::kSize - 1);
+            const int ny = std::clamp(out_y_ + sy, 0, OutdoorSector::kGridHeight * OutdoorSector::kSize - 1);
+            if (!tables_.is_impassable(world_.world_outdoor_tile(nx, ny)) && !world_.find_outdoor_entrance(nx, ny)) {
+                out_x_ = nx;
+                out_y_ = ny;
+            }
+        }
     }
     mode_ = GameMode::Outdoors;
     update_explored();
     const auto* sec = world_.sector(out_x_ / OutdoorSector::kSize, out_y_ / OutdoorSector::kSize);
     log("Exited to " + (sec ? sec->name : std::string("Outdoors")) + ".");
+}
+
+bool Engine::read_outdoor_sign_at(int wx, int wy) {
+    const auto* sec = world_.sector(wx / OutdoorSector::kSize, wy / OutdoorSector::kSize);
+    if (!sec) return false;
+    const int lx = wx % OutdoorSector::kSize, ly = wy % OutdoorSector::kSize;
+    for (size_t i = 0; i < 8; ++i) {
+        if ((sec->sign_locs[i].first != 0 || sec->sign_locs[i].second != 0) &&
+            sec->sign_locs[i].first == lx && sec->sign_locs[i].second == ly) {
+            const uint32_t base = 10000u + static_cast<uint32_t>(sec->grid_y * OutdoorSector::kGridWidth + sec->grid_x) * 100u;
+            std::string txt;
+            if (base + 20 + i <= 0xffff) txt = ne_.get_string_or(static_cast<uint16_t>(base + 20 + i));
+            if (txt.empty() && base + i <= 0xffff) txt = ne_.get_string_or(static_cast<uint16_t>(base + i));
+            show_popup("Road Sign", txt.empty() ? ("Road through " + sec->name + ".") : format_exile_text(txt));
+            return true;
+        }
+    }
+    return false;
 }
 
 void Engine::inspect_tile(int tx, int ty) {
@@ -995,7 +1024,7 @@ bool Engine::is_tile_explored(int x, int y) const {
 }
 
 void Engine::apply_tile_hazard(int x, int y) {
-    if (noclip_) return;
+    if (noclip_ || flying_turns_ > 0) return;
     const uint8_t tile = current_tile(x, y);
     if (tile == 75 || tile == 76 || tile == 207) { // Lava / Fire Pit
         const int dmg = (in_boat_ > 0) ? 2 : (4 + static_cast<int>(rng_() % 7));
@@ -1073,12 +1102,14 @@ void Engine::advance_turn() {
             }
         }
         tick_statuses();
+        if (flying_turns_ > 0) --flying_turns_;
         step_outdoor_creatures();
         return;
     }
     party_age_ += 1;
     if (light_level_ > 0 && mode_ == GameMode::Town) --light_level_;
     if (bless_turns_ > 0) --bless_turns_;
+    if (flying_turns_ > 0) --flying_turns_;
     tick_statuses();
     tick_fields();
     if (encounter_.active && !has_live_hostiles()) {
@@ -1103,12 +1134,20 @@ void Engine::move_player(int dx, int dy) {
         const int ny = std::clamp(out_y_ + dy, 0, max_y);
 
         if (auto dest_town = world_.find_outdoor_entrance(nx, ny)) {
+            if (in_boat_ > 0) {
+                // Shoreline boat-to-town entry: park boat safely on current water tile
+                dismount_vehicle();
+            }
             int dir = 0;
             if (std::abs(dx) >= std::abs(dy)) dir = (dx > 0) ? 3 : 1;
             else dir = (dy > 0) ? 0 : 2;
             out_x_ = nx;
             out_y_ = ny;
             enter_town(*dest_town, dir);
+            return;
+        }
+
+        if (read_outdoor_sign_at(nx, ny)) {
             return;
         }
 
@@ -1131,6 +1170,11 @@ void Engine::move_player(int dx, int dy) {
                 }
                 // Landing on shore: leave boat on current water tile
                 dismount_vehicle();
+            }
+        } else if (flying_turns_ > 0) {
+            if (!noclip_ && tables_.is_solid_wall(tile)) {
+                log("Blocked: " + terrain_name(tile));
+                return;
             }
         } else {
             if (water && !noclip_) {
@@ -1164,7 +1208,7 @@ void Engine::move_player(int dx, int dy) {
         const int ny = cur_y + dy;
 
         if (!combat_mode_ && !noclip_ && (nx < 0 || ny < 0 || nx >= dim || ny >= dim || (t && t->is_out_of_bounds(nx, ny)))) {
-            exit_town();
+            exit_town(dx, dy);
             return;
         }
 
@@ -1201,6 +1245,8 @@ void Engine::move_player(int dx, int dy) {
                 if (!water) dismount_vehicle();
             } else if (water && try_board_vehicle(cx, cy)) {
                 // boarded boat on water tile
+            } else if (flying_turns_ > 0 && !tables_.is_solid_wall(tile)) {
+                // flying over water/pits/obstacles
             } else if (tables_.is_impassable(tile)) {
                 log("Blocked: " + terrain_name(tile));
                 return;

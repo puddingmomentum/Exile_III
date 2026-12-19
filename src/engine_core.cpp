@@ -248,7 +248,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (Milestone 13).");
+    log("Exile III C++ (Milestone 14).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -275,7 +275,7 @@ void Engine::print_summary() const {
     for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
     int spec_cnt = 0;
     for (uint8_t v : spec_items_) if (v != 0) ++spec_cnt;
-    std::cout << "Exile III C++ Engine (Milestone 13) Check OK\n"
+    std::cout << "Exile III C++ Engine (Milestone 14) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -349,23 +349,51 @@ void Engine::open_jobs_popup() {
 }
 
 void Engine::open_spec_popup() {
-    int sdf_set = 0;
-    for (uint8_t v : stuff_done_) if (v != 0) ++sdf_set;
-    std::ostringstream oss;
-    oss << "Special Quest Items:\n";
-    int owned = 0;
-    for (size_t i = 0; i < spec_items_.size(); ++i) {
-        if (spec_items_[i] != 0) {
-            const auto nm = ne_.get_string_or(static_cast<uint16_t>(1801 + i * 2), "Special Item #" + std::to_string(i));
-            oss << " - " << nm << "\n";
-            ++owned;
-        }
+    talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = spell_shop_.active = false;
+    spec_panel_ = SpecPanelState{};
+    spec_panel_.active = true;
+    for (int i = 0; i < 55; ++i) {
+        if (spec_items_[static_cast<size_t>(i)] != 0) spec_panel_.owned_ids.push_back(i);
     }
-    if (owned == 0) oss << " (None yet)\n";
-    oss << "\nGold: " << party_gold_ << " | Food: " << party_food_ << " | Day: " << (party_age_ / 3700u + 1) << "\n"
-        << "Transport: " << (in_boat_ > 0 ? "Boat" : (in_horse_ > 0 ? "Horses" : "Foot"))
-        << " | Flags: " << sdf_set;
-    show_popup("Special Items & Party", oss.str());
+}
+
+void Engine::use_spec_item(int spec_id) {
+    if (spec_id < 0 || spec_id >= 55 || spec_items_[static_cast<size_t>(spec_id)] == 0) return;
+    const std::string nm = ne_.get_string_or(static_cast<uint16_t>(1801 + spec_id * 2), "Special Item #" + std::to_string(spec_id));
+    const std::string desc = format_exile_text(ne_.get_string_or(static_cast<uint16_t>(1802 + spec_id * 2)));
+    spec_panel_.active = false;
+
+    if ((spec_id >= 0 && spec_id <= 5) || spec_id == 9) { // Regional Maps
+        reveal_current_map();
+        show_minimap_ = true;
+        if (sfx_enabled_) assets_.play_sound(kSfxClick);
+        log("Consulted " + nm + " — map revealed!");
+        return;
+    }
+    if (spec_id == 6) { // Orb of Thralni
+        flying_turns_ += 20;
+        if (sfx_enabled_) assets_.play_sound(kSfxMage);
+        if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 14);
+        log("The Orb of Thralni lifts you into the air! (20 turns Flight)");
+        return;
+    }
+    if (spec_id == 7) { // Amulet of Rapid Returning
+        if (sfx_enabled_) assets_.play_sound(kSfxMage);
+        enter_town(0, 0);
+        spawn_burst(active_x(), active_y(), 14);
+        log("The Amulet of Rapid Returning teleports you to Krizsan!");
+        return;
+    }
+    if (spec_id == 8) { // Wand of Unusual Results
+        const int r = static_cast<int>(rng_() % 4);
+        if (sfx_enabled_) assets_.play_sound(kSfxMage);
+        if (r == 0) { bless_turns_ += 12; log("The Wand glows — party blessed!"); }
+        else if (r == 1) { haste_turns_ += 8; log("The Wand hums — party hasted!"); }
+        else if (r == 2) { party_food_ += 25; log("The Wand conjures +25 food!"); }
+        else { party_gold_ += 40; log("The Wand rains +40 gold!"); }
+        return;
+    }
+    show_popup(nm, desc.empty() ? "A special quest artifact." : desc);
 }
 
 void Engine::open_help_popup() {
@@ -507,6 +535,8 @@ void Engine::load_save_slot(size_t idx) {
     light_level_ = sg.light_level;
     bless_turns_ = 0;
     haste_turns_ = 0;
+    flying_turns_ = 0;
+    spec_panel_.active = false;
     base_save_raw_ = sg.raw_bytes;
     base_out_c_x_ = sg.out_c_x;
     base_out_c_y_ = sg.out_c_y;
@@ -689,7 +719,8 @@ void Engine::start_new_party() {
     party_gold_ = 350;
     party_food_ = 120;
     light_level_ = 0;
-    bless_turns_ = haste_turns_ = 0;
+    bless_turns_ = haste_turns_ = flying_turns_ = 0;
+    spec_panel_.active = false;
     stuff_done_.fill(0);
     spec_items_.fill(0);
     spec_items_[0] = 1; // Map of Krizsan Province
@@ -906,6 +937,35 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             else if (key == SDLK_DOWN || key == SDLK_s) targeting_.y = std::min(dim - 1, targeting_.y + 1);
             else if (key == SDLK_LEFT || key == SDLK_a) targeting_.x = std::max(0, targeting_.x - 1);
             else if (key == SDLK_RIGHT || key == SDLK_d) targeting_.x = std::min(dim - 1, targeting_.x + 1);
+        }
+        return;
+    }
+
+    if (spec_panel_.active) {
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE) spec_panel_.active = false;
+            else if (key == SDLK_UP || key == SDLK_PAGEUP) spec_panel_.scroll = std::max(0, spec_panel_.scroll - 1);
+            else if (key == SDLK_DOWN || key == SDLK_PAGEDOWN) spec_panel_.scroll += 1;
+            else if (key >= SDLK_1 && key <= SDLK_7) {
+                const size_t idx = static_cast<size_t>(spec_panel_.scroll + (key - SDLK_1));
+                if (idx < spec_panel_.owned_ids.size()) use_spec_item(spec_panel_.owned_ids[idx]);
+            }
+        } else if (ev.type == SDL_MOUSEWHEEL) {
+            spec_panel_.scroll = std::max(0, spec_panel_.scroll - ev.wheel.y);
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= 140 && mx <= 168 && my >= 352 && my <= 376) { spec_panel_.scroll = std::max(0, spec_panel_.scroll - 3); return; }
+            if (mx >= 172 && mx <= 200 && my >= 352 && my <= 376) { spec_panel_.scroll += 3; return; }
+            if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { spec_panel_.active = false; return; }
+            for (size_t i = 0; i < spec_panel_.hit_rects.size(); ++i) {
+                const auto& r = spec_panel_.hit_rects[i];
+                if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) {
+                    const size_t idx = static_cast<size_t>(spec_panel_.scroll) + i;
+                    if (idx < spec_panel_.owned_ids.size()) use_spec_item(spec_panel_.owned_ids[idx]);
+                    return;
+                }
+            }
         }
         return;
     }

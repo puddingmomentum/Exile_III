@@ -35,6 +35,9 @@ int main(int argc, char** argv) {
     check(ne.get_string_or(600 + 115) == "Wolf", "Monster 115 == Wolf");
     check(ne.get_string_or(600 + 65) == "Spirit", "Monster 65 == Spirit");
     check(ne.get_string_or(1801) == "Map of Krizsan Province ", "Spec item 0 name");
+    check(!ne.get_string_or(1802).empty(), "Spec item 0 description present");
+    check(ne.get_string_or(1813) == "Orb of Thralni", "Spec item 6 == Orb of Thralni");
+    check(ne.get_string_or(1815) == "Amulet of Rapid Returning", "Spec item 7 == Amulet of Rapid Returning");
 
     e3::GameTables tables;
     check(ne.load_game_tables(tables, err), "Load GameTables (Data33/38/39/48)");
@@ -50,6 +53,9 @@ int main(int argc, char** argv) {
     check(world.sector_count() == 90, "90 outdoor sectors");
     check(world.town_count() == 120, "120 standard towns");
     check(world.total_outdoor_exits() == 95, "95 outdoor town entrances");
+    const auto* sec89 = world.sector(8, 9);
+    check(sec89 != nullptr && (sec89->sign_locs[0].first != 0 || sec89->sign_locs[0].second != 0),
+          "Near Fort Emergence sector has road signs");
     const auto* krizsan = world.town(0);
     check(krizsan != nullptr && krizsan->size == 64 && krizsan->preset_items.size() == 62,
           "Krizsan 64x64 with 62 preset items");

@@ -189,6 +189,13 @@ struct PartyCreateState {
     SDL_Rect back_rect{};
 };
 
+struct SpecPanelState {
+    bool active = false;
+    std::vector<int> owned_ids;
+    std::vector<SDL_Rect> hit_rects;
+    int scroll = 0;
+};
+
 struct ItemInfoState {
     bool active = false;
     size_t item_idx = 0;
@@ -270,7 +277,8 @@ private:
     void init_spellbook();
     void load_save_slot(size_t idx);
     void enter_town(int town_id, int enter_dir);
-    void exit_town();
+    void exit_town(int exit_dx = 0, int exit_dy = 0);
+    bool read_outdoor_sign_at(int wx, int wy);
     void move_player(int dx, int dy);
     void advance_turn();
 
@@ -357,6 +365,7 @@ private:
     void click_toolbar_button(int col, int half_y);
     void open_jobs_popup();
     void open_spec_popup();
+    void use_spec_item(int spec_id);
     void open_help_popup();
     void swap_party_members(int a, int b);
 
@@ -395,6 +404,7 @@ private:
     void render_shop_panel();
     void render_charsheet_panel();
     void render_alchemy_panel();
+    void render_spec_panel();
     void render_item_info_panel();
     void render_targeting_cursor();
     void render_vfx();
@@ -430,6 +440,7 @@ private:
     int light_level_ = 0;
     int bless_turns_ = 0;
     int haste_turns_ = 0;
+    int flying_turns_ = 0;
     int selected_pc_ = 0;
     int inv_scroll_ = 0;
     bool facing_left_ = false;
@@ -451,6 +462,7 @@ private:
     SpellBookState spells_;
     TargetState targeting_;
     AlchemyState alchemy_;
+    SpecPanelState spec_panel_;
     ItemInfoState item_info_;
     SaveMenuState save_menu_;
     SpellShopState spell_shop_;

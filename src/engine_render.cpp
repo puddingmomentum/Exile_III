@@ -42,7 +42,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ (Milestone 13) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ (Milestone 14) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -68,7 +68,7 @@ void Engine::render_title() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
 
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Modular engine, CTest suite, HUD help & badges.",
+                      "Usable Spec Items, Flight, Road Signs & Shoreline.",
                       308, 446, {175, 180, 190, 255});
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (save_menu_.active) render_save_menu_panel();
@@ -706,6 +706,68 @@ void Engine::render_alchemy_panel() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Done (Esc)", 220, 356, ink);
 }
 
+void Engine::render_spec_panel() {
+    SDL_Rect box{12, 36, 286, 348};
+    SDL_SetRenderDrawColor(renderer_, 236, 226, 196, 255);
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 35, 255);
+    SDL_RenderDrawRect(renderer_, &box);
+
+    const SDL_Color ink{25, 20, 15, 255};
+    assets_.draw_text(renderer_, assets_.font_ui(), "Special Quest Items", 22, 46, {110, 35, 20, 255});
+    assets_.draw_text(renderer_, assets_.font_tiny(),
+                      "Click or 1-7 to Use / Inspect  |  Transport: " +
+                          std::string(flying_turns_ > 0 ? "Flying" : (in_boat_ > 0 ? "Boat" : (in_horse_ > 0 ? "Horses" : "Foot"))),
+                      22, 68, {70, 55, 35, 255});
+
+    const int kPerPage = 7;
+    const int max_scroll = std::max(0, static_cast<int>(spec_panel_.owned_ids.size()) - kPerPage);
+    if (spec_panel_.scroll > max_scroll) spec_panel_.scroll = max_scroll;
+    spec_panel_.hit_rects.clear();
+
+    int y = 90;
+    for (int r = 0; r < kPerPage; ++r) {
+        const size_t idx = static_cast<size_t>(spec_panel_.scroll + r);
+        if (idx >= spec_panel_.owned_ids.size()) break;
+        const int sid = spec_panel_.owned_ids[idx];
+        const std::string nm = ne_.get_string_or(static_cast<uint16_t>(1801 + sid * 2), "Special Item #" + std::to_string(sid));
+        const bool usable = (sid <= 9);
+        SDL_Rect hr{22, y, 264, 30};
+        SDL_SetRenderDrawColor(renderer_, usable ? 218 : 206, usable ? 208 : 198, usable ? 172 : 170, 255);
+        SDL_RenderFillRect(renderer_, &hr);
+        SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
+        SDL_RenderDrawRect(renderer_, &hr);
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          std::to_string(r + 1) + ". " + nm + (usable ? " [Use]" : " [Info]"),
+                          28, y + 8, usable ? SDL_Color{25, 35, 110, 255} : ink);
+        spec_panel_.hit_rects.push_back(hr);
+        y += 34;
+    }
+    if (spec_panel_.owned_ids.empty()) {
+        assets_.draw_text(renderer_, assets_.font_small(), "No special items carried yet.", 28, 120, ink);
+    }
+
+    SDL_Rect up{140, 352, 28, 22}, dn{172, 352, 28, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &up);
+    SDL_RenderFillRect(renderer_, &dn);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &up);
+    SDL_RenderDrawRect(renderer_, &dn);
+    SDL_SetRenderDrawColor(renderer_, 30, 25, 20, 255);
+    for (int i = 0; i < 6; ++i) {
+        SDL_RenderDrawLine(renderer_, 154 - i, 359 + i, 154 + i, 359 + i);
+        SDL_RenderDrawLine(renderer_, 186 - i, 366 - i, 186 + i, 366 - i);
+    }
+
+    SDL_Rect done{210, 352, 78, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &done);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &done);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Done (Esc)", 220, 356, ink);
+}
+
 void Engine::render_item_info_panel() {
     const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     if (item_info_.item_idx >= pc.items.size()) { item_info_.active = false; return; }
@@ -1203,6 +1265,7 @@ void Engine::render_world() {
     if (charsheet_.active) render_charsheet_panel();
     if (container_.active) render_container_panel();
     if (alchemy_.active) render_alchemy_panel();
+    if (spec_panel_.active) render_spec_panel();
     if (item_info_.active) render_item_info_panel();
     if (spell_shop_.active) render_spell_shop_panel();
     if (popup_.active) render_popup_panel();
@@ -1239,6 +1302,7 @@ void Engine::render_world() {
     }
     if (in_boat_ > 0) pos_str += " [Boat]";
     if (in_horse_ > 0) pos_str += " [Horse]";
+    if (flying_turns_ > 0) pos_str += " [Fly]";
     if (town_hostile_) pos_str += " [HOSTILE]";
     if (combat_mode_) {
         pos_str += " [AP:" + std::to_string(combat_pcs_[static_cast<size_t>(selected_pc_)].ap) + "]";
@@ -1256,6 +1320,15 @@ void Engine::render_world() {
     } else if (mode_ == GameMode::Outdoors) {
         if (auto dest = world_.find_outdoor_entrance(htx, hty)) {
             hover_str += " -> " + town_name(*dest);
+        } else if (const auto* s = world_.sector(htx / OutdoorSector::kSize, hty / OutdoorSector::kSize)) {
+            const int lx = htx % OutdoorSector::kSize, ly = hty % OutdoorSector::kSize;
+            for (size_t i = 0; i < 8; ++i) {
+                if ((s->sign_locs[i].first != 0 || s->sign_locs[i].second != 0) &&
+                    s->sign_locs[i].first == lx && s->sign_locs[i].second == ly) {
+                    hover_str += " | Road Sign";
+                    break;
+                }
+            }
         }
     }
     assets_.draw_text(renderer_, assets_.font_tiny(), hover_str, 18, 450, white);
