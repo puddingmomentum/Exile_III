@@ -330,7 +330,8 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
     out.p_loc_x = party[0x12e6];
     out.p_loc_y = party[0x12e7];
 
-    // stuff_done[300][10] @ 0x84
+    // spec_items[55] @ 0x0c, stuff_done[300][10] @ 0x84
+    std::memcpy(out.spec_items.data(), party.data() + 0x0c, out.spec_items.size());
     std::memcpy(out.stuff_done.data(), party.data() + 0x84, out.stuff_done.size());
 
     // boats[30] @ 0x12ea, in_boat @ 0x6a66, horses[30] @ 0x6a68, in_horse @ 0x6b94
@@ -532,6 +533,7 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
     party[0x12e3] = sg.out_c_y;
     party[0x12e6] = sg.p_loc_x;
     party[0x12e7] = sg.p_loc_y;
+    std::memcpy(party.data() + 0x0c, sg.spec_items.data(), sg.spec_items.size());
     std::memcpy(party.data() + 0x84, sg.stuff_done.data(), sg.stuff_done.size());
     auto write_vehicle = [&](uint8_t* vp, const VehicleRecord& v) {
         vp[0] = v.loc_x; vp[1] = v.loc_y;

@@ -294,7 +294,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (Milestone 11).");
+    log("Exile III C++ (Milestone 12).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -319,7 +319,9 @@ void Engine::print_summary() const {
     for (const auto& oc : out_creatures_) if (oc.exists) ++active_out_c;
     int exp_out = 0;
     for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
-    std::cout << "Exile III C++ Engine (Milestone 11) Check OK\n"
+    int spec_cnt = 0;
+    for (uint8_t v : spec_items_) if (v != 0) ++spec_cnt;
+    std::cout << "Exile III C++ Engine (Milestone 12) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -327,7 +329,7 @@ void Engine::print_summary() const {
               << spells_.priest_spells.size() << " Priest\n"
               << "  Active Town Items: " << town_items_.size()
               << " | Combat Mode: " << (combat_mode_ ? "ON" : "OFF")
-              << " | SDF set: " << sdf_set << " | Explored Out: " << exp_out << "\n"
+              << " | SDF set: " << sdf_set << " | Spec Items: " << spec_cnt << " | Explored Out: " << exp_out << "\n"
               << "  Vehicles: " << active_boats << " boats, " << active_horses << " horses"
               << " | Wandering Groups: " << active_out_c << "\n"
               << "  Saves: " << saves_.size() << " files\n";
@@ -433,30 +435,50 @@ void Engine::tick_statuses() {
 }
 
 void Engine::open_jobs_popup() {
-    std::string body;
-    for (uint16_t id = 5101; id <= 5106; ++id) {
+    std::ostringstream oss;
+    int qcount = 0;
+    auto add_q = [&](const char* label, bool done) {
+        oss << (done ? "[DONE] " : "[OPEN] ") << label << "\n";
+        ++qcount;
+    };
+    add_q("Report to Fort Emergence", sdf(210, 0) != 0);
+    add_q("Clear Krizsan / Goblin Lair", sdf(44, 1) != 0 || sdf(210, 1) != 0);
+    add_q("Investigate Bandit Hideout", sdf(45, 1) != 0 || sdf(210, 3) != 0);
+    add_q("Investigate Tower of Magi", sdf(308 % 300, 5) != 0 || sdf(210, 5) != 0);
+    add_q("Retrieve Amulet of Returning", spec_items_[7] != 0);
+
+    oss << "\n--- Journal Notes ---\n";
+    int notes = 0;
+    for (uint16_t id = 5101; id <= 5104; ++id) {
         if (const auto* s = ne_.get_string(id)) {
             if (!s->empty()) {
-                if (!body.empty()) body += "\n\n";
-                body += "- " + format_exile_text(*s);
+                oss << "- " << format_exile_text(*s) << "\n";
+                ++notes;
             }
         }
     }
-    if (body.empty()) body = "No journal entries recorded.";
-    show_popup("Journal & Jobs", body);
+    if (notes == 0 && qcount == 0) oss << "No journal entries recorded.";
+    show_popup("Quests & Journal", oss.str());
 }
 
 void Engine::open_spec_popup() {
     int sdf_set = 0;
     for (uint8_t v : stuff_done_) if (v != 0) ++sdf_set;
     std::ostringstream oss;
-    oss << "Party Gold: " << party_gold_ << "  |  Food: " << party_food_ << "\n"
-        << "Day: " << (party_age_ / 3700u + 1) << "  |  Light: " << light_level_ << "\n"
-        << "Quest/SDF flags set: " << sdf_set << "\n"
-        << "Transport: " << (in_boat_ > 0 ? "In Boat" : (in_horse_ > 0 ? "On Horses" : "On Foot")) << "\n"
-        << "Active floor fields: " << fields_.size() << "  |  Items: " << town_items_.size() << "\n\n"
-        << "Keys: X=Stats  U=Search/Dismount  O=Use/Pick";
-    show_popup("Special & Party Info", oss.str());
+    oss << "Special Quest Items:\n";
+    int owned = 0;
+    for (size_t i = 0; i < spec_items_.size(); ++i) {
+        if (spec_items_[i] != 0) {
+            const auto nm = ne_.get_string_or(static_cast<uint16_t>(1801 + i * 2), "Special Item #" + std::to_string(i));
+            oss << " - " << nm << "\n";
+            ++owned;
+        }
+    }
+    if (owned == 0) oss << " (None yet)\n";
+    oss << "\nGold: " << party_gold_ << " | Food: " << party_food_ << " | Day: " << (party_age_ / 3700u + 1) << "\n"
+        << "Transport: " << (in_boat_ > 0 ? "Boat" : (in_horse_ > 0 ? "Horses" : "Foot"))
+        << " | Flags: " << sdf_set;
+    show_popup("Special Items & Party", oss.str());
 }
 
 void Engine::click_toolbar_button(int col, int half_y) {
@@ -964,6 +986,7 @@ void Engine::load_save_slot(size_t idx) {
     combat_mode_ = false;
     town_hostile_ = false;
     triggered_specials_.clear();
+    spec_items_ = sg.spec_items;
     stuff_done_ = sg.stuff_done;
     boats_ = sg.boats;
     in_boat_ = sg.in_boat;
@@ -1029,6 +1052,7 @@ bool Engine::save_current_game(const std::filesystem::path& dest_path, std::stri
     sg.food = party_food_;
     sg.light_level = static_cast<int16_t>(light_level_);
     sg.pcs = party_pcs_;
+    sg.spec_items = spec_items_;
     sg.stuff_done = stuff_done_;
     sg.boats = boats_;
     sg.in_boat = in_boat_;
@@ -1363,13 +1387,25 @@ void Engine::start_talk(const TownCreature& npc) {
             const std::string name = format_exile_text(ne_.get_string_or(static_cast<uint16_t>(base + 12 + slot * 3)));
             const std::string job = format_exile_text(ne_.get_string_or(static_cast<uint16_t>(base + 13 + slot * 3)));
 
-            if (!look.empty()) talk_.topics.push_back({"Look", look, 0, 0, {}});
-            if (!name.empty()) talk_.topics.push_back({"Name", name, 0, 0, {}});
-            if (!job.empty()) talk_.topics.push_back({"Job", job, 0, 0, {}});
+            if (!look.empty()) {
+                TalkTopic t{"Look", look, 0, 0, {}, "look", "", "", 0};
+                talk_.topics.push_back(t);
+                talk_.all_topics.push_back(t);
+            }
+            if (!name.empty()) {
+                TalkTopic t{"Name", name, 0, 0, {}, "name", "", "", 0};
+                talk_.topics.push_back(t);
+                talk_.all_topics.push_back(t);
+            }
+            if (!job.empty()) {
+                TalkTopic t{"Job", job, 0, 0, {}, "job", "", "", 0};
+                talk_.topics.push_back(t);
+                talk_.all_topics.push_back(t);
+            }
 
             std::unordered_set<std::string> seen{"look", "name", "job"};
             const std::string p_prefix = std::to_string(p) + "^";
-            for (uint32_t id = base + 41; id + 1 <= base + 299 && talk_.topics.size() < 12; ++id) {
+            for (uint32_t id = base + 41; id + 1 <= base + 299; ++id) {
                 const auto* hdr = ne_.get_string(static_cast<uint16_t>(id));
                 if (!hdr || hdr->rfind(p_prefix, 0) != 0) continue;
                 std::vector<std::string> parts;
@@ -1380,26 +1416,39 @@ void Engine::start_talk(const TownCreature& npc) {
 
                 const std::string& k1 = parts[1];
                 const std::string& k2 = parts[2];
-                int ntype = 0, ex1 = 0;
+                int ntype = 0, ex1 = 0, ex2 = 0;
                 try { ntype = std::stoi(parts[3]); } catch (...) {}
                 try { ex1 = std::stoi(parts[4]); } catch (...) {}
+                if (parts.size() >= 6) { try { ex2 = std::stoi(parts[5]); } catch (...) {} }
 
-                std::string resp = format_exile_text(ne_.get_string_or(static_cast<uint16_t>(id + 1)));
+                const std::string resp1 = format_exile_text(ne_.get_string_or(static_cast<uint16_t>(id + 1)));
+                std::string resp2;
                 if (const auto* r2 = ne_.get_string(static_cast<uint16_t>(id + 2))) {
                     if (r2->find('^') == std::string::npos && !r2->empty()) {
-                        resp += "\n\n" + format_exile_text(*r2);
+                        resp2 = format_exile_text(*r2);
                     }
                 }
-                if (resp.empty() && ntype != 9) continue;
+                if (resp1.empty() && ntype < 9) continue;
 
                 std::string label = (k1 != "xxxx" && !k1.empty()) ? k1 : k2;
                 if (label == "xxxx" || label.empty()) continue;
                 if (ntype == 3) label += " (" + std::to_string(std::max(1, ex1)) + "g)";
-                else if (ntype == 5 || ntype == 7 || ntype == 11 || ntype == 12) label += " [Shop]";
-                else if (ntype == 6 || ntype == 8) label += " [Sell]";
+                else if (ntype == 5 || ntype == 7 || ntype == 11 || ntype == 12 || ntype == 17 || ntype == 20) label += " [Shop]";
+                else if (ntype == 6 || ntype == 8 || ntype == 13) label += " [Sell]";
                 else if (ntype == 9) label += " [Train]";
-                if (seen.insert(k1).second) {
-                    talk_.topics.push_back({label, resp, ntype, ex1, {}});
+                else if (ntype == 14 || ntype == 15 || ntype == 122 || ntype == 167) label += " [Spells]";
+                else if (ntype == 16) label += " [Alch]";
+                else if (ntype == 18) label += " [Heal]";
+                else if (ntype == 19) label += " [ID]";
+                else if (ntype == 21) label += " [Boat]";
+                else if (ntype == 22) label += " [Map]";
+                else if (ntype == 120 || ntype == 146) label += " [Horses]";
+                else if (ntype >= 100) label += " [Quest]";
+
+                TalkTopic tp{label, resp1, ntype, ex1, {}, k1, k2, resp2, ex2};
+                talk_.all_topics.push_back(tp);
+                if (talk_.topics.size() < 12 && seen.insert(k1).second) {
+                    talk_.topics.push_back(std::move(tp));
                 }
             }
             talk_.body = !look.empty() ? look : (!name.empty() ? name : "You speak with " + talk_.title + ".");
@@ -1446,7 +1495,103 @@ PcItem Engine::make_pc_item(const MasterItem& mi) const {
     return out;
 }
 
+void Engine::submit_talk_ask(const std::string& query) {
+    std::string q;
+    for (char c : query) {
+        if (std::isalnum(static_cast<unsigned char>(c))) q.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (q.size() > 4) q.resize(4);
+    if (q.empty()) return;
+    for (const auto& tp : talk_.all_topics) {
+        std::string k1 = tp.key1, k2 = tp.key2;
+        std::transform(k1.begin(), k1.end(), k1.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(k2.begin(), k2.end(), k2.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if ((k1 != "xxxx" && !k1.empty() && k1.rfind(q, 0) == 0) ||
+            (k2 != "xxxx" && !k2.empty() && k2.rfind(q, 0) == 0)) {
+            activate_talk_topic(tp);
+            return;
+        }
+    }
+    talk_.body = talk_.title + " shrugs. \"I don't know anything about '" + query + "'.\"";
+}
+
 void Engine::activate_talk_topic(const TalkTopic& tp) {
+    if (tp.node_type == 1) { // Conditional SDF check (ex1, ex2)
+        const bool flag = (sdf(tp.extra1 % 300, tp.extra2 % 10) != 0);
+        talk_.body = (flag && !tp.resp2.empty()) ? tp.resp2 : tp.response;
+        return;
+    }
+    if (tp.node_type == 2) { // Set SDF flag (ex1, ex2) on first ask
+        const int r = tp.extra1 % 300, c = tp.extra2 % 10;
+        if (sdf(r, c) == 0) {
+            set_sdf(r, c, 1);
+            talk_.body = tp.response;
+            log("Quest flag updated (" + std::to_string(r) + "," + std::to_string(c) + ").");
+        } else {
+            talk_.body = !tp.resp2.empty() ? tp.resp2 : tp.response;
+        }
+        return;
+    }
+    if (tp.node_type >= 100 && tp.node_type <= 170 &&
+        tp.node_type != 120 && tp.node_type != 122 && tp.node_type != 146 && tp.node_type != 167) { // Story / Quest nodes
+        auto award_quest = [&](int qflag_col, uint32_t gold, int xp, const std::string& msg) {
+            if (sdf(210, qflag_col) != 0) {
+                talk_.body = "You have already completed this task. Thank you for your service!";
+                return;
+            }
+            set_sdf(210, qflag_col, 1);
+            party_gold_ += gold;
+            for (auto& pc : party_pcs_) {
+                if (pc.main_status == 1 && pc.cur_health > 0) {
+                    pc.experience = static_cast<int16_t>(pc.experience + xp);
+                    check_level_up(pc);
+                }
+            }
+            if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
+            talk_.body = msg + "\n\n(Quest Complete: +" + std::to_string(gold) + " gold, +" + std::to_string(xp) + " XP!)";
+            log("Quest reward: +" + std::to_string(gold) + "g, +" + std::to_string(xp) + " XP!");
+        };
+        if (tp.node_type == 100) {
+            set_sdf(210, 0, 1);
+            talk_.body = "You are officially enlisted in the service of Fort Emergence! Investigate the plagues troubling Valorim and report back.";
+        } else if (tp.node_type == 101) {
+            award_quest(1, 150, 25, "The commander commends your service to Valorim and pays your bounty.");
+        } else if (tp.node_type == 102) {
+            if (sdf(210, 2) == 0) {
+                set_sdf(210, 2, 1);
+                party_food_ += 20;
+                talk_.body = "The quartermaster hands you fresh troop rations. (+20 food)";
+                log("Received +20 troop rations.");
+            } else {
+                talk_.body = "You've already drawn your rations for now.";
+            }
+        } else if (tp.node_type == 103) {
+            award_quest(3, 200, 40, "Your evidence is carefully recorded. The authorities reward your diligence.");
+        } else if (tp.node_type == 105) {
+            award_quest(5, 250, 50, "The Tower of Magi rewards your arcane investigation.");
+        } else if (tp.node_type == 109) {
+            if (spec_items_[7] == 0) {
+                spec_items_[7] = 1;
+                if (sfx_enabled_) assets_.play_sound(kSfxMage);
+                talk_.body = "You receive the Amulet of Rapid Returning! (Check Spec panel)";
+                log("Obtained Special Item: Amulet of Rapid Returning!");
+            } else {
+                talk_.body = "You already carry the Amulet of Rapid Returning.";
+            }
+        } else {
+            const int qr = 220 + (tp.node_type % 70);
+            if (sdf(qr, 0) == 0) {
+                set_sdf(qr, 0, 1);
+                party_gold_ += 50;
+                talk_.body = (!tp.response.empty() ? tp.response : (talk_.title + " notes your progress on this quest.")) +
+                             "\n\n(Quest updated! +50g)";
+                log("Quest progress updated (#" + std::to_string(tp.node_type) + ").");
+            } else {
+                talk_.body = !tp.response.empty() ? tp.response : "This matter has already been settled.";
+            }
+        }
+        return;
+    }
     if (tp.node_type == 3) { // Inn
         const uint32_t cost = static_cast<uint32_t>(std::max(1, tp.extra1));
         if (party_gold_ < cost) {
@@ -1610,7 +1755,7 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         open_shop(tp.node_type, title);
         return;
     }
-    talk_.body = tp.response;
+    talk_.body = tp.response + (tp.resp2.empty() ? "" : ("\n\n" + tp.resp2));
 }
 
 void Engine::open_shop(int node_type, const std::string& title) {
@@ -2989,6 +3134,8 @@ void Engine::start_new_party() {
     light_level_ = 0;
     bless_turns_ = haste_turns_ = 0;
     stuff_done_.fill(0);
+    spec_items_.fill(0);
+    spec_items_[0] = 1; // Map of Krizsan Province
     boats_.fill(VehicleRecord{});
     horses_.fill(VehicleRecord{});
     in_boat_ = in_horse_ = 0;
@@ -3767,16 +3914,48 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
     }
 
     if (talk_.active) {
+        if (talk_.ask_mode) {
+            if (ev.type == SDL_TEXTINPUT) {
+                for (const char* p = ev.text.text; *p; ++p) {
+                    if (talk_.ask_input.size() < 16 && std::isprint(static_cast<unsigned char>(*p))) talk_.ask_input.push_back(*p);
+                }
+                return;
+            }
+            if (ev.type == SDL_KEYDOWN) {
+                const SDL_Keycode key = ev.key.keysym.sym;
+                if (key == SDLK_ESCAPE) { talk_.ask_mode = false; SDL_StopTextInput(); }
+                else if (key == SDLK_BACKSPACE && !talk_.ask_input.empty()) talk_.ask_input.pop_back();
+                else if (key == SDLK_RETURN) {
+                    const std::string q = talk_.ask_input;
+                    talk_.ask_mode = false;
+                    talk_.ask_input.clear();
+                    SDL_StopTextInput();
+                    submit_talk_ask(q);
+                }
+                return;
+            }
+        }
         if (ev.type == SDL_KEYDOWN) {
             const SDL_Keycode key = ev.key.keysym.sym;
             if (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_SPACE) {
                 talk_.active = false;
+            } else if (key == SDLK_a) {
+                talk_.ask_mode = true;
+                talk_.ask_input.clear();
+                SDL_StartTextInput();
             } else if (key >= SDLK_1 && key <= SDLK_9) {
                 const size_t idx = static_cast<size_t>(key - SDLK_1);
                 if (idx < talk_.topics.size()) activate_talk_topic(talk_.topics[idx]);
             }
         } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
             const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= talk_.ask_rect.x && mx < talk_.ask_rect.x + talk_.ask_rect.w &&
+                my >= talk_.ask_rect.y && my < talk_.ask_rect.y + talk_.ask_rect.h) {
+                talk_.ask_mode = true;
+                talk_.ask_input.clear();
+                SDL_StartTextInput();
+                return;
+            }
             for (const auto& tp : talk_.topics) {
                 if (mx >= tp.hit_rect.x && mx < tp.hit_rect.x + tp.hit_rect.w &&
                     my >= tp.hit_rect.y && my < tp.hit_rect.y + tp.hit_rect.h) {
@@ -3785,6 +3964,8 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
                 }
             }
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) {
+                talk_.ask_mode = false;
+                SDL_StopTextInput();
                 talk_.active = false;
             }
         }
@@ -4131,7 +4312,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ (Milestone 11) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ (Milestone 12) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -4157,7 +4338,7 @@ void Engine::render_title() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
 
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Summoning, high-level spells, mouse move & F11.",
+                      "SDF quests, Ask dialogue, Special Items & Jobs.",
                       308, 446, {175, 180, 190, 255});
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (save_menu_.active) render_save_menu_panel();
@@ -4594,6 +4775,16 @@ void Engine::render_talk_panel() {
         assets_.draw_text(renderer_, assets_.font_tiny(), chip, cx + 4, cy + 2, ink);
         cx += cw + 5;
     }
+
+    talk_.ask_rect = {22, 352, 180, 22};
+    SDL_SetRenderDrawColor(renderer_, talk_.ask_mode ? 250 : 210, talk_.ask_mode ? 245 : 196, talk_.ask_mode ? 220 : 158, 255);
+    SDL_RenderFillRect(renderer_, &talk_.ask_rect);
+    SDL_SetRenderDrawColor(renderer_, talk_.ask_mode ? 40 : 80, talk_.ask_mode ? 60 : 60, talk_.ask_mode ? 150 : 30, 255);
+    SDL_RenderDrawRect(renderer_, &talk_.ask_rect);
+    assets_.draw_text(renderer_, assets_.font_tiny(),
+                      talk_.ask_mode ? ("Ask: " + talk_.ask_input + "_")
+                                     : ("Ask About (A) [" + std::to_string(talk_.all_topics.size()) + "]"),
+                      28, 356, ink);
 
     SDL_Rect done{210, 352, 78, 22};
     SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);

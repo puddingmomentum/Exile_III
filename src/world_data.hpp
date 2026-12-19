@@ -239,6 +239,7 @@ struct SaveGame {
     uint8_t p_loc_x = 0;
     uint8_t p_loc_y = 0;
 
+    std::array<uint8_t, 55> spec_items{};       // party + 0x0c (55 special quest items)
     std::array<uint8_t, 300 * 10> stuff_done{}; // party + 0x84
     std::array<VehicleRecord, 30> boats{};      // party + 0x12ea
     int16_t in_boat = 0;                        // party + 0x6a66 (0 = none)

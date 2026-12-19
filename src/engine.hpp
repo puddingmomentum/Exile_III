@@ -24,9 +24,13 @@ enum class GameMode {
 struct TalkTopic {
     std::string keyword;
     std::string response;
-    int node_type = 0; // 0=text, 3=inn, 5=armor, 6=sell_armor, 7=weap, 8=sell_weap, 9=train, 10=drink, 11=food, 12=tools
-    int extra1 = 0;    // gold cost / tier
+    int node_type = 0; // 0=text, 1=if_sdf, 2=set_sdf, 3=inn, 5..22=shops/services, 100..170=quests
+    int extra1 = 0;    // gold cost / tier / sdf_row
     SDL_Rect hit_rect{};
+    std::string key1;
+    std::string key2;
+    std::string resp2;
+    int extra2 = 0;    // sdf_col
 };
 
 struct TalkState {
@@ -37,6 +41,10 @@ struct TalkState {
     std::string title;
     std::string body;
     std::vector<TalkTopic> topics;
+    std::vector<TalkTopic> all_topics;
+    bool ask_mode = false;
+    std::string ask_input;
+    SDL_Rect ask_rect{};
 };
 
 struct PopupState {
@@ -291,6 +299,7 @@ private:
     void start_talk(const TownCreature& npc);
     void try_talk_nearby();
     void activate_talk_topic(const TalkTopic& tp);
+    void submit_talk_ask(const std::string& query);
     void open_shop(int node_type, const std::string& title);
     void buy_shop_item(size_t idx);
     void sell_pc_item(size_t idx);
@@ -449,6 +458,7 @@ private:
     bool combat_mode_ = false;
     bool town_hostile_ = false;
     std::array<CombatPc, 6> combat_pcs_{};
+    std::array<uint8_t, 55> spec_items_{};
     std::array<uint8_t, 300 * 10> stuff_done_{};
     std::array<VehicleRecord, 30> boats_{};
     int16_t in_boat_ = 0;
