@@ -212,6 +212,9 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
             t.sign_locs[static_cast<size_t>(s)] = {rec[0x94 + s * 2], rec[0x94 + s * 2 + 1]};
         }
         t.lighting_type = read_be16(rec + 0xac);
+        t.chop_time = read_be16(rec + 0);
+        t.chop_key = read_be16(rec + 2);
+        t.max_kills = read_be16(rec + 0x34e);
         for (int d = 0; d < 4; ++d) {
             t.start_locs[static_cast<size_t>(d)] = {rec[0xae + d * 2], rec[0xae + d * 2 + 1]};
         }
@@ -270,6 +273,9 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
                 tc.facial_pic = cp[7];
                 tc.personality = static_cast<uint16_t>((cp[12] << 8) | cp[13]);
                 tc.group = cp[8];
+                tc.time_flag = cp[5];
+                tc.alt_species = cp[6];
+                tc.monster_time = static_cast<int16_t>((cp[10] << 8) | cp[11]);
                 tc.start_idx = c;
                 tc.kill_flag = cp[9];
                 tc.active = true;
@@ -468,6 +474,9 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 tc.facial_pic = raw[mo + 0x55]; // m_start[7]
                 tc.personality = read_le16(raw.data() + mo + 0x5a); // m_start[12..13] LE in save
                 tc.group = raw[mo + 0x56];     // m_start[8]
+                tc.time_flag = raw[mo + 0x53];   // m_start[5]
+                tc.alt_species = raw[mo + 0x54]; // m_start[6]
+                tc.monster_time = read_le_i16(raw.data() + mo + 0x58); // m_start[10..11]
                 tc.start_idx = static_cast<int>(m);
                 tc.kill_flag = raw[mo + 0x57]; // m_start[9]
                 if (tc.species != 0) {

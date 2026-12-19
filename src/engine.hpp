@@ -326,6 +326,7 @@ public:
             close_popup();
         }
     }
+    void test_set_age(uint32_t age) { party_age_ = age; }
     void test_set_day(int day) { party_age_ = static_cast<uint32_t>((day - 1) * 3700); }
     void test_set_pword(int off, int16_t v) { set_pword(off, v); }
     int16_t test_pword(int off) const { return pword(off); }
@@ -467,7 +468,7 @@ private:
     void add_job(int job);                                      // FUN_1008_3780
     void plot_text(int idx, int idx2);                          // FUN_1008_386f
     void on_monster_killed(const TownCreature& m);
-    void apply_creature_start_rules(std::vector<TownCreature>& creatures) const;
+    void apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town) const;
     int town_level() const;                                     // atoi(string 30002 + 20 * town)
     void area_blast(std::pair<int, int> loc, int amount);       // FUN_1018_99f2 (approximation)
     TownCreature* creature_by_start(int idx);

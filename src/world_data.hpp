@@ -89,6 +89,9 @@ struct TownCreature {
     int start_idx = -1; // creature slot 0..59 in the town record (the EXE's creature index)
     uint8_t group = 0;
     uint8_t kill_flag = 0;
+    uint8_t time_flag = 0;     // creature-start byte 5: when the creature is present (see Engine::apply_creature_start_rules)
+    uint8_t alt_species = 0;   // byte 6: what time flag 3 turns it into
+    int16_t monster_time = 0;  // bytes 10..11: event day % 1000, event index / 1000
     bool active = true;
 };
 
@@ -112,6 +115,9 @@ struct Town {
     int id = 0;
     int size = 64; // 64, 48, or 32
     int16_t lighting_type = 0; // 0 = lit, >0 = dark
+    int16_t chop_time = 0;  // header + 0: the town is "chopped" once FUN_10d0_54b8(chop_time, chop_key) holds (0 = never)
+    int16_t chop_key = 0;   // header + 2
+    int16_t max_kills = 0;  // header + 0x34e: kills that empty the town (DS 1160:0352)
     std::array<std::pair<uint8_t, uint8_t>, 40> special_locs{}; // @ 0x1c in TOWN.DAT header
     std::array<uint8_t, 40> special_ids{};                      // @ 0x6c in TOWN.DAT header
     std::array<std::pair<uint8_t, uint8_t>, 12> sign_locs{};    // @ 0x94 in TOWN.DAT header

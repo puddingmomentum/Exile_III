@@ -362,6 +362,54 @@ int main(int argc, char** argv) {
         eng.test_close_all_popups();
         check(eng.test_town_hostile(), "Town stays hostile after a popup");
 
+        // Creature time flags (creature-start byte 5).
+        eng.test_set_day(3);
+        eng.test_enter_town(21, 5, 8);
+        eng.test_close_all_popups();
+        check(!eng.test_creature_active(11) && eng.test_creature_active(15),
+              "Fort Emergence day 3: flag-7 soldiers (T 4000) absent, flag-2 creature (T 8055) present");
+        eng.test_set_pword(0x84fd + 4 * 2, 3);
+        eng.test_set_day(80);
+        eng.test_enter_town(21, 5, 8);
+        eng.test_close_all_popups();
+        check(eng.test_creature_active(11) && eng.test_creature_active(16) && !eng.test_creature_active(15),
+              "Once plague 4's stop day has passed the soldiers come; by day 80 the flag-2 creature is gone");
+        eng.test_set_pword(0x84fd + 4 * 2, 30000);
+        eng.test_set_pword(0x84fd, 30000); // plague 0 not stopped (an earlier test stopped it)
+        eng.test_set_day(100);
+        eng.test_enter_town(3, 10, 10);
+        eng.test_close_all_popups();
+        const bool day100 = eng.test_creature_active(25);
+        eng.test_set_day(3);
+        eng.test_enter_town(3, 10, 10);
+        eng.test_close_all_popups();
+        check(day100 && !eng.test_creature_active(25), "Krizsan (town 3) flag-1 creature (T 75) appears only from day 95");
+        eng.test_set_pword(0x84fd, 3);
+        eng.test_set_day(100);
+        eng.test_enter_town(3, 10, 10);
+        eng.test_close_all_popups();
+        check(!eng.test_creature_active(25), "...and never if plague 0 was stopped before then");
+        eng.test_set_day(3);
+        eng.test_set_age(0);
+        eng.test_enter_town(5, 10, 10);
+        eng.test_close_all_popups();
+        const bool slot4 = eng.test_creature_active(18) && !eng.test_creature_active(20);
+        eng.test_set_age(1000);
+        eng.test_enter_town(5, 10, 10);
+        eng.test_close_all_popups();
+        check(slot4 && !eng.test_creature_active(18) && eng.test_creature_active(20),
+              "Town 5: flag-4 creature present while (age / 1000) % 3 == 0, flag-5 while it is 1");
+        eng.test_set_day(3);
+        eng.test_set_pword(0x7922 + 44 * 2, 101);
+        eng.test_enter_town(44, 30, 9);
+        eng.test_close_all_popups();
+        check(eng.test_count_active() == 0, "Goblin Lair empties once its kill count passes its limit of 100");
+        eng.test_set_pword(0x7922 + 44 * 2, 0);
+        eng.test_enter_town(44, 30, 9);
+        eng.test_close_all_popups();
+        eng.test_kill_creature(1);
+        check(eng.test_pword(0x7922 + 44 * 2) == 1, "Each kill in a town adds to its kill count");
+
         // Talk special 100: Levy's per diem, once a day.
         eng.test_set_pbyte(0x15d, 0);
         const uint32_t g0 = eng.test_gold();

@@ -397,16 +397,76 @@ void Engine::add_job(int job) {
 }
 
 void Engine::on_monster_killed(const TownCreature& m) {
+    if (mode_ == GameMode::Town && !encounter_.active) { // the town's kill count (FUN_10c0_5051)
+        set_pword(0x7922 + town_id_ * 2, static_cast<int16_t>(pword(0x7922 + town_id_ * 2) + 1));
+    }
     if (m.group < 200 && m.kill_flag < 10 && (m.group != 0 || m.kill_flag != 0)) set_sdf(m.group, m.kill_flag, 1);
     special_death(m);
 }
 
-// Town entry (Code28): group 200..204 waits hidden; a creature whose kill flag
-// is already set stays dead.
-void Engine::apply_creature_start_rules(std::vector<TownCreature>& creatures) const {
-    for (auto& c : creatures) {
+// Town entry for a freshly loaded town (FUN_10d8_0107, Code28). In order:
+//   * group 200..204 waits hidden until FUN_1090_4053 calls it;
+//   * the time flag (start byte 5) with T = start bytes 10..11, event
+//     FUN_10d0_54b8(T % 1000, T / 1000):
+//       1 present only once the event has happened, 2 gone once it has,
+//       3 turns hostile and becomes start byte 6 once it has,
+//       4/5/6 present only while (age / 1000) % 3 + 4 equals the flag,
+//       7 absent while today < stop day[T / 1000], 8 absent once today > it,
+//       9 present only once the town's chop event has happened;
+//   * the town empties of everyone not kept (hostiles once chopped, flag 9)
+//     when it is chopped, when its kill count (party + 0x7922 + 2 * town)
+//     passes the town's limit, or when one of a few towns' plot flags is set;
+//   * a creature whose kill flag is set stays dead.
+void Engine::apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town) const {
+    const bool chopped = town.chop_time > 0 && event_day_passed(town.chop_time, town.chop_key);
+    std::vector<bool> kept(creatures.size(), false);
+    for (size_t i = 0; i < creatures.size(); ++i) {
+        auto& c = creatures[i];
         if (c.group >= 200 && c.group < 205) c.active = false;
-        else if (c.group != 0 && c.group < 200 && c.kill_flag < 10 && sdf(c.group, c.kill_flag) != 0) c.active = false;
+        const int day = c.monster_time % 1000, idx = c.monster_time / 1000;
+        switch (c.time_flag) {
+        case 1:
+            if (!event_day_passed(day, idx)) c.active = false;
+            break;
+        case 2:
+            if (event_day_passed(day, idx)) c.active = false;
+            break;
+        case 3:
+            if (event_day_passed(day, idx)) {
+                c.attitude = 1;
+                c.species = c.alt_species;
+            }
+            break;
+        case 4: case 5: case 6:
+            if (static_cast<int>((party_age_ / 1000) % 3) + 4 == c.time_flag) c.time_flag = 0;
+            else c.active = false;
+            break;
+        case 7:
+            if (idx >= 0 && idx < 20 && current_day() < pword(0x84fd + idx * 2)) c.active = false;
+            break;
+        case 8:
+            if (idx >= 0 && idx < 20 && pword(0x84fd + idx * 2) < current_day()) c.active = false;
+            break;
+        case 9:
+            if (!chopped) c.active = false;
+            else kept[i] = true;
+            break;
+        default:
+            break;
+        }
+        if (chopped && c.active && c.attitude % 2 == 1) kept[i] = true;
+    }
+
+    auto f = [this](int off) { return pbyte(off) != 0; };
+    const int t = town.id;
+    const bool emptied = chopped || town.max_kills < pword(0x7922 + t * 2) ||
+                         (t == 22 && f(0xc85)) || (t == 23 && f(0xc85)) || (t == 50 && f(0x281)) ||
+                         (t == 52 && f(0x295)) || ((t == 46 || t == 90) && f(0x257) && f(0x259)) ||
+                         (t == 36 && f(0x1f3));
+    for (size_t i = 0; i < creatures.size(); ++i) {
+        auto& c = creatures[i];
+        if (emptied && !kept[i]) c.active = false;
+        if (c.group != 0 && c.group < 200 && c.kill_flag < 10 && sdf(c.group, c.kill_flag) != 0) c.active = false;
     }
 }
 

@@ -122,6 +122,18 @@ pushes arguments right to left, so the pushes before each `lcall` read backwards
 if byte 8 or 9 is set and byte 9 < 10, killing the creature sets
 `stuff_done[b8][b9] = 1`, and it stays dead on later visits (Code28, Code5).
 
+**Time flags.** When a town loads fresh, creature start byte 5 decides whether
+each creature is there. With `T` = bytes 10..11 and the event
+`FUN_10d0_54b8(T % 1000, T / 1000)`: 1 = only once the event has happened, 2 = gone
+once it has, 3 = turns hostile and becomes species byte 6 once it has, 4/5/6 = only
+while `(age / 1000) % 3 + 4` equals the flag, 7 = absent while today < stop day
+`[T / 1000]`, 8 = absent once today > it, 9 = only once the town is "chopped" (town
+header + 0/+2, none of the 120 standard towns uses it). A town then empties of
+everyone not kept (hostiles once chopped, flag-9 creatures) when it is chopped, when
+its kill count (party + 0x7922 + 2 × town, counted per death) passes its limit
+(header + 0x34e, e.g. 100 in the Goblin Lair), or when a plot flag for towns 22, 23,
+36, 46, 50, 52 or 90 is set. `Engine::apply_creature_start_rules`.
+
 **Special items** are 16-bit counts, item k at party + `0x0c + 2k`.
 
 **Calling convention.** Ghidra mis-reads Win16 far calls: the first argument
@@ -339,8 +351,6 @@ everyone, 11 = town turns hostile.
   clickable dials aren't modelled.
 * Talk specials and special deaths that change creatures use the creature's slot
   in the town record (`start_idx`); talk node 140 moves creature 5 directly.
-* Creature time flags (creature start byte 5, e.g. appear after an event day)
-  aren't applied yet.
 * Outdoor erased specials are remembered for the session. The EXE clears the id
   in its loaded sector data, which is never saved and is reloaded from
   `OUTDOOR.DAT` when the sector scrolls out, so the engine remembers them longer.

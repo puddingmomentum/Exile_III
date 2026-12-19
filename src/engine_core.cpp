@@ -661,7 +661,7 @@ void Engine::load_save_slot(size_t idx) {
         if (active_creatures_.empty()) {
             if (const auto* t = world_.town(town_id_)) {
                 active_creatures_ = t->creatures;
-                apply_creature_start_rules(active_creatures_);
+                apply_creature_start_rules(active_creatures_, *t);
             }
         }
         town_items_ = sg.town_items;

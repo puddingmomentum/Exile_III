@@ -443,7 +443,7 @@ void Engine::enter_town(int town_id, int enter_dir, int at_x, int at_y) {
     mode_ = GameMode::Town;
     town_terrain_ = t->terrain;
     active_creatures_ = t->creatures;
-    apply_creature_start_rules(active_creatures_);
+    apply_creature_start_rules(active_creatures_, *t);
     town_items_.clear();
     for (const auto& pi : t->preset_items) {
         if (pi.item_code > 0 && static_cast<size_t>(pi.item_code) < tables_.master_items.size()) {
