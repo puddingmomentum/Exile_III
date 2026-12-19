@@ -75,6 +75,7 @@ void Engine::init_spellbook() {
         {6,  false, 2, 1, TargetMode::None,  mname(6, "Identify"),       "ID all party items", {}},
         {7,  false, 2, 1, TargetMode::Enemy, mname(7, "Scry Monster"),   "Inspect foe stats", {}},
         {8,  false, 2, 1, TargetMode::Tile,  mname(8, "Goo"),            "Trap tile in web", {}},
+        {9,  false, 3, 2, TargetMode::None,  mname(9, "True Sight"),     "Reveal full map", {}},
         {10, false, 3, 2, TargetMode::Enemy, mname(10, "Minor Poison"),  "Poison enemy", {}},
         {11, false, 3, 2, TargetMode::Enemy, mname(11, "Flame"),         "Fire 12-24 dmg", {}},
         {12, false, 3, 2, TargetMode::Enemy, mname(12, "Slow"),          "Slow enemy", {}},
@@ -271,7 +272,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (Milestone 9).");
+    log("Exile III C++ (Milestone 10).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -294,7 +295,9 @@ void Engine::print_summary() const {
         if (horses_[i].exists) ++active_horses;
     }
     for (const auto& oc : out_creatures_) if (oc.exists) ++active_out_c;
-    std::cout << "Exile III C++ Engine (Milestone 9) Check OK\n"
+    int exp_out = 0;
+    for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
+    std::cout << "Exile III C++ Engine (Milestone 10) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -302,7 +305,7 @@ void Engine::print_summary() const {
               << spells_.priest_spells.size() << " Priest\n"
               << "  Active Town Items: " << town_items_.size()
               << " | Combat Mode: " << (combat_mode_ ? "ON" : "OFF")
-              << " | SDF set: " << sdf_set << "\n"
+              << " | SDF set: " << sdf_set << " | Explored Out: " << exp_out << "\n"
               << "  Vehicles: " << active_boats << " boats, " << active_horses << " horses"
               << " | Wandering Groups: " << active_out_c << "\n"
               << "  Saves: " << saves_.size() << " files\n";
@@ -794,6 +797,7 @@ void Engine::start_outdoor_encounter(int group_idx) {
     mode_ = GameMode::Town;
     town_x_ = 16;
     town_y_ = 19;
+    town_explored_.assign(kDim * kDim, 1);
     combat_mode_ = false;
     toggle_combat_mode();
     if (sfx_enabled_) assets_.play_sound(kSfxSword);
@@ -942,6 +946,8 @@ void Engine::load_save_slot(size_t idx) {
     horses_ = sg.horses;
     in_horse_ = sg.in_horse;
     out_creatures_ = sg.out_creatures;
+    out_explored_ = sg.out_explored;
+    disarmed_traps_.clear();
     out_steps_ = 0;
     fields_.clear();
     vfx_.clear();
@@ -976,11 +982,14 @@ void Engine::load_save_slot(size_t idx) {
         }
         town_items_ = sg.town_items;
         init_creature_hp();
+        town_explored_.assign(static_cast<size_t>(town_dim() * town_dim()), 0);
         mode_ = GameMode::Town;
+        update_explored();
         log("Loaded " + sg.filename + ": " + town_name(town_id_));
     } else {
         town_items_.clear();
         mode_ = GameMode::Outdoors;
+        update_explored();
         const auto* sec = world_.sector(out_x_ / OutdoorSector::kSize, out_y_ / OutdoorSector::kSize);
         log("Loaded " + sg.filename + ": " + (sec ? sec->name : "Outdoors"));
     }
@@ -1001,6 +1010,7 @@ bool Engine::save_current_game(const std::filesystem::path& dest_path, std::stri
     sg.horses = horses_;
     sg.in_horse = in_horse_;
     sg.out_creatures = out_creatures_;
+    sg.out_explored = out_explored_;
 
     const int save_ox = encounter_.active ? encounter_.return_x : out_x_;
     const int save_oy = encounter_.active ? encounter_.return_y : out_y_;
@@ -1091,6 +1101,8 @@ void Engine::enter_town(int town_id, int enter_dir) {
     }
     town_x_ = sx;
     town_y_ = sy;
+    town_explored_.assign(static_cast<size_t>(t->size * t->size), 0);
+    update_explored();
 
     log("Entered " + town_name(town_id_) + (t->lighting_type > 0 ? " (Dark)." : "."));
 }
@@ -1121,6 +1133,7 @@ void Engine::exit_town() {
         out_y_ = pos->second;
     }
     mode_ = GameMode::Outdoors;
+    update_explored();
     const auto* sec = world_.sector(out_x_ / OutdoorSector::kSize, out_y_ / OutdoorSector::kSize);
     log("Exited to " + (sec ? sec->name : std::string("Outdoors")) + ".");
 }
@@ -1464,6 +1477,7 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         if (party_gold_ < cost) { talk_.body = "Maps cost " + std::to_string(cost) + " gold."; return; }
         party_gold_ -= cost;
         talk_.active = false;
+        reveal_current_map();
         show_minimap_ = true;
         log("Bought local map (-" + std::to_string(cost) + "g).");
         return;
@@ -1842,6 +1856,7 @@ bool Engine::try_bump_terrain(int x, int y) {
         return true;
     }
     if (is_locked_door(tile)) {
+        check_and_disarm_trap(x, y);
         try_pick_lock(tile);
         return true;
     }
@@ -1856,6 +1871,7 @@ bool Engine::try_bump_terrain(int x, int y) {
         return true;
     }
     if (is_container(tile)) {
+        check_and_disarm_trap(x, y);
         open_container(x, y);
         return true;
     }
@@ -1878,6 +1894,7 @@ void Engine::operate_nearby_door_or_lever() {
             return;
         }
         if (is_container(tile)) {
+            check_and_disarm_trap(nx, ny);
             open_container(nx, ny);
             return;
         }
@@ -1888,6 +1905,7 @@ void Engine::operate_nearby_door_or_lever() {
             return;
         }
         if (is_locked_door(tile)) {
+            check_and_disarm_trap(nx, ny);
             try_pick_lock(tile);
             return;
         }
@@ -2310,6 +2328,12 @@ void Engine::cast_spell(const SpellDef& sp) {
             }
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             log(cnt > 0 ? ("Identified " + std::to_string(cnt) + " item(s)!") : "All items already identified.");
+        } else if (sp.id == 9) { // True Sight / Magic Map
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+            reveal_current_map();
+            show_minimap_ = true;
+            if (sfx_enabled_) assets_.play_sound(kSfxMage);
+            log(pc.name + " reveals the entire map!");
         } else if (sp.id == 20) { // Unlock Doors
             if (mode_ != GameMode::Town) { log("No doors outdoors."); return; }
             const int dim = town_dim();
@@ -2541,6 +2565,136 @@ void Engine::identify_item(size_t item_idx, int cost_gold) {
     log("Identified: " + it.display_name() + "!");
 }
 
+int Engine::time_of_day_phase() const {
+    const uint32_t t = party_age_ % 3700u;
+    if (t < 400u) return 0;   // Dawn
+    if (t < 2600u) return 1;  // Day
+    if (t < 3000u) return 2;  // Dusk
+    return 3;                 // Night
+}
+
+const char* Engine::time_of_day_name() const {
+    static constexpr const char* kNames[4] = {"Dawn", "Day", "Dusk", "Night"};
+    return kNames[time_of_day_phase()];
+}
+
+void Engine::update_explored() {
+    if (mode_ == GameMode::Outdoors) {
+        const int ox0 = static_cast<int>(base_out_c_x_) * OutdoorSector::kSize;
+        const int oy0 = static_cast<int>(base_out_c_y_) * OutdoorSector::kSize;
+        for (int dx = -4; dx <= 4; ++dx) {
+            for (int dy = -4; dy <= 4; ++dy) {
+                const int wx = out_x_ + dx, wy = out_y_ + dy;
+                if (!is_tile_visible(wx, wy)) continue;
+                const int rx = wx - ox0, ry = wy - oy0;
+                if (rx >= 0 && rx < 96 && ry >= 0 && ry < 96) {
+                    out_explored_[static_cast<size_t>(rx * 96 + ry)] = 1;
+                }
+            }
+        }
+    } else if (mode_ == GameMode::Town) {
+        const int dim = town_dim();
+        if (static_cast<int>(town_explored_.size()) != dim * dim) {
+            town_explored_.assign(static_cast<size_t>(dim * dim), 0);
+        }
+        const int ax = active_x(), ay = active_y();
+        for (int dx = -4; dx <= 4; ++dx) {
+            for (int dy = -4; dy <= 4; ++dy) {
+                const int tx = ax + dx, ty = ay + dy;
+                if (tx >= 0 && ty >= 0 && tx < dim && ty < dim && is_tile_visible(tx, ty)) {
+                    town_explored_[static_cast<size_t>(tx * dim + ty)] = 1;
+                }
+            }
+        }
+    }
+}
+
+void Engine::reveal_current_map() {
+    if (mode_ == GameMode::Outdoors) {
+        out_explored_.fill(1);
+    } else if (mode_ == GameMode::Town) {
+        const int dim = town_dim();
+        town_explored_.assign(static_cast<size_t>(dim * dim), 1);
+    }
+}
+
+bool Engine::is_tile_explored(int x, int y) const {
+    if (full_bright_) return true;
+    if (mode_ == GameMode::Outdoors) {
+        const int rx = x - static_cast<int>(base_out_c_x_) * OutdoorSector::kSize;
+        const int ry = y - static_cast<int>(base_out_c_y_) * OutdoorSector::kSize;
+        if (rx < 0 || rx >= 96 || ry < 0 || ry >= 96) return true;
+        return out_explored_[static_cast<size_t>(rx * 96 + ry)] != 0;
+    }
+    const int dim = town_dim();
+    if (x < 0 || y < 0 || x >= dim || y >= dim) return false;
+    const size_t idx = static_cast<size_t>(x * dim + y);
+    return idx < town_explored_.size() && town_explored_[idx] != 0;
+}
+
+void Engine::apply_tile_hazard(int x, int y) {
+    if (noclip_) return;
+    const uint8_t tile = current_tile(x, y);
+    if (tile == 75 || tile == 76 || tile == 207) { // Lava / Fire Pit
+        const int dmg = (in_boat_ > 0) ? 2 : (4 + static_cast<int>(rng_() % 7));
+        if (combat_mode_) {
+            auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+            pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
+        } else {
+            for (auto& pc : party_pcs_) {
+                if (pc.main_status == 1 && pc.cur_health > 0) {
+                    pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
+                }
+            }
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxFire);
+        if (mode_ == GameMode::Town) spawn_burst(x, y, 13, 180);
+        log("Ouch! The scorching heat deals " + std::to_string(dmg) + " damage!");
+        check_party_wipe();
+    } else if (tile == 88 || tile == 90) { // Swamp
+        if (rng_() % 4 == 0) {
+            auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+            if (pc.main_status == 1 && pc.cur_health > 0) {
+                pc.status[2] = static_cast<int16_t>(std::min<int>(8, pc.status[2] + 2));
+                log("The noxious swamp poisons " + pc.name + "!");
+            }
+        }
+    } else if (tile == 226) { // Pit
+        const int dmg = 3 + static_cast<int>(rng_() % 5);
+        auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+        if (pc.main_status == 1 && pc.cur_health > 0) {
+            pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
+            if (sfx_enabled_) assets_.play_sound(kSfxHit);
+            log(pc.name + " stumbles into a pit (-" + std::to_string(dmg) + " HP)!");
+            check_party_wipe();
+        }
+    }
+}
+
+bool Engine::check_and_disarm_trap(int x, int y) {
+    if (mode_ != GameMode::Town || encounter_.active) return false;
+    const uint32_t key = (static_cast<uint32_t>(town_id_) << 16) | (static_cast<uint32_t>(x) << 8) | static_cast<uint32_t>(y);
+    if (disarmed_traps_.count(key)) return false;
+    // Deterministic ~20% trap chance on locked doors & containers
+    if (((town_id_ * 31 + x * 17 + y * 13) % 5) != 0) return false;
+    disarmed_traps_.insert(key);
+    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.skills[14] * 2 + pc.skills[1] / 2;
+    if (noclip_ || roll >= 15) {
+        if (sfx_enabled_) assets_.play_sound(kSfxClick);
+        log(pc.name + " spots and disarms a trap!");
+        return true;
+    }
+    const int dmg = 6 + static_cast<int>(rng_() % 9);
+    pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
+    if (rng_() % 2 == 0) pc.status[2] = static_cast<int16_t>(std::min<int>(8, pc.status[2] + 3));
+    if (sfx_enabled_) assets_.play_sound(kSfxFire);
+    spawn_burst(x, y, 13, 200);
+    log("TRAP! " + pc.name + " triggers a trap (-" + std::to_string(dmg) + " HP)!");
+    check_party_wipe();
+    return false;
+}
+
 void Engine::trigger_town_hostility(const std::string& reason) {
     if (mode_ != GameMode::Town || encounter_.active) return;
     if (!town_hostile_) {
@@ -2697,6 +2851,8 @@ void Engine::start_new_party() {
     horses_.fill(VehicleRecord{});
     in_boat_ = in_horse_ = 0;
     out_creatures_.fill(OutdoorCreature{});
+    out_explored_.fill(0);
+    disarmed_traps_.clear();
     selected_pc_ = 0;
     inv_scroll_ = 0;
     out_x_ = 428;
@@ -2868,7 +3024,7 @@ void Engine::step_monsters() {
             const int ny = c.y + sy;
             const bool occ_pc = combat_mode_ ? (pc_at_combat(nx, ny) != -1) : (nx == town_x_ && ny == town_y_);
             if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
-                !occ_pc && !tables_.is_impassable(current_tile(nx, ny)) && monster_at(nx, ny) == nullptr) {
+                !occ_pc && !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
                 c.x = static_cast<uint8_t>(nx);
                 c.y = static_cast<uint8_t>(ny);
             }
@@ -2970,6 +3126,8 @@ void Engine::move_player(int dx, int dy) {
         }
         out_x_ = nx;
         out_y_ = ny;
+        update_explored();
+        apply_tile_hazard(out_x_, out_y_);
         check_special_encounter(out_x_, out_y_);
         advance_turn();
     } else if (mode_ == GameMode::Town) {
@@ -3005,6 +3163,10 @@ void Engine::move_player(int dx, int dy) {
                 return;
             }
             const uint8_t tile = current_tile(cx, cy);
+            if (has_field_kind(cx, cy, 3)) {
+                log("Blocked by a Magic Barrier! (Cast Dispel Fields)");
+                return;
+            }
             const bool water = is_water_tile(tile);
             if (in_boat_ > 0) {
                 if (!water && tables_.is_impassable(tile)) {
@@ -3027,10 +3189,21 @@ void Engine::move_player(int dx, int dy) {
         if (combat_mode_) {
             auto& cpc = combat_pcs_[static_cast<size_t>(selected_pc_)];
             cpc.x = cx; cpc.y = cy; cpc.facing_left = facing_left_;
+            update_explored();
+            apply_tile_hazard(cx, cy);
             consume_ap(1);
         } else {
             town_x_ = cx;
             town_y_ = cy;
+            update_explored();
+            apply_tile_hazard(town_x_, town_y_);
+            if (!encounter_.active && current_tile(town_x_, town_y_) == 78) {
+                const int next_t = (town_id_ + 1) % Town::kStandardCount;
+                if (sfx_enabled_) assets_.play_sound(kSfxMage);
+                log("Stepped through a Portal to " + town_name(next_t) + "!");
+                enter_town(next_t, 0);
+                return;
+            }
             check_special_encounter(town_x_, town_y_);
             advance_turn();
         }
@@ -3069,6 +3242,10 @@ bool Engine::is_tile_visible(int tx, int ty) const {
     if (full_bright_) return true;
     const int cx = (mode_ == GameMode::Outdoors) ? out_x_ : active_x();
     const int cy = (mode_ == GameMode::Outdoors) ? out_y_ : active_y();
+    if (mode_ == GameMode::Outdoors && time_of_day_phase() == 3) {
+        const double d = std::hypot(static_cast<double>(tx - cx), static_cast<double>(ty - cy));
+        if (static_cast<int>(d) > std::max(2, tables_.light_radius(light_level_))) return false;
+    }
     if (!pt_in_light(tx, ty)) return false;
     return can_see(cx, cy, tx, ty);
 }
@@ -3740,7 +3917,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ (Milestone 9) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ (Milestone 10) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -3766,7 +3943,7 @@ void Engine::render_title() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
 
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Party creator, Save/Load, Hostility & Trainers.",
+                      "Hazards, traps, Day/Night, fog automap & trainers.",
                       308, 446, {175, 180, 190, 255});
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (save_menu_.active) render_save_menu_panel();
@@ -4471,7 +4648,10 @@ void Engine::render_minimap() {
     const int sy = (out_y_ / OutdoorSector::kSize) * OutdoorSector::kSize;
     for (int x = 0; x < dim; ++x) {
         for (int y = 0; y < dim; ++y) {
-            const uint8_t t = (mode_ == GameMode::Outdoors) ? world_.world_outdoor_tile(sx + x, sy + y)
+            const int wx = (mode_ == GameMode::Outdoors) ? (sx + x) : x;
+            const int wy = (mode_ == GameMode::Outdoors) ? (sy + y) : y;
+            if (!is_tile_explored(wx, wy)) continue;
+            const uint8_t t = (mode_ == GameMode::Outdoors) ? world_.world_outdoor_tile(wx, wy)
                                                             : current_tile(x, y);
             const auto c = minimap_color(t);
             SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, 255);
@@ -4779,6 +4959,19 @@ void Engine::render_world() {
     render_vfx();
     render_targeting_cursor();
 
+    // Outdoor Day/Night atmospheric tint
+    if (mode_ == GameMode::Outdoors && !full_bright_) {
+        const int tod = time_of_day_phase();
+        if (tod != 1) {
+            SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+            if (tod == 0) SDL_SetRenderDrawColor(renderer_, 55, 30, 10, 35);       // Dawn
+            else if (tod == 2) SDL_SetRenderDrawColor(renderer_, 45, 20, 50, 55);  // Dusk
+            else SDL_SetRenderDrawColor(renderer_, 10, 14, 48, 105);               // Night
+            SDL_Rect vrect{kViewX, kViewY, kViewTiles * Assets::kTileW, kViewTiles * Assets::kTileH};
+            SDL_RenderFillRect(renderer_, &vrect);
+        }
+    }
+
     if (show_minimap_) render_minimap();
     if (talk_.active) render_talk_panel();
     if (spells_.active) render_spellbook_panel();
@@ -4812,7 +5005,7 @@ void Engine::render_world() {
     const int hty = cy + hover_ty_ - 4;
     std::string pos_str;
     if (mode_ == GameMode::Outdoors) {
-        pos_str = "Outdoors (" + std::to_string(out_x_) + "," + std::to_string(out_y_) + ")";
+        pos_str = "Outdoors (" + std::to_string(out_x_) + "," + std::to_string(out_y_) + ") [" + time_of_day_name() + "]";
     } else if (encounter_.active) {
         pos_str = "Ambush (" + std::to_string(active_x()) + "," + std::to_string(active_y()) + ") [Lit]";
     } else {

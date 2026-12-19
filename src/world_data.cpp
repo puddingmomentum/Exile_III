@@ -421,6 +421,12 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         }
     }
 
+    // Decode out_info (96x96 = 0x2400 explored outdoor tiles)
+    const size_t kOutInfoBase = kPcBase + 6 * kPcLen;
+    if (kOutInfoBase + kOutInfoLen <= sz) {
+        std::memcpy(out.out_explored.data(), raw.data() + kOutInfoBase, kOutInfoLen);
+    }
+
     // If saved in town, decode current_town_type position and active monsters
     if (out.in_town && sz >= kCtBase + 0x29be) {
         out.town_num = read_le_i16(raw.data() + kCtBase + 0);
@@ -606,6 +612,12 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         for (size_t j = 0; j < kPcLen; ++j) {
             raw[base + j] = static_cast<uint8_t>(pc[j] ^ 0x6b);
         }
+    }
+
+    // Write out_info (96x96 = 0x2400 explored outdoor tiles)
+    const size_t kOutInfoBase = kPcBase + 6 * kPcLen;
+    if (kOutInfoBase + 0x2400 <= raw.size()) {
+        std::memcpy(raw.data() + kOutInfoBase, sg.out_explored.data(), 0x2400);
     }
 
     // Patch current_town_type if saved in town

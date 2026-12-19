@@ -319,6 +319,13 @@ private:
     void open_spell_shop(bool priest, const std::string& title);
     void buy_spell(size_t idx);
     void trigger_town_hostility(const std::string& reason);
+    void update_explored();
+    void reveal_current_map();
+    bool is_tile_explored(int x, int y) const;
+    void apply_tile_hazard(int x, int y);
+    bool check_and_disarm_trap(int x, int y);
+    int time_of_day_phase() const; // 0=Dawn, 1=Day, 2=Dusk, 3=Night
+    const char* time_of_day_name() const;
     TownCreature* find_nearest_visible_hostile(int max_range);
     void deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, const std::string& verb);
     void attack_monster(TownCreature& m, bool ranged = false);
@@ -434,6 +441,9 @@ private:
     std::array<VehicleRecord, 30> horses_{};
     int16_t in_horse_ = 0;
     std::array<OutdoorCreature, 10> out_creatures_{};
+    std::array<uint8_t, 96 * 96> out_explored_{};
+    std::vector<uint8_t> town_explored_;
+    std::unordered_set<uint32_t> disarmed_traps_;
     int out_steps_ = 0;
     OutdoorEncounterState encounter_;
     std::unordered_set<uint32_t> triggered_specials_;

@@ -245,6 +245,7 @@ struct SaveGame {
     std::array<VehicleRecord, 30> horses{};     // party + 0x6a68
     int16_t in_horse = 0;                       // party + 0x6b94 (0 = none)
     std::array<OutdoorCreature, 10> out_creatures{}; // party + 0x6b96 (31B each)
+    std::array<uint8_t, 96 * 96> out_explored{};     // out_info @ kPcBase + 6*kPcLen (0x2400 bytes)
 
     int16_t town_num = 0;
     uint8_t town_x = 0;
