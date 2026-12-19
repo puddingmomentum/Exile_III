@@ -252,6 +252,8 @@ void Engine::render_spell_shop_panel() {
             (spell_shop_.priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
                                 : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0));
         const bool afford = (party_gold_ >= static_cast<uint32_t>(price));
+        const int skill = spell_shop_.priest ? pc.skills[10] : pc.skills[9];
+        const bool has_skill = (skill >= sp.min_skill);
         SDL_Rect r{22, y, 264, 30};
         if (knows) SDL_SetRenderDrawColor(renderer_, 198, 218, 192, 255);
         else if (afford) SDL_SetRenderDrawColor(renderer_, 220, 210, 178, 255);
@@ -266,6 +268,10 @@ void Engine::render_spell_shop_panel() {
         assets_.draw_text(renderer_, assets_.font_tiny(),
                           std::to_string(row + 1) + ". " + sp.name + tag,
                           28, y + 3, col);
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          "Lv " + std::to_string(sp.min_skill) + " | " + std::to_string(sp.sp_cost) + "SP",
+                          28, y + 15,
+                          has_skill ? SDL_Color{90, 78, 60, 255} : SDL_Color{155, 45, 35, 255});
         assets_.draw_text(renderer_, assets_.font_tiny(), sp.short_desc, 165, y + 15, {65, 55, 45, 255});
         spell_shop_.hit_rects.push_back(r);
         y += 34;
@@ -437,13 +443,15 @@ void Engine::render_spellbook_panel() {
     if (spells_.scroll > max_scroll) spells_.scroll = max_scroll;
     for (auto& sp : spells_.shown_spells) sp.hit_rect = {0, 0, 0, 0};
 
+    const int caster_skill = spells_.priest_tab ? pc.skills[10] : pc.skills[9];
     int y = 96;
     for (int row = 0; row < kPerPage; ++row) {
         const size_t idx = static_cast<size_t>(spells_.scroll + row);
         if (idx >= spells_.shown_spells.size()) break;
         auto& sp = spells_.shown_spells[idx];
         sp.hit_rect = {22, y, 266, 30};
-        const bool can_cast = (pc.cur_sp >= sp.sp_cost);
+        const bool has_skill = (caster_skill >= sp.min_skill) || noclip_;
+        const bool can_cast = has_skill && (pc.cur_sp >= sp.sp_cost) && (pc.cur_health > 0);
         SDL_SetRenderDrawColor(renderer_, can_cast ? 218 : 200, can_cast ? 205 : 195, can_cast ? 170 : 180, 255);
         SDL_RenderFillRect(renderer_, &sp.hit_rect);
         SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
@@ -454,7 +462,13 @@ void Engine::render_spellbook_panel() {
         assets_.draw_text(renderer_, assets_.font_tiny(),
                           std::to_string(row + 1) + ". " + sp.name + " [" + std::to_string(sp.sp_cost) + "SP]" + tag,
                           28, y + 2, can_cast ? SDL_Color{25, 35, 110, 255} : SDL_Color{110, 105, 100, 255});
-        assets_.draw_text(renderer_, assets_.font_tiny(), sp.short_desc, 168, y + 15, {65, 55, 45, 255});
+        assets_.draw_text(renderer_, assets_.font_tiny(),
+                          has_skill ? ("Lv " + std::to_string(sp.min_skill))
+                                    : ("Need Lv " + std::to_string(sp.min_skill)),
+                          28, y + 15,
+                          has_skill ? SDL_Color{90, 78, 60, 255} : SDL_Color{155, 45, 35, 255});
+        assets_.draw_text(renderer_, assets_.font_tiny(), sp.short_desc, 168, y + 15,
+                          can_cast ? SDL_Color{65, 55, 45, 255} : SDL_Color{115, 110, 105, 255});
         y += 34;
     }
     assets_.draw_text(renderer_, assets_.font_tiny(),
