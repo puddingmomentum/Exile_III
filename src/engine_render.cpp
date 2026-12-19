@@ -42,7 +42,7 @@ void Engine::render_title() {
     SDL_Rect bclip{40, 388, 560, 76};
     SDL_RenderSetClipRect(renderer_, &bclip);
     assets_.draw_text(renderer_, assets_.font_ui(),
-                      "Exile III C++ (Milestone 15) — N: New Party | L: Load | Esc: Quit",
+                      "Exile III C++ Engine (v1.0) — N: New Party | L: Load | Esc: Quit",
                       48, 394, {245, 225, 165, 255});
 
     std::ostringstream slots;
@@ -68,10 +68,11 @@ void Engine::render_title() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Load Save (L)", 196, 445, {245, 235, 200, 255});
 
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Breath weapons, enemy AI, cursed items & Enchant.",
+                      "F10: Settings | F11: Fullscreen | H: Help.",
                       308, 446, {175, 180, 190, 255});
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (save_menu_.active) render_save_menu_panel();
+    if (settings_.active) render_settings_panel();
 }
 
 void Engine::render_party_create() {
@@ -768,6 +769,64 @@ void Engine::render_spec_panel() {
     assets_.draw_text(renderer_, assets_.font_tiny(), "Done (Esc)", 220, 356, ink);
 }
 
+void Engine::render_settings_panel() {
+    SDL_Rect box{12, 36, 286, 348};
+    SDL_SetRenderDrawColor(renderer_, 236, 226, 196, 255);
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 35, 255);
+    SDL_RenderDrawRect(renderer_, &box);
+
+    const SDL_Color ink{25, 20, 15, 255};
+    assets_.draw_text(renderer_, assets_.font_ui(), "Settings & Options (F10)", 24, 48, {110, 35, 20, 255});
+
+    auto draw_row_btn = [&](SDL_Rect r, const std::string& label, bool active_hi = false) {
+        SDL_SetRenderDrawColor(renderer_, active_hi ? 200 : 216, active_hi ? 222 : 206, active_hi ? 185 : 172, 255);
+        SDL_RenderFillRect(renderer_, &r);
+        SDL_SetRenderDrawColor(renderer_, 95, 75, 45, 255);
+        SDL_RenderDrawRect(renderer_, &r);
+        assets_.draw_text(renderer_, assets_.font_small(), label, r.x + 10, r.y + 5, ink);
+    };
+
+    settings_.mute_rect = {24, 84, 260, 28};
+    draw_row_btn(settings_.mute_rect, std::string("Sound Effects: ") + (sfx_enabled_ ? "ON" : "MUTED"), sfx_enabled_);
+
+    const int pct = (settings_.sfx_volume * 100) / 128;
+    assets_.draw_text(renderer_, assets_.font_small(), "SFX Volume: " + std::to_string(pct) + "%", 26, 124, ink);
+    settings_.vol_down_rect = {184, 120, 44, 24};
+    settings_.vol_up_rect = {236, 120, 44, 24};
+    draw_row_btn(settings_.vol_down_rect, " -", false);
+    draw_row_btn(settings_.vol_up_rect, " +", false);
+
+    // Volume bar
+    SDL_Rect vbg{24, 150, 260, 10};
+    SDL_SetRenderDrawColor(renderer_, 180, 168, 136, 255);
+    SDL_RenderFillRect(renderer_, &vbg);
+    SDL_Rect vfg{24, 150, (260 * settings_.sfx_volume) / 128, 10};
+    SDL_SetRenderDrawColor(renderer_, 60, 115, 165, 255);
+    SDL_RenderFillRect(renderer_, &vfg);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 35, 255);
+    SDL_RenderDrawRect(renderer_, &vbg);
+
+    settings_.fs_rect = {24, 174, 260, 28};
+    draw_row_btn(settings_.fs_rect, std::string("Fullscreen (F11): ") + (fullscreen_ ? "ON" : "OFF"), fullscreen_);
+
+    settings_.los_rect = {24, 210, 260, 28};
+    draw_row_btn(settings_.los_rect, std::string("Line of Sight (V): ") + (full_bright_ ? "Full Vis" : "Authentic"), !full_bright_);
+
+    settings_.noclip_rect = {24, 246, 260, 28};
+    draw_row_btn(settings_.noclip_rect, std::string("No-Clip Debug (N): ") + (noclip_ ? "ON" : "OFF"), noclip_);
+
+    settings_.help_rect = {24, 290, 260, 28};
+    draw_row_btn(settings_.help_rect, "View Controls & Quick Help (H)", false);
+
+    SDL_Rect done{210, 352, 78, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &done);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &done);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Done (Esc)", 220, 356, ink);
+}
+
 void Engine::render_item_info_panel() {
     const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     if (item_info_.item_idx >= pc.items.size()) { item_info_.active = false; return; }
@@ -1281,6 +1340,7 @@ void Engine::render_world() {
     if (spell_shop_.active) render_spell_shop_panel();
     if (popup_.active) render_popup_panel();
     if (save_menu_.active) render_save_menu_panel();
+    if (settings_.active) render_settings_panel();
 
     render_stat_panel();
 

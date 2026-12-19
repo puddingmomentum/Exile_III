@@ -41,6 +41,7 @@ public:
     TTF_Font* font_tiny() const { return font_tiny_; }
 
     void play_sound(uint16_t res_id) const;
+    void set_sfx_volume(int vol) const;
     size_t loaded_sound_count() const { return sounds_.size(); }
     size_t loaded_texture_count() const { return textures_.size(); }
 

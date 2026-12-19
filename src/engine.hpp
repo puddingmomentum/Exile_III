@@ -189,6 +189,18 @@ struct PartyCreateState {
     SDL_Rect back_rect{};
 };
 
+struct SettingsState {
+    bool active = false;
+    int sfx_volume = 96; // 0..128
+    SDL_Rect mute_rect{};
+    SDL_Rect vol_down_rect{};
+    SDL_Rect vol_up_rect{};
+    SDL_Rect fs_rect{};
+    SDL_Rect los_rect{};
+    SDL_Rect noclip_rect{};
+    SDL_Rect help_rect{};
+};
+
 struct SpecPanelState {
     bool active = false;
     std::vector<int> owned_ids;
@@ -407,6 +419,7 @@ private:
     void render_charsheet_panel();
     void render_alchemy_panel();
     void render_spec_panel();
+    void render_settings_panel();
     void render_item_info_panel();
     void render_targeting_cursor();
     void render_vfx();
@@ -465,6 +478,7 @@ private:
     TargetState targeting_;
     AlchemyState alchemy_;
     SpecPanelState spec_panel_;
+    SettingsState settings_;
     ItemInfoState item_info_;
     SaveMenuState save_menu_;
     SpellShopState spell_shop_;

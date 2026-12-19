@@ -123,6 +123,10 @@ void Assets::play_sound(uint16_t res_id) const {
     }
 }
 
+void Assets::set_sfx_volume(int vol) const {
+    Mix_Volume(-1, std::clamp(vol, 0, MIX_MAX_VOLUME));
+}
+
 void Assets::draw_terrain(SDL_Renderer* renderer, const GameTables& tables,
                           uint8_t tile_id, int dx, int dy, int anim_frame) const {
     SDL_Rect dst{dx, dy, kTileW, kTileH};

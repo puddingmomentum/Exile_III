@@ -249,7 +249,7 @@ bool Engine::init(const Config& cfg, std::string& error) {
         open_party_create();
     }
 
-    log("Exile III C++ (Milestone 15).");
+    log("Exile III C++ (v1.0).");
     log("Use toolbar buttons or keys. B:Combat R:Camp X:Stats");
     return true;
 }
@@ -276,7 +276,7 @@ void Engine::print_summary() const {
     for (uint8_t b : out_explored_) if (b != 0) ++exp_out;
     int spec_cnt = 0;
     for (uint8_t v : spec_items_) if (v != 0) ++spec_cnt;
-    std::cout << "Exile III C++ Engine (Milestone 15) Check OK\n"
+    std::cout << "Exile III C++ Engine (v1.0) Check OK\n"
               << "  NE Strings: " << ne_.string_count() << " | Waves: " << ne_.wave_count()
               << " | Textures: " << assets_.loaded_texture_count() << "\n"
               << "  Master Items: " << tables_.master_items.size()
@@ -406,7 +406,7 @@ void Engine::open_help_popup() {
                "Pickup: G  |  Alchemy: Y  |  Stats: X  |  Camp: R\n"
                "Item Info/ID/Give: I or Shift+Click item\n"
                "Reorder PCs: Right-Click PC row  |  Map: M\n"
-               "Save/Load: F2 / F9  |  Fullscreen: F11  |  Mute: K");
+               "Save/Load: F2 / F9  |  Settings: F10  |  Fullscreen: F11");
 }
 
 void Engine::swap_party_members(int a, int b) {
@@ -747,8 +747,48 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         running = false;
         return;
     }
+    if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F10 && mode_ != GameMode::PartyCreate) {
+        settings_.active = !settings_.active;
+        return;
+    }
     if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F11) {
         toggle_fullscreen();
+        return;
+    }
+
+    if (settings_.active) {
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE) settings_.active = false;
+            else if (key == SDLK_LEFT || key == SDLK_MINUS) {
+                settings_.sfx_volume = std::max(0, settings_.sfx_volume - 16);
+                assets_.set_sfx_volume(settings_.sfx_volume);
+            } else if (key == SDLK_RIGHT || key == SDLK_EQUALS) {
+                settings_.sfx_volume = std::min(128, settings_.sfx_volume + 16);
+                assets_.set_sfx_volume(settings_.sfx_volume);
+            }
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            auto hit = [&](const SDL_Rect& r) { return mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h; };
+            if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { settings_.active = false; return; }
+            if (hit(settings_.mute_rect)) { sfx_enabled_ = !sfx_enabled_; return; }
+            if (hit(settings_.vol_down_rect)) {
+                settings_.sfx_volume = std::max(0, settings_.sfx_volume - 16);
+                assets_.set_sfx_volume(settings_.sfx_volume);
+                if (sfx_enabled_) assets_.play_sound(kSfxClick);
+                return;
+            }
+            if (hit(settings_.vol_up_rect)) {
+                settings_.sfx_volume = std::min(128, settings_.sfx_volume + 16);
+                assets_.set_sfx_volume(settings_.sfx_volume);
+                if (sfx_enabled_) assets_.play_sound(kSfxClick);
+                return;
+            }
+            if (hit(settings_.fs_rect)) { toggle_fullscreen(); return; }
+            if (hit(settings_.los_rect)) { full_bright_ = !full_bright_; return; }
+            if (hit(settings_.noclip_rect)) { noclip_ = !noclip_; return; }
+            if (hit(settings_.help_rect)) { settings_.active = false; open_help_popup(); return; }
+        }
         return;
     }
 
