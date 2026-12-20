@@ -1264,6 +1264,39 @@ int main(int argc, char** argv) {
                     p0.status[12] = 0;
                     p0.status[2] = 0;
                     p0.cur_health = hp0;
+                    // Special abilities (Data39 + 0xfa0) on hits that take health; a
+                    // paralysed PC is always hit.
+                    p0.max_health = p0.cur_health = 30000;
+                    p0.status[12] = 5;
+                    p0.status[6] = 0;
+                    eng.test_monster_melee(130, 0); // webs
+                    const bool webbed = p0.status[6] >= 5;
+                    p0.experience = 5000;
+                    eng.test_monster_melee(66, 0);  // drains life
+                    const bool drained = p0.experience < 5000;
+                    e3::PcItem ward2;
+                    ward2.variety = 13;
+                    ward2.equipped = true;
+                    ward2.ability = 0x30;
+                    p0.items.push_back(ward2);
+                    p0.experience = 5000;
+                    eng.test_monster_melee(66, 0);
+                    const bool warded = p0.experience == 5000;
+                    p0.items.clear();
+                    p0.status[13] = 0;
+                    eng.test_monster_melee(139, 0); // acid
+                    const bool acid = p0.status[13] > 0;
+                    const int16_t lvl = p0.level;
+                    p0.level = 100;                 // level * 2 + 30 beats any roll: resisted
+                    p0.status[11] = 0;
+                    eng.test_monster_melee(140, 0); // sleeps
+                    const bool resisted = p0.status[11] == 0;
+                    p0.level = lvl;
+                    p0.status.fill(0);
+                    p0.max_health = 100;
+                    p0.cur_health = hp0;
+                    check(webbed && drained && warded && acid && resisted,
+                          "Monster touch effects: webs, life drain (blocked by an ability-0x30 item), acid, sleep resisted by level");
                     check(hidden && asleep_hit && poisoned,
                           "Monster melee (FUN_1018_60ff): status 8 hides the PC; sleeping/paralysed PCs are always hit for double; the first hit poisons");
                 }

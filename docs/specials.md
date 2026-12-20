@@ -440,9 +440,30 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   first attack poisons by the monster's poison (Data39 `0xe10`,
   `FUN_10b0_933f`: an equipped ability-1 item takes off its word + 1, abilities
   `0x4d` and `0x7f` 1 each, trait 13 adds 1). Monster bless/webs and the
-  combat parry word are 0 in the engine; the attack's special effects
-  (monster record `+ 0x1b`: stealing gold, disease, draining, paralysis, ...)
-  aren't ported. Until this port the engine read the attacks 200 bytes too
+  combat parry word are 0 in the engine. Every hit that takes health then runs
+  the monster's special ability (monster record `+ 0x1b`, Data39 `0xfa0`;
+  `Engine::monster_touch_effect`, 1018:64a4):
+
+  | Ability | Effect |
+  |---|---|
+  | `0x15` | 2 in 3: "Steals food!", food − (`get_ran(1, 0, 10)` + 10) |
+  | `0x19` / `0x1e` | 2 in 3: "Causes disease!", disease 6 / 2 (`FUN_10b0_183a`) |
+  | `0x10` / `0x11` | unless an equipped ability-`0x30` item: "Drains life!", experience − level × 3 / 2 (`FUN_10b0_24b3`) |
+  | `0x12` | 6 in 9, unless `0x30`: "Stuns!", slow 2 (`FUN_10b0_1bec`; the Anama ring or membership turn it aside 1 in 3) |
+  | `0x1b` | "Webs!", webs + 5 (`FUN_10b0_1d03`) |
+  | `0x1c` | "Sleeps!", `FUN_10b0_19dd(pc, 6, sleep, −15)` |
+  | `0x1d` | "Paralysis touch!", `FUN_10b0_19dd(pc, 500, paralysis, −5)` |
+  | `0x1f` | "Acid touch!", acid + 4 above level 5, else + 2 (`FUN_10b0_1de3`) |
+  | `0x0f` / `0x11` | 6 in 9, unless `0x30`: "Freezing touch!", `get_ran(3, 1, 10)` cold damage |
+
+  Disease: a roll under twice the PC's level takes 2 off; an ability-`0x4d`
+  item 1; trait 13 as for poison. Sleep and paralysis are resisted if
+  `get_ran(1, 0, 100) + mod < level × 2 + 30`; an ability-`0x76` item prevents
+  sleep and `0x78` or `0x7f` takes 2 off it; an ability-`0x78` item prevents
+  paralysis; trait 8 or a negative status 11 prevents sleep. An ability-`0x7a`
+  item prevents acid. (The engine's `monst_spec_skill` table reads Data39
+  `0xed8`, which is the treasure column; its "can shoot" test uses it.)
+  Until this port the engine read the attacks 200 bytes too
   far (Data39 1200/1600/2000), so every monster had another species' attacks.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the

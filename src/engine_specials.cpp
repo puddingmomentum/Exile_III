@@ -1125,6 +1125,106 @@ int Engine::count_pcs_with_trait(int trait) const {
 }
 
 // Raises one status of a living PC, capped at 8 as in the EXE.
+// FUN_10b0_183a(pc, amount): disease. A roll get_ran(1, 0, 100) under twice
+// the PC's level takes 2 off ("saved" at nothing left); an equipped
+// ability-0x4d item takes 1; trait 13 as for poison. Status 7 += amount
+// (at most 8), "diseased", sound 0x42, help tip 29.
+void Engine::disease_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    if (get_ran(1, 0, 100) < pc.level * 2) amount -= 2;
+    if (amount < 1) {
+        log("  " + pc.name + " saved.");
+        return;
+    }
+    if (has_equipped_ability(pc_idx, 0x4d)) --amount;
+    if (pc.traits[13] == 1 && amount > 1) ++amount;
+    if (pc.traits[13] == 1 && amount == 1 && get_ran(1, 0, 1) == 0) amount = 2;
+    pc.status[7] = static_cast<int16_t>(std::min(8, pc.status[7] + amount));
+    log("  " + pc.name + " diseased.");
+    if (sfx_enabled_) assets_.play_sound(0x42);
+    show_help_tip(0x1d, 0);
+}
+
+// FUN_10b0_24b3(pc, amount): experience -= amount (not below 0), "drained".
+void Engine::drain_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    pc.experience = static_cast<int16_t>(std::max(0, pc.experience - amount));
+    log("  " + pc.name + " drained.");
+}
+
+// FUN_10b0_1bec(pc, amount): slow. Holding the Anama ring (special item 39,
+// party word 0x5a) or being an Anama member (party byte 0xac == 3) each turns
+// it aside 1 time in 3 ("Your Anama ring glows."). Status 3 -= amount (not
+// below -8), "slowed", help tip 35.
+void Engine::slow_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    if (pword(0x5a) > 0 && get_ran(1, 0, 2) == 0) { log("Your Anama ring glows."); return; }
+    if (pbyte(0xac) == 3 && get_ran(1, 0, 2) == 0) { log("Your Anama ring glows."); return; }
+    pc.status[3] = static_cast<int16_t>(std::max(-8, pc.status[3] - amount));
+    log("  " + pc.name + " slowed.");
+    show_help_tip(0x23, 0);
+}
+
+// FUN_10b0_1d03(pc, amount): status 6 (webs) += amount (at most 8), "webbed",
+// sound 0x11, help tip 31.
+void Engine::web_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    pc.status[6] = static_cast<int16_t>(std::min(8, pc.status[6] + amount));
+    log("  " + pc.name + " webbed.");
+    if (sfx_enabled_) assets_.play_sound(0x11);
+    show_help_tip(0x1f, 0);
+}
+
+// FUN_10b0_19dd(pc, amount, which, mod): sleep (which 11) or paralysis (12).
+// Sleep: an equipped ability-0x76 item prevents it; an ability-0x78 or 0x7f
+// item takes 2 off. Paralysis: an ability-0x78 item prevents it. Either is
+// resisted if get_ran(1, 0, 100) + mod < level * 2 + 30; sleep also by trait
+// 8 or a negative status 11. Otherwise status[which] = amount ("falls asleep" /
+// "paralyzed", sound 0x60 / 0x5a, help tip 30 / 32), else "resisted".
+void Engine::sleep_or_paralyze_pc(int pc_idx, int amount, int which, int mod) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1 || amount == 0) return;
+    if (which == 11) {
+        if (has_equipped_ability(pc_idx, 0x76)) amount = -1;
+        if (has_equipped_ability(pc_idx, 0x78) || has_equipped_ability(pc_idx, 0x7f)) amount -= 2;
+    }
+    if (which == 12 && has_equipped_ability(pc_idx, 0x78)) amount = -1;
+    if (get_ran(1, 0, 100) + mod < pc.level * 2 + 30) amount = -1;
+    if (which == 11 && (static_cast<int8_t>(pc.traits[8]) > 0 || pc.status[11] < 0)) amount = -1;
+    if (amount < 1) {
+        log("  " + pc.name + " resisted.");
+        return;
+    }
+    pc.status[static_cast<size_t>(which)] = static_cast<int16_t>(amount);
+    log("  " + pc.name + (which == 11 ? " falls asleep." : " paralyzed."));
+    if (sfx_enabled_) assets_.play_sound(which == 11 ? 0x60 : 0x5a);
+    show_help_tip(which == 11 ? 0x1e : 0x20, 0);
+}
+
+// FUN_10b0_1de3(pc, amount): acid. An equipped ability-0x7a item: "resists
+// acid". Otherwise status 13 += amount, "covered with acid!", sound 0x2a.
+void Engine::acid_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    if (has_equipped_ability(pc_idx, 0x7a)) {
+        log("  " + pc.name + " resists acid.");
+        return;
+    }
+    pc.status[13] = static_cast<int16_t>(pc.status[13] + amount);
+    log("  " + pc.name + " covered with acid!");
+    if (sfx_enabled_) assets_.play_sound(0x2a);
+}
+
 // FUN_10b0_933f(pc, amount): poison a living PC. An equipped ability-1 item
 // takes off its word at bytes 2..3 + 1, ability 0x4d and 0x7f items 1 each;
 // trait 13 adds 1 to an amount over 1 and makes 1 into 2 half the time

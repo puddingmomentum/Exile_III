@@ -670,6 +670,12 @@ private:
     bool has_equipped_ability(int pc_idx, int ability) const;   // FUN_1070_0681
     void dumbfound_pc(int pc_idx, int amount);                  // FUN_10b0_16e6
     void poison_pc(int pc_idx, int amount);                     // FUN_10b0_933f
+    void disease_pc(int pc_idx, int amount);                    // FUN_10b0_183a
+    void drain_pc(int pc_idx, int amount);                      // FUN_10b0_24b3
+    void slow_pc(int pc_idx, int amount);                       // FUN_10b0_1bec
+    void web_pc(int pc_idx, int amount);                        // FUN_10b0_1d03
+    void sleep_or_paralyze_pc(int pc_idx, int amount, int which, int mod); // FUN_10b0_19dd
+    void acid_pc(int pc_idx, int amount);                       // FUN_10b0_1de3
     int party_total_level() const;                              // FUN_1070_3a53
     int party_total_luck() const;                               // FUN_1070_3fdd
     void drop_monster_treasure(int x, int y, int level, int treasure, int mode = 0); // FUN_1070_3afb
@@ -709,6 +715,7 @@ private:
     int active_y() const;
     int roll_monster_damage(uint8_t species);
     void monster_melee(TownCreature& c, int pc, int tx, int ty); // FUN_1018_60ff
+    void monster_touch_effect(const TownCreature& c, int pc);   // FUN_1018_60ff special abilities
 
     void use_or_equip_item(size_t item_idx);
     void drop_item(size_t item_idx);

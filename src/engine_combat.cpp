@@ -403,9 +403,8 @@ int Engine::roll_monster_damage(uint8_t species) {
 // Shield (status 10) shares the damage back ("Shares damage!"), and the first
 // attack poisons by the monster's poison (FUN_10b0_933f). A miss: "Misses.",
 // sound 2. chance[] is Data32 + 0. The engine's monsters have no bless or web
-// statuses, and the combat parry word isn't ported, so those terms are 0. The
-// attack's special effects (monster record + 0x1b: stealing gold, disease,
-// draining, paralysis, ...) aren't ported.
+// statuses, and the combat parry word isn't ported, so those terms are 0.
+// Each hit that took health then runs the special ability (monster_touch_effect).
 void Engine::monster_melee(TownCreature& c, int vi, int tx, int ty) {
     auto& victim = party_pcs_[static_cast<size_t>(vi)];
     const uint8_t sp = c.species;
@@ -445,6 +444,64 @@ void Engine::monster_melee(TownCreature& c, int vi, int tx, int ty) {
             deal_damage_to_monster(victim, c, lost, "shield reflects");
         }
         if (tables_.monst_poison[sp] > 0 && i == 0) poison_pc(vi, tables_.monst_poison[sp]);
+        monster_touch_effect(c, vi);
+    }
+}
+
+// FUN_1018_60ff (1018:64a4..670c): after a hit that took health, the
+// monster's special ability (monster record + 0x1b, Data39 0xfa0) acts:
+//   0x15 2 in 3: "Steals food!", food -= get_ran(1, 0, 10) + 10 (not below 0)
+//   0x19 / 0x1e 2 in 3: "Causes disease!", FUN_10b0_183a(pc, 6 / 2)
+//   0x10 / 0x11 unless an equipped ability-0x30 item: "Drains life!",
+//        experience -= level * 3 / 2 (FUN_10b0_24b3)
+//   0x12 6 in 9, unless 0x30: "Stuns!", slow 2 (FUN_10b0_1bec)
+//   0x1b "Webs!", webs 5 (FUN_10b0_1d03)
+//   0x1c "Sleeps!", FUN_10b0_19dd(pc, 6, sleep, -15)
+//   0x1d "Paralysis touch!", FUN_10b0_19dd(pc, 500, paralysis, -5)
+//   0x1f "Acid touch!", acid 4 above level 5 else 2 (FUN_10b0_1de3)
+//   0x0f / 0x11 6 in 9, unless 0x30: "Freezing touch!", get_ran(3, 1, 10) cold
+void Engine::monster_touch_effect(const TownCreature& c, int vi) {
+    const auto& d = tables_.data39;
+    const uint8_t sp = c.species;
+    if (sp >= 200 || d.size() <= 0xfa0u + sp) return;
+    const uint8_t ab = d[0xfa0u + sp];
+    const int level = tables_.monst_level[sp];
+    if (ab == 0x15 && get_ran(1, 0, 2) < 2) {
+        log("  Steals food!");
+        if (sfx_enabled_) assets_.play_sound(0x1a);
+        party_food_ = static_cast<uint32_t>(std::max(0, static_cast<int>(party_food_) - get_ran(1, 0, 10) - 10));
+    }
+    if ((ab == 0x19 || ab == 0x1e) && get_ran(1, 0, 2) < 2) {
+        log("  Causes disease!");
+        disease_pc(vi, ab == 0x19 ? 6 : 2);
+    }
+    if ((ab == 0x10 || ab == 0x11) && !has_equipped_ability(vi, 0x30)) {
+        log("  Drains life!");
+        drain_pc(vi, level * 3 / 2);
+    }
+    if (ab == 0x12 && get_ran(1, 0, 8) < 6 && !has_equipped_ability(vi, 0x30)) {
+        log("  Stuns!");
+        slow_pc(vi, 2);
+    }
+    if (ab == 0x1b) {
+        log("  Webs!");
+        web_pc(vi, 5);
+    }
+    if (ab == 0x1c) {
+        log("  Sleeps!");
+        sleep_or_paralyze_pc(vi, 6, 11, -15);
+    }
+    if (ab == 0x1d) {
+        log("  Paralysis touch!");
+        sleep_or_paralyze_pc(vi, 500, 12, -5);
+    }
+    if (ab == 0x1f) {
+        log("  Acid touch!");
+        acid_pc(vi, level > 5 ? 4 : 2);
+    }
+    if ((ab == 0x0f || ab == 0x11) && get_ran(1, 0, 8) < 6 && !has_equipped_ability(vi, 0x30)) {
+        log("  Freezing touch!");
+        damage_pc(vi, get_ran(3, 1, 10), 5);
     }
 }
 
