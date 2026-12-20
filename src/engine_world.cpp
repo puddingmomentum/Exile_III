@@ -630,7 +630,7 @@ void Engine::rest_and_camp() {
     party_food_ -= food_cost;
     party_age_ += 500;
     for (auto& pc : party_pcs_) {
-        if (pc.main_status == 1 && pc.cur_health > 0) {
+        if (pc.main_status == 1) {
             pc.cur_health = static_cast<int16_t>(std::min<int>(pc.max_health, pc.cur_health + std::max(5, pc.max_health / 2)));
             pc.cur_sp = static_cast<int16_t>(std::min<int>(pc.max_sp, pc.cur_sp + std::max(5, pc.max_sp / 2)));
         }
@@ -1397,15 +1397,12 @@ void Engine::apply_tile_hazard(int x, int y) {
     if (tile == 75 || tile == 76 || tile == 207) { // Lava / Fire Pit
         if (firewalk_turns_ > 0) return;
         const int dmg = (in_boat_ > 0) ? 2 : (4 + static_cast<int>(rng_() % 7));
+        // Fire damage through FUN_10b0_9676 (kind 1), as the EXE's lava
+        // (1010:5c8a, FUN_10b0_958e(get_ran(..), 1)); the amount is the engine's.
         if (combat_mode_) {
-            auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-            pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
+            damage_pc(selected_pc_, dmg, 1);
         } else {
-            for (auto& pc : party_pcs_) {
-                if (pc.main_status == 1 && pc.cur_health > 0) {
-                    pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
-                }
-            }
+            for (int i = 0; i < 6; ++i) damage_pc(i, dmg, 1);
         }
         if (sfx_enabled_) assets_.play_sound(kSfxFire);
         if (mode_ == GameMode::Town) spawn_burst(x, y, 13, 180);
@@ -1414,7 +1411,7 @@ void Engine::apply_tile_hazard(int x, int y) {
     } else if (tile == 88 || tile == 90) { // Swamp
         if (rng_() % 4 == 0) {
             auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-            if (pc.main_status == 1 && pc.cur_health > 0) {
+            if (pc.main_status == 1) {
                 pc.status[2] = static_cast<int16_t>(std::min<int>(8, pc.status[2] + 2));
                 log("The noxious swamp poisons " + pc.name + "!");
             }
@@ -1422,10 +1419,9 @@ void Engine::apply_tile_hazard(int x, int y) {
     } else if (tile == 226) { // Pit
         const int dmg = 3 + static_cast<int>(rng_() % 5);
         auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-        if (pc.main_status == 1 && pc.cur_health > 0) {
-            pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
-            if (sfx_enabled_) assets_.play_sound(kSfxHit);
-            log(pc.name + " stumbles into a pit (-" + std::to_string(dmg) + " HP)!");
+        if (pc.main_status == 1) {
+            log(pc.name + " stumbles into a pit!");
+            damage_pc(selected_pc_, dmg, 0);
             check_party_wipe();
         }
     }
@@ -1446,7 +1442,7 @@ bool Engine::check_and_disarm_trap(int x, int y) {
         return true;
     }
     const int dmg = 6 + static_cast<int>(rng_() % 9);
-    pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - dmg));
+    damage_pc(selected_pc_, dmg, 0);
     if (rng_() % 2 == 0) pc.status[2] = static_cast<int16_t>(std::min<int>(8, pc.status[2] + 3));
     if (sfx_enabled_) assets_.play_sound(kSfxFire);
     spawn_burst(x, y, 13, 200);

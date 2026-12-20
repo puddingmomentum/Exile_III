@@ -421,9 +421,21 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   engine's own.
 * `FUN_10b0_9676` (`Engine::damage_pc`) leaves out the combat parry word
   (DS `0x4972 + 2 × pc`) and the accumulate-only mode (DS `0x3d59`) used while
-  a spell's area is drawn. The engine's own monster attacks, breath, spells and
-  terrain hazards (`engine_combat.cpp`, `apply_tile_hazard`) still lower health
-  directly and never kill; only the ported specials go through `damage_pc`.
+  a spell's area is drawn.
+* Monster attacks go through `damage_pc` with the EXE's kinds: melee is kind 0,
+  6 for undead (m_type 7, Data39 `0xa28`) or 7 for demons (m_type 8), + 30
+  (`FUN_1018_60ff` at 1018:638b); a monster's bolt is fire (kind 1, 1018:73ee),
+  a missile a weapon hit (1018:76d2). Breath is treated as fire. The hit
+  chance, damage dice and special effects of the attacks are still the
+  engine's own (`step_monsters`), not `FUN_1018_60ff` / `FUN_1018_6e1a`.
+* The engine follows the EXE's model: a PC is alive while `main_status` is 1,
+  whatever its health. A PC at 0 health still acts and can be targeted, and the
+  next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC
+  has `main_status` 1. Raise Dead brings back dead PCs (2) and Resurrect also
+  dust (3); the engine's own "revive at Krizsan" option after a defeat
+  revives them too. Lava, pits and the engine's door traps also go through
+  `damage_pc` (fire, weapon, weapon), with the engine's own amounts. Poison
+  ticks and Symbiosis's cost still stop at 1 health (the engine's own).
 * Keep of Rentar-Ihrno 26: the ending screen (`FUN_1098_0e09`) is a log line.
 * `FUN_1090_03f3`'s spot search loops until a wandering location is more than
   4 squares from the party or outside the town rectangle; the EXE would hang if

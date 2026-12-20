@@ -469,6 +469,21 @@ bool Engine::damage_pc(int idx, int amount, int type) {
     return true;
 }
 
+// damage_pc, returning how much health it took (for the attack's own message).
+int Engine::damage_pc_dealt(int idx, int amount, int type) {
+    if (idx < 0 || idx >= 6) return 0;
+    const int before = party_pcs_[static_cast<size_t>(idx)].cur_health;
+    if (!damage_pc(idx, amount, type)) return 0;
+    const auto& pc = party_pcs_[static_cast<size_t>(idx)];
+    return pc.main_status == 1 ? std::max(0, before - pc.cur_health) : std::max(0, before);
+}
+
+// m_type (monster record + 0x14, Data39 column 0xa28): 7 undead, 8 demon.
+uint8_t Engine::monster_m_type(uint8_t species) const {
+    const auto& d = tables_.data39;
+    return (species < 200 && d.size() > 0xa28u + species) ? d[0xa28u + species] : 0;
+}
+
 // FUN_10b0_9e2d(pc, how): how 2 killed, 3 dust, 4 stone (+10: no luck save).
 // Unless how >= 10 or 0, a PC with Luck rolls get_ran(1, 0, 100) <
 // chance[Luck] to survive at 0 health ("But you luck out!"). Otherwise an

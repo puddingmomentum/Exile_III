@@ -1201,6 +1201,52 @@ int main(int argc, char** argv) {
                 p0.cur_health = 0;
                 eng.test_damage_pc(0, 26, 10);
                 const bool dust = p0.main_status == 3;
+                // Monster attacks go through damage_pc (FUN_1018_60ff kinds).
+                p0.main_status = 1;
+                p0.items.clear();
+                p0.cur_health = 100;
+                const bool types = eng.test_monster_m_type(84) == 7 && eng.test_monster_m_type(58) == 8;
+                const int dealt = eng.test_damage_pc_dealt(0, 12, 30); // weapon, no armour: all 12
+                e3::PcItem ward;
+                ward.variety = 13;
+                ward.equipped = true;
+                ward.ability = 0x30;
+                p0.items.push_back(ward);
+                const int undead = eng.test_damage_pc_dealt(0, 12, 36); // kind 6 halved by ability 0x30
+                const int vs_demon = eng.test_damage_pc_dealt(0, 12, 37); // not halved
+                p0.status[4] = 1;
+                const int invuln = eng.test_damage_pc_dealt(0, 12, 31);
+                p0.status[4] = 0;
+                p0.items.clear();
+                check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
+                      "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
+                p0.cur_health = 0;
+                // EXE model: a PC at 0 health is alive; the party falls only when none is.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    eng.test_close_all_popups();
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.main_status = 1;
+                        pi.skills[18] = 0;
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.traits[1] = 0;
+                        pi.cur_health = 3;
+                        eng.test_damage_pc(i, 10, 10);
+                    }
+                    const bool standing = !eng.test_popup_is_choice();
+                    for (int i = 0; i < 6; ++i) eng.test_damage_pc(i, 10, 10);
+                    bool all_dead = true;
+                    for (int i = 0; i < 6; ++i) all_dead = all_dead && eng.test_pc(i).main_status == 2;
+                    const bool defeated = eng.test_popup_is_choice();
+                    eng.test_close_all_popups(); // "Revive" moves the party to Krizsan
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_enter_town(21, 10, 10);
+                    eng.test_close_all_popups();
+                    check(standing && all_dead && defeated, "A party at 0 health fights on; it is defeated once every PC is dead");
+                }
                 check(at_zero && saved_life && killed && dust,
                       "Damage past health leaves 0; at 0 it kills (life-saving item first; dust over 25; items drop in town)");
                 p0 = saved;

@@ -264,8 +264,9 @@ with `SDL_VIDEODRIVER=dummy`. `Engine::save_screenshot` renders a frame.
 ## 4. What's still open
 
 * **Typed PC damage** (`FUN_10b0_9676`) and deaths (`FUN_10b0_9e2d`) are now
-  ported as `Engine::damage_pc` / `kill_pc`, and the ported specials use them.
-  The engine's own monster attacks and terrain hazards still don't.
+  ported as `Engine::damage_pc` / `kill_pc`; the ported specials and the
+  engine's monster attacks and terrain hazards use them, and the engine now
+  treats a PC at 0 health as alive, as the EXE does (see `docs/specials.md`).
 * **Fresh town load** (`FUN_10d8_0107`): it also drops creatures whose start
   square is outside the town rectangle (`FUN_1080_02e9`, for both fresh and
   restored loads), and runs `FUN_1080_0fee` for wide creatures and the

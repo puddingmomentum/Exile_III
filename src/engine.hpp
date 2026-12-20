@@ -386,6 +386,8 @@ public:
     }
     void test_dumbfound(int pc, int amount) { dumbfound_pc(pc, amount); }
     bool test_damage_pc(int pc, int amount, int type) { return damage_pc(pc, amount, type); }
+    int test_damage_pc_dealt(int pc, int amount, int type) { return damage_pc_dealt(pc, amount, type); }
+    uint8_t test_monster_m_type(uint8_t sp) const { return monster_m_type(sp); }
     size_t test_restore_creatures(int tid) const {
         std::vector<TownCreature> tmp;
         bool hostile = false;
@@ -611,6 +613,8 @@ private:
     void party_set_status(int status);                          // FUN_10b0_95db
     bool damage_pc(int pc, int amount, int type);               // FUN_10b0_9676
     void kill_pc(int pc, int how);                              // FUN_10b0_9e2d
+    int damage_pc_dealt(int pc, int amount, int type);          // damage_pc, returns health lost
+    uint8_t monster_m_type(uint8_t species) const;              // Data39 + 0xa28
     void set_town_tile(int x, int y, uint8_t t);                // FUN_1080_1b76
     void swap_town_tile(int x, int y, uint8_t a, uint8_t b);    // FUN_1080_1b1f
     void move_party_in_town(int x, int y);                      // FUN_10c0_46a4

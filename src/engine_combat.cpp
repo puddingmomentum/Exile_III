@@ -87,7 +87,7 @@ void Engine::check_level_up(PcRecord& pc) {
 
 void Engine::tick_statuses() {
     for (auto& pc : party_pcs_) {
-        if (pc.main_status != 1 || pc.cur_health <= 0) continue;
+        if (pc.main_status != 1) continue;
         if (pc.status[2] > 0) { // Poison
             const int dmg = 1 + (pc.status[2] > 4 ? 1 : 0);
             pc.cur_health = static_cast<int16_t>(std::max(1, pc.cur_health - dmg));
@@ -274,7 +274,6 @@ int Engine::pc_at_combat(int x, int y) const {
     for (int i = 0; i < 6; ++i) {
         if (combat_pcs_[static_cast<size_t>(i)].placed &&
             party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
-            party_pcs_[static_cast<size_t>(i)].cur_health > 0 &&
             combat_pcs_[static_cast<size_t>(i)].x == x &&
             combat_pcs_[static_cast<size_t>(i)].y == y) {
             return i;
@@ -304,8 +303,7 @@ void Engine::toggle_combat_mode() {
     combat_pcs_.fill({});
     int first_alive = -1;
     for (int i = 0; i < 6; ++i) {
-        if (party_pcs_[static_cast<size_t>(i)].main_status != 1 ||
-            party_pcs_[static_cast<size_t>(i)].cur_health <= 0) continue;
+        if (party_pcs_[static_cast<size_t>(i)].main_status != 1) continue;
         if (first_alive < 0) first_alive = i;
         int px = town_x_, py = town_y_;
         bool placed = false;
@@ -333,7 +331,6 @@ void Engine::next_combat_pc() {
         const int idx = (selected_pc_ + step) % 6;
         if (combat_pcs_[static_cast<size_t>(idx)].placed &&
             party_pcs_[static_cast<size_t>(idx)].main_status == 1 &&
-            party_pcs_[static_cast<size_t>(idx)].cur_health > 0 &&
             combat_pcs_[static_cast<size_t>(idx)].ap > 0) {
             selected_pc_ = idx;
             inv_scroll_ = 0;
@@ -358,8 +355,7 @@ void Engine::next_combat_pc() {
     int first_alive = -1;
     for (int i = 0; i < 6; ++i) {
         if (combat_pcs_[static_cast<size_t>(i)].placed &&
-            party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
-            party_pcs_[static_cast<size_t>(i)].cur_health > 0) {
+            party_pcs_[static_cast<size_t>(i)].main_status == 1) {
             combat_pcs_[static_cast<size_t>(i)].ap = 4 + (haste_turns_ > 0 ? 2 : 0);
             if (first_alive < 0) first_alive = i;
         }
@@ -858,7 +854,7 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
 
 void Engine::cast_spell(const SpellDef& sp) {
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    if (pc.main_status != 1 || pc.cur_health <= 0) {
+    if (pc.main_status != 1) {
         log("Selected PC is unable to cast.");
         return;
     }
@@ -892,7 +888,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             haste_turns_ += (sp.id == 2) ? 6 : (sp.id == 21 ? 10 : 14);
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.status[3] = static_cast<int16_t>(std::min<int>(8, m.status[3] + (sp.id == 2 ? 6 : 8)));
                 }
             }
@@ -904,7 +900,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             bless_turns_ += (sp.id == 55) ? 16 : 10;
             if (sp.id == 55) haste_turns_ += 10;
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.status[1] = static_cast<int16_t>(std::min<int>(8, m.status[1] + 8));
                     if (sp.id == 55) {
                         m.status[3] = static_cast<int16_t>(std::min<int>(8, m.status[3] + 8));
@@ -939,7 +935,7 @@ void Engine::cast_spell(const SpellDef& sp) {
         } else if (sp.id == 29) { // Resist Magic
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.status[5] = static_cast<int16_t>(std::min<int>(8, m.status[5] + 6 + skill / 2));
                 }
             }
@@ -996,7 +992,7 @@ void Engine::cast_spell(const SpellDef& sp) {
         } else if (sp.id == 57) { // Protection
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.status[5] = static_cast<int16_t>(std::min<int>(8, m.status[5] + 8));
                 }
             }
@@ -1051,7 +1047,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             bless_turns_ += (sp.id == 0) ? 10 : 18;
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.status[1] = static_cast<int16_t>(std::min<int>(8, m.status[1] + (sp.id == 0 ? 6 : 8)));
                 }
             }
@@ -1062,7 +1058,6 @@ void Engine::cast_spell(const SpellDef& sp) {
             int best_pc = selected_pc_;
             for (int i = 0; i < 6; ++i) {
                 if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
-                    party_pcs_[static_cast<size_t>(i)].cur_health > 0 &&
                     (party_pcs_[static_cast<size_t>(i)].max_health - party_pcs_[static_cast<size_t>(i)].cur_health) >
                     (party_pcs_[static_cast<size_t>(best_pc)].max_health - party_pcs_[static_cast<size_t>(best_pc)].cur_health)) {
                     best_pc = i;
@@ -1104,7 +1099,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             for (int i = 0; i < 6; ++i) {
                 if (i == selected_pc_) continue;
                 auto& m = party_pcs_[static_cast<size_t>(i)];
-                if (m.main_status == 1 && m.cur_health > 0 && m.cur_health < m.max_health) {
+                if (m.main_status == 1 && m.cur_health < m.max_health) {
                     if (best_pc < 0 || (m.max_health - m.cur_health) >
                         (party_pcs_[static_cast<size_t>(best_pc)].max_health - party_pcs_[static_cast<size_t>(best_pc)].cur_health))
                         best_pc = i;
@@ -1216,7 +1211,7 @@ void Engine::cast_spell(const SpellDef& sp) {
                 int best_pc = selected_pc_;
                 for (int i = 0; i < 6; ++i) {
                     auto& m = party_pcs_[static_cast<size_t>(i)];
-                    if (m.main_status == 1 && m.cur_health > 0 &&
+                    if (m.main_status == 1 &&
                         (m.max_health - m.cur_health) >
                         (party_pcs_[static_cast<size_t>(best_pc)].max_health - party_pcs_[static_cast<size_t>(best_pc)].cur_health))
                         best_pc = i;
@@ -1228,7 +1223,7 @@ void Engine::cast_spell(const SpellDef& sp) {
                 log(pc.name + " fully revives " + target.name + "!");
             } else {
                 for (auto& m : party_pcs_) {
-                    if (m.main_status == 1 && m.cur_health > 0) {
+                    if (m.main_status == 1) {
                         m.cur_health = m.max_health;
                         m.status[2] = 0;
                         m.status[7] = 0;
@@ -1242,7 +1237,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             haste_turns_ += 10;
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.status[11] = 0;
                     m.status[3] = static_cast<int16_t>(std::max<int>(6, std::min<int>(8, m.status[3] + 6)));
                 }
@@ -1334,7 +1329,7 @@ void Engine::cast_spell(const SpellDef& sp) {
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             const int amt = (sp.id == 46 ? 28 : 14) + static_cast<int>(rng_() % 15) + skill * 2;
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health > 0) {
+                if (m.main_status == 1) {
                     m.cur_health = static_cast<int16_t>(std::min<int>(m.max_health, m.cur_health + amt));
                 }
             }
@@ -1362,9 +1357,12 @@ void Engine::cast_spell(const SpellDef& sp) {
                           : "No cursed items carried.");
         } else if (sp.id == 40 || sp.id == 56) { // Raise Dead / Resurrect
             bool revived = false;
+            // A PC at 0 health is alive (EXE model); Raise Dead brings back the
+            // dead (main_status 2), Resurrect the dead and dust (2, 3).
             for (auto& m : party_pcs_) {
-                if (m.main_status == 1 && m.cur_health <= 0) {
+                if (m.main_status == 2 || (sp.id == 56 && m.main_status == 3)) {
                     if (!revived) pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
+                    m.main_status = 1;
                     m.cur_health = std::max<int16_t>(1, static_cast<int16_t>(m.max_health / 2));
                     m.status[2] = 0;
                     if (sfx_enabled_) assets_.play_sound(kSfxHeal);
@@ -1382,7 +1380,7 @@ void Engine::cast_spell(const SpellDef& sp) {
 void Engine::check_party_wipe() {
     bool any_alive = false;
     for (const auto& pc : party_pcs_) {
-        if (pc.main_status == 1 && pc.cur_health > 0) { any_alive = true; break; }
+        if (pc.main_status == 1) { any_alive = true; break; }
     }
     if (any_alive || popup_.active) return;
     show_choice_popup("Party Defeated!",
@@ -1395,7 +1393,8 @@ void Engine::check_party_wipe() {
                               if (encounter_.active) end_outdoor_encounter(false);
                               combat_mode_ = false;
                               for (auto& pc : party_pcs_) {
-                                  if (pc.main_status == 1) {
+                                  if (pc.main_status >= 1 && pc.main_status <= 3) { // the dead come back too
+                                      pc.main_status = 1;
                                       pc.cur_health = std::max<int16_t>(1, static_cast<int16_t>(pc.max_health / 2));
                                       pc.cur_sp = std::max<int16_t>(0, static_cast<int16_t>(pc.max_sp / 2));
                                       pc.status.fill(0);
@@ -1413,12 +1412,10 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
         trigger_town_hostility("You assaulted a citizen!");
     }
     int attacker = selected_pc_;
-    if (party_pcs_[static_cast<size_t>(attacker)].main_status != 1 ||
-        party_pcs_[static_cast<size_t>(attacker)].cur_health <= 0) {
+    if (party_pcs_[static_cast<size_t>(attacker)].main_status != 1) {
         attacker = -1;
         for (int i = 0; i < 6; ++i) {
-            if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
-                party_pcs_[static_cast<size_t>(i)].cur_health > 0) {
+            if (party_pcs_[static_cast<size_t>(i)].main_status == 1) {
                 attacker = i;
                 break;
             }
@@ -1524,8 +1521,7 @@ void Engine::step_monsters() {
             int best_d = 999;
             for (int i = 0; i < 6; ++i) {
                 if (combat_pcs_[static_cast<size_t>(i)].placed &&
-                    party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
-                    party_pcs_[static_cast<size_t>(i)].cur_health > 0) {
+                    party_pcs_[static_cast<size_t>(i)].main_status == 1) {
                     const int d = std::max(std::abs(combat_pcs_[static_cast<size_t>(i)].x - static_cast<int>(c.x)),
                                            std::abs(combat_pcs_[static_cast<size_t>(i)].y - static_cast<int>(c.y)));
                     if (d < best_d) { best_d = d; tx = combat_pcs_[static_cast<size_t>(i)].x; ty = combat_pcs_[static_cast<size_t>(i)].y; tgt_pc = i; }
@@ -1542,8 +1538,7 @@ void Engine::step_monsters() {
             if (tgt_pc >= 0) return tgt_pc;
             std::vector<int> alive;
             for (int i = 0; i < 6; ++i) {
-                if (party_pcs_[static_cast<size_t>(i)].main_status == 1 &&
-                    party_pcs_[static_cast<size_t>(i)].cur_health > 0) alive.push_back(i);
+                if (party_pcs_[static_cast<size_t>(i)].main_status == 1) alive.push_back(i);
             }
             return alive.empty() ? -1 : alive[rng_() % alive.size()];
         };
@@ -1579,10 +1574,10 @@ void Engine::step_monsters() {
             const int vi = pick_victim();
             if (vi >= 0) {
                 auto& victim = party_pcs_[static_cast<size_t>(vi)];
-                int dmg = std::max(3, static_cast<int>(breath) * 2 + static_cast<int>(rng_() % 10) - pc_armor_defense(victim) / 5);
-                if (victim.status[5] > 0) dmg = std::max(1, dmg / 2);
-                if (victim.status[4] > 0) dmg = 0;
-                victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+                // Fire damage through FUN_10b0_9676 (kind 1 + 30: no "takes"
+                // line); it applies status 4/5 and the fire-resisting items.
+                const int raw = std::max(3, static_cast<int>(breath) * 2 + static_cast<int>(rng_() % 10));
+                const int dmg = damage_pc_dealt(vi, raw, 31);
                 spawn_projectile(c.x, c.y, tx, ty, 2, 13, 180);
                 for (int bdx = -1; bdx <= 1; ++bdx)
                     for (int bdy = -1; bdy <= 1; ++bdy)
@@ -1600,11 +1595,13 @@ void Engine::step_monsters() {
             const int vi = pick_victim();
             if (vi < 0) continue;
             auto& victim = party_pcs_[static_cast<size_t>(vi)];
-            const int def = pc_armor_defense(victim);
             const int raw = roll_monster_damage(c.species);
-            int dmg = std::max(1, raw - def / 4);
-            if (victim.status[4] > 0) dmg = 0;
-            victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+            // FUN_1018_60ff (1018:638b..63e2): kind 0, 6 for undead (m_type 7),
+            // 7 for demons (m_type 8), + 30 (no "takes" line); FUN_10b0_9676
+            // applies armour, status 4 and the rest.
+            const uint8_t mt = monster_m_type(c.species);
+            const int kind = mt == 7 ? 6 : (mt == 8 ? 7 : 0);
+            const int dmg = damage_pc_dealt(vi, raw, kind + 30);
             if (sfx_enabled_) assets_.play_sound(kSfxHit);
             hit_flash_ms_ = now_ms_ + 150;
             spawn_floating_text(tx, ty, dmg == 0 ? "INVULN!" : ("-" + std::to_string(dmg)), {255, 55, 55, 255});
@@ -1636,10 +1633,10 @@ void Engine::step_monsters() {
             }
             const int power = can_cast ? (5 + tables_.monst_mu[c.species] * 2 + tables_.monst_cl[c.species] * 2)
                                        : (4 + tables_.monster_lvl(c.species));
-            int dmg = std::max(1, power + static_cast<int>(rng_() % 7) - pc_armor_defense(victim) / 5);
-            if (can_cast && victim.status[5] > 0) dmg = std::max(1, dmg / 2);
-            if (victim.status[4] > 0) dmg = 0;
-            victim.cur_health = static_cast<int16_t>(std::max(0, victim.cur_health - dmg));
+            // FUN_1018_6e1a: a monster's bolt is fire (1018:73ee, kind 1), a
+            // missile a weapon hit (1018:76d2, kind 0); + 30: no "takes" line.
+            const int raw = std::max(1, power + static_cast<int>(rng_() % 7));
+            const int dmg = damage_pc_dealt(vi, raw, (can_cast ? 1 : 0) + 30);
             hit_flash_ms_ = now_ms_ + 150;
             spawn_floating_text(tx, ty, dmg == 0 ? "INVULN!" : ("-" + std::to_string(dmg)), {255, 70, 55, 255});
             spawn_projectile(c.x, c.y, tx, ty, can_cast ? 2 : 3, can_cast ? 13 : -1, 180);

@@ -451,7 +451,7 @@ void Engine::render_spellbook_panel() {
         auto& sp = spells_.shown_spells[idx];
         sp.hit_rect = {22, y, 266, 30};
         const bool has_skill = (caster_skill >= sp.min_skill) || noclip_;
-        const bool can_cast = has_skill && (pc.cur_sp >= sp.sp_cost) && (pc.cur_health > 0);
+        const bool can_cast = has_skill && (pc.cur_sp >= sp.sp_cost) && (pc.main_status == 1);
         SDL_SetRenderDrawColor(renderer_, can_cast ? 218 : 200, can_cast ? 205 : 195, can_cast ? 170 : 180, 255);
         SDL_RenderFillRect(renderer_, &sp.hit_rect);
         SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
@@ -1130,7 +1130,7 @@ void Engine::render_stat_panel() {
         }
         assets_.draw_text(renderer_, assets_.font_tiny(),
                           std::to_string(i + 1) + ". " + pc.name, kStatX + 6, row_y, i == selected_pc_ ? blue : black);
-        if (pc.cur_health > 0) {
+        if (pc.main_status == 1) {
             int bx = kStatX + 128;
             if (pc.status[1] > 0 || bless_turns_ > 0) {
                 assets_.draw_text(renderer_, assets_.font_tiny(), "B", bx, row_y, {175, 125, 0, 255});
@@ -1357,7 +1357,7 @@ void Engine::render_world() {
         for (int i = 0; i < 6; ++i) {
             const auto& cpc = combat_pcs_[static_cast<size_t>(i)];
             const auto& pc = party_pcs_[static_cast<size_t>(i)];
-            if (!cpc.placed || pc.main_status != 1 || pc.cur_health <= 0) continue;
+            if (!cpc.placed || pc.main_status != 1) continue;
             const int vx = cpc.x - cx + 4, vy = cpc.y - cy + 4;
             if (vx < 0 || vx >= kViewTiles || vy < 0 || vy >= kViewTiles) continue;
             const int dx = kViewX + vx * Assets::kTileW, dy = kViewY + vy * Assets::kTileH;
