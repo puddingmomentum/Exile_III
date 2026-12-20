@@ -770,6 +770,7 @@ void Engine::town_monster_moves() {
 // Last: tick_monster_statuses.
 void Engine::step_monsters() {
     if (mode_ != GameMode::Town) return;
+    in_monster_turn_ = true;
     for (auto& c : active_creatures_) {
         if (!c.active || c.species == 0) continue;
         init_monster_sp(c);
@@ -838,6 +839,11 @@ void Engine::step_monsters() {
         });
         if (doomed) continue;
         stuck_moves_ = 0;
+        // 1018:4d3f: which PCs stand next to it before it acts.
+        std::array<bool, 6> beside{};
+        for (int i = 0; i < 6; ++i)
+            beside[static_cast<size_t>(i)] = combat_mode_ && pc_targetable(i) &&
+                                             monster_next_to(active_creatures_[ci], pc_spot(i).first, pc_spot(i).second);
         while (ap[ci] > 0 && active_creatures_[ci].active) {
             auto spend = [&](int n) { ap[ci] = std::max(0, ap[ci] - n); };
             int t;
@@ -957,6 +963,17 @@ void Engine::step_monsters() {
                 spend(1);
                 ++stuck_moves_;
             }
+            // 1018:582d: in combat a PC it has stepped away from (not hidden,
+            // status 8) gets a free attack (FUN_1018_0edd), once.
+            if (combat_mode_ && odd(active_creatures_[ci].attitude)) {
+                for (int i = 0; i < 6 && active_creatures_[ci].active; ++i) {
+                    if (!beside[static_cast<size_t>(i)] || !pc_targetable(i)) continue;
+                    if (monster_next_to(active_creatures_[ci], pc_spot(i).first, pc_spot(i).second)) continue;
+                    if (party_pcs_[static_cast<size_t>(i)].status[8] != 0) continue;
+                    beside[static_cast<size_t>(i)] = false;
+                    pc_melee(i, ci);
+                }
+            }
             if (t != kNone && active_creatures_[ci].active) {
                 const auto& cm = active_creatures_[ci];
                 const auto s2 = target_spot(t);
@@ -967,6 +984,7 @@ void Engine::step_monsters() {
         }
     }
     tick_monster_statuses();
+    in_monster_turn_ = false;
     check_party_wipe();
 }
 

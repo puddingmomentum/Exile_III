@@ -435,6 +435,9 @@ public:
         return active_creatures_.size() - 1;
     }
     void test_step_monsters() { step_monsters(); }
+    void test_pc_melee(int pc, size_t mi) { pc_melee(pc, mi); }
+    int test_slay_bonus(int ability, size_t mi) { return weapon_slay_bonus(ability, active_creatures_[mi]); }
+    bool test_monster_take_damage(size_t mi, int who, int dmg, int spec, int type) { return monster_take_damage(mi, who, dmg, spec, type); }
     void test_monster_affect(size_t i, int what, int amount) { monster_affect(active_creatures_[i], what, amount); }
     bool test_monster_toward(size_t i, int x, int y) { return monster_toward(i, x, y); }
     bool test_monster_can_enter(size_t i, int x, int y) const { return monster_can_enter(i, x, y); }
@@ -815,6 +818,12 @@ private:
     void monster_melee_monster(size_t ai, size_t ti);           // FUN_1018_67f7
     void monster_after_action(size_t ci);                       // FUN_1018_5a9c
     void town_monster_moves();                                  // FUN_1090_0b24
+    // PC melee (engine_pc_melee.cpp).
+    void monster_dies(TownCreature& m, int who);                // FUN_10d0_4b13 + FUN_10c0_5051
+    bool monster_take_damage(size_t mi, int who, int dmg, int spec, int type); // FUN_10c0_4af4
+    int weapon_slay_bonus(int ability, TownCreature& m);        // FUN_1018_1915
+    void pc_melee(int pc, size_t mi);                           // FUN_1018_0edd
+    void mark_poisoned_weapon(PcRecord& pc);
     int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
     std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c
     void monster_spell_damage(TownCreature& m, int dmg, int type); // FUN_10c0_4af4 (approximation)
@@ -942,6 +951,7 @@ private:
     std::array<PcRecord, 6> party_pcs_{};
     uint32_t party_age_ = 0;
     int stuck_moves_ = 0; // DS 0x48d0: idle tries of the creature acting
+    bool in_monster_turn_ = false; // DS 0x3d58
     uint32_t party_gold_ = 0;
     uint32_t party_food_ = 0;
     int light_level_ = 0;

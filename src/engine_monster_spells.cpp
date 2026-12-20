@@ -90,28 +90,12 @@ std::pair<int, int> Engine::monster_area_target(const TownCreature& c, int& best
     return at;
 }
 
-// FUN_10c0_4af4 against a creature, approximated: fire (1), cold (5) and
-// magic (3) are halved by a resistance of 1 and stopped by 2 (Data39
-// 0x1388 / 0x1450 / 0x12c0); a creature brought to 0 dies with no experience.
+// FUN_10c0_4af4 against a creature with nobody to credit (who 7):
+// monster_take_damage.
 void Engine::monster_spell_damage(TownCreature& m, int dmg, int type) {
     if (!m.active || m.species == 0 || dmg <= 0) return;
-    if (m.species < 200) {
-        uint8_t res = 0;
-        if (type == 1) res = tables_.monst_fire_res[m.species];
-        else if (type == 5) res = tables_.monst_cold_res[m.species];
-        else if (type == 3) res = tables_.monst_magic_res[m.species];
-        if (res >= 2) dmg = 0;
-        else if (res == 1) dmg /= 2;
-    }
-    if (dmg <= 0) return;
-    m.hp -= dmg;
-    spawn_floating_text(m.x, m.y, "-" + std::to_string(dmg), {255, 110, 60, 255});
-    if (m.hp <= 0) {
-        m.active = false;
-        on_monster_killed(m);
-        add_field(m.x, m.y, 3, 0, -1, 0);
-        log("  " + monster_name(m.species) + " dies.");
-    }
+    const int idx = creature_index(&m);
+    if (idx >= 0) monster_take_damage(static_cast<size_t>(idx), 7, dmg, 0, type);
 }
 
 // FUN_1018_9a2b(pattern, centre, code, _, who): fills the 9x9 pattern's lit

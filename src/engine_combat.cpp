@@ -1219,6 +1219,7 @@ void Engine::cast_spell(const SpellDef& sp) {
                     if (sp.id == 55) {
                         m.status[3] = static_cast<int16_t>(std::min<int>(8, m.status[3] + 8));
                         m.status[0] = static_cast<int16_t>(std::min<int>(8, m.status[0] + 4));
+                        mark_poisoned_weapon(m);
                     }
                 }
             }
@@ -1228,6 +1229,7 @@ void Engine::cast_spell(const SpellDef& sp) {
         } else if (sp.id == 14) { // Envenom
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             pc.status[0] = static_cast<int16_t>(std::min<int>(8, pc.status[0] + 4 + skill / 2));
+            mark_poisoned_weapon(pc);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
             log(pc.name + " coats their weapon in deadly venom!");
@@ -1722,7 +1724,7 @@ void Engine::check_party_wipe() {
 
 void Engine::attack_monster(TownCreature& m, bool ranged) {
     stealth_turns_ = 0;
-    if (m.attitude != 1) {
+    if (ranged && m.attitude != 1) {
         trigger_town_hostility("You assaulted a citizen!");
     }
     int attacker = selected_pc_;
@@ -1741,11 +1743,11 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
     }
 
     auto& pc = party_pcs_[static_cast<size_t>(attacker)];
-    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
-    const int target = 8 + tables_.monster_arm(m.species) / 3;
-    const bool missed = (roll < target);
-
     if (ranged) {
+        // Missiles are still the engine's own.
+        const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
+        const int target = 8 + tables_.monster_arm(m.species) / 3;
+        const bool missed = (roll < target);
         if (sfx_enabled_) assets_.play_sound(kSfxBow);
         bool has_bow = false;
         for (const auto& it : pc.items) if (it.equipped && it.variety == 5) has_bow = true;
@@ -1758,24 +1760,22 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
         return;
     }
 
-    if (missed) {
-        if (sfx_enabled_) assets_.play_sound(kSfxMiss);
-        spawn_floating_text(m.x, m.y, "MISS", {200, 200, 210, 255});
-        log(pc.name + " misses " + monster_name(m.species) + ".");
-        return;
-    }
-
-    const int dmg = std::max(1, pc_weapon_damage(pc) + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
-    if (sfx_enabled_) assets_.play_sound(kSfxSword);
-    spawn_burst(m.x, m.y, 13, 140);
-    deal_damage_to_monster(pc, m, dmg, "hits");
-    if (pc.status[0] > 0 && m.active && m.species < 200 && tables_.monst_poison_res[m.species] < 2) {
-        m.poison += pc.status[0];
-        spawn_floating_text(m.x, m.y, "POISON!", {80, 230, 80, 255});
-    }
+    // Melee is the EXE's (FUN_1018_0edd).
+    const int mi = creature_index(&m);
+    if (mi >= 0) pc_melee(attacker, static_cast<size_t>(mi));
     if (encounter_.active && !has_live_hostiles()) {
         end_outdoor_encounter(true);
     }
+}
+
+// The slot of the first equipped weapon (variety 1 or 2) becomes the
+// poisoned blade (PC + 0x6fc), else none (24).
+void Engine::mark_poisoned_weapon(PcRecord& pc) {
+    pc.weap_poisoned = 24;
+    int best = 24;
+    for (const auto& it : pc.items)
+        if (it.equipped && (it.variety == 1 || it.variety == 2) && it.slot_index >= 0 && it.slot_index < best) best = it.slot_index;
+    pc.weap_poisoned = static_cast<int16_t>(best);
 }
 
 void Engine::fire_ranged_at_nearest() {

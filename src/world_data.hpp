@@ -226,6 +226,7 @@ struct PcRecord {
     std::array<int16_t, 15> status{}; // @ 96..125 (1=bless, 2=poison, 3=haste/slow, 11=asleep)
     int16_t which_graphic = 0;
     int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
+    int16_t weap_poisoned = 24; // @ 0x6fc: inventory slot whose blade is poisoned (status 0)
     std::array<uint8_t, 62> mage_spells{};
     std::array<uint8_t, 62> priest_spells{};
     std::array<uint8_t, 16> traits{}; // @ 0x70c..0x71b (15=Frail)

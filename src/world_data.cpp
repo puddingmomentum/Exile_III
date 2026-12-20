@@ -428,6 +428,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         dst.which_graphic = read_le_i16(pc.data() + 0x6fa);
         std::memcpy(dst.traits.data(), pc.data() + 0x70c, dst.traits.size());
         dst.race = read_le_i16(pc.data() + 0x71c);
+        dst.weap_poisoned = read_le_i16(pc.data() + 0x6fc);
 
         dst.items.clear();
         for (size_t k = 0; k < 24; ++k) {
@@ -651,6 +652,7 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         write_le16(pc.data() + 0x6fa, static_cast<uint16_t>(src.which_graphic));
         std::memcpy(pc.data() + 0x70c, src.traits.data(), src.traits.size());
         write_le16(pc.data() + 0x71c, static_cast<uint16_t>(src.race));
+        write_le16(pc.data() + 0x6fc, static_cast<uint16_t>(src.weap_poisoned));
         // Rewrite items[24] and equip[24]
         std::memset(pc.data() + 126, 0, 24 * 63);
         std::memset(pc.data() + 0x666, 0, 24);

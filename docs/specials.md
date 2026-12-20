@@ -419,10 +419,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   through `FUN_1018_9a2b` (`Engine::pattern_effect`): cells are masked when the
   obscurity summed along the line from the centre is exactly 5
   (`FUN_1080_0459` mode 0) and effects land only on cells of obscurity < 5,
-  but the line walk is the engine's own. Creature damage there and in
-  Shockwave is an approximation of `FUN_10c0_4af4` (resistance 1 halves, 2
-  stops; no experience); creature web, curse and sleep go through the EXE's
-  status routines (see the monster turn).
+  but the line walk is the engine's own. Creature damage there, in
+  Shockwave and everywhere else goes through `FUN_10c0_4af4` (see PC melee);
+  creature web, curse and sleep go through the EXE's status routines (see
+  the monster turn).
 * `FUN_10b0_9676` (`Engine::damage_pc`) leaves out the combat parry word
   (DS `0x4972 + 2 × pc`) and the accumulate-only mode (DS `0x3d59`) used while
   a spell's area is drawn.
@@ -692,11 +692,68 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   Not ported: stepping (`FUN_1090_2e2b`) is simplified to no impassable
   terrain, PCs, creatures, force or fire walls, quickfire or blades; the EXE
   weighs fields against level and health, breaks barriers and opens doors.
-  PCs get no free attack when a monster steps away (`FUN_1018_0edd` waits on
-  the PC melee port), and the two PCs the EXE remembers for targeting (DS
-  `0x6ea4` / `0x6ea6`) aren't kept. The engine's own spells still set
+  In combat a PC a hostile creature steps away from (and not hidden, status
+  8) gets one free melee attack (`FUN_1018_0edd`). The free attack a parrying
+  PC (DS `0x4972` > 99) gets when a creature steps next to it isn't ported
+  (there is no parry action), and the two PCs the EXE remembers for
+  targeting (DS `0x6ea4` / `0x6ea6`) aren't kept. The engine's own spells still set
   poison, slow, sleep and fear; each turn these are handed to the EXE
   statuses (fear lowers morale).
+* PC melee is `FUN_1018_0edd` (`Engine::pc_melee`). Nothing happens if the
+  PC is asleep or paralysed. Its weapons are the first two equipped items of
+  variety 1 or 2 in inventory order. With bless b (status 1) and the
+  creature's bless mb, each kept to −8..8:
+
+  | | to hit (lower is better) | damage |
+  |---|---|---|
+  | base | −5 b + 5 mb − 5 × Dex bonus + 5 × awkwardness (`FUN_1090_41c3`) | b − mb + Str bonus (`FUN_10b0_87af`) |
+  | creature asleep or paralysed | − 80 | + 10 |
+  | ability-`0x65` item (word w) | + (w + 1) × 5 | + w |
+  | ability `0x60` / `0x61` | + 1 / + 5 | + 2 / + 3 |
+  | webs of the PC whose turn it is | + (webs / 3) × 5 | |
+
+  A hidden PC (status 8) becomes visible. With no weapon: "%s punches.",
+  `get_ran(1, 0, 100)` + base − 20 against chance[skill 1] for
+  `get_ran(1, 1, 4)` + base. Weapon 1: "%s swings.", skill = item type (byte
+  8) + 2, type 0 counting as edged (3); roll `get_ran(1, 0, 100)` + base − 5
+  − 5 × item bonus (byte 5), + 25 with a second weapon unless ambidextrous
+  (trait 3), − 10 for a Slithzerikai with a pole weapon; damage
+  `get_ran(1, 1, item word)` + base + bonus + 2. It hits if chance[skill] ≥
+  roll: plus the slayer bonus (`FUN_1018_1915`: ability `0x21` 8..13 unless
+  undead, `0x22` / `0x32` 25..35 to undead, `0x23` 5..15 to demons, `0x33`
+  20..31 to m_type 9, `0x80` acid 3, `0x83` 50 to m_type 1, `0x86` 30 to
+  species `0xa6` / `0xa7`), and the damage again ("  You assassinate.") when
+  the PC's level ≥ the creature's − 1, skill 16 ≥ its level / 2 (not ability
+  `0xc`) and chance[max(0, skill 16 − level)] > `get_ran(1, 0, 100)`. Edged
+  weapons hit as type 100 (200 from item word 8), bashing 400, pole 300; other
+  types do no damage. A poisoned blade (status 0, slot at PC `+ 0x6fc`)
+  poisons by status 0 (+ 2 with an ability-`0x31` item) and status 0 drops;
+  ability `0x20` "  Blade drips venom." 1 in 2 (poison 2). A miss: "  %s
+  misses." (sound `0x13` for pole weapons). Weapon 2, while the creature
+  stands, rolls the same without the − 5, + 25 unless ambidextrous, for
+  damage + bonus − 1, with no assassination or poisoned blade (an edged second
+  weapon takes its type from weapon 1's word). Status 0 then drops by 1. A
+  creature with Martyr's Shield (status 10) that lost health "  Shares
+  damage!": that much to the PC (kind 3). It costs 4 action points
+  (`FUN_10b0_a346`).
+
+  Damage to a creature is `FUN_10c0_4af4` (`Engine::monster_take_damage`):
+  kind = type % 100 (less 10 from 10); resistance halves or stops magic (3),
+  fire (1), cold (5) and poison (2); ability `0x1a` turns fire, magic and cold
+  into health ("  Magic absorbed."); fire and cold are halved when
+  `get_ran(1, 0, 20)` ≤ level, magic when `get_ran(1, 0, 24)` ≤ level; ability
+  `0x24` takes a tenth; `get_ran(1, 0, armour × 5 / 4)` is taken off kind 0.
+  A hit takes amount + extra, rouses the creature, splits a living ability-`0xc`
+  creature ("  %s splits!"), kills it below 0 health ("  %s dies.") and
+  otherwise costs morale (1, + 1 over 5, + 1 over 10, + 2 over 20). A PC
+  hurting a creature of even attitude: "Damaged an innocent.", it and the
+  town turn hostile. No damage: "  %s undamaged." in combat.
+
+  Not ported: experience for a kill is still the engine's (level × 6, at least
+  5); the EXE's comes from `FUN_10c0_5051`. PC missiles are still the
+  engine's own. The engine's character creation stores Ambidextrous as trait
+  1, but the EXE reads trait 3 (and trait 1 is toughness in
+  `FUN_10b0_9676`).
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

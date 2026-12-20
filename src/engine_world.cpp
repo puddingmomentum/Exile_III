@@ -1599,7 +1599,7 @@ void Engine::move_player(int dx, int dy) {
             if (auto* m = monster_at_mut(cx, cy)) {
                 if (m->attitude == 1) {
                     attack_monster(*m, false);
-                    if (mode_ == GameMode::Town) consume_ap(3);
+                    if (mode_ == GameMode::Town) consume_ap(4); // FUN_10b0_a346(4)
                 } else {
                     start_talk(*m);
                 }
