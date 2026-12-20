@@ -1125,6 +1125,32 @@ int Engine::count_pcs_with_trait(int trait) const {
 }
 
 // Raises one status of a living PC, capped at 8 as in the EXE.
+// FUN_10b0_933f(pc, amount): poison a living PC. An equipped ability-1 item
+// takes off its word at bytes 2..3 + 1, ability 0x4d and 0x7f items 1 each;
+// trait 13 adds 1 to an amount over 1 and makes 1 into 2 half the time
+// (get_ran(1, 0, 1) == 0). Anything left: status 2 += amount (at most 8),
+// "%s poisoned.", help tip 33.
+void Engine::poison_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    for (const auto& it : pc.items) {
+        if (it.variety != 0 && it.equipped && it.ability == 1) {
+            amount -= static_cast<int16_t>(it.raw[2] | (it.raw[3] << 8)) + 1;
+            break;
+        }
+    }
+    if (has_equipped_ability(pc_idx, 0x4d)) --amount;
+    if (has_equipped_ability(pc_idx, 0x7f)) --amount;
+    if (pc.traits[13] == 1 && amount > 1) ++amount;
+    if (pc.traits[13] == 1 && amount == 1 && get_ran(1, 0, 1) == 0) amount = 2;
+    if (amount <= 0) return;
+    pc.status[2] = static_cast<int16_t>(std::min(8, pc.status[2] + amount));
+    log("  " + pc.name + " poisoned.");
+    if (sfx_enabled_) assets_.play_sound(0x11);
+    show_help_tip(0x21, 0);
+}
+
 // FUN_1070_0681: true if the PC has an equipped item with this ability.
 bool Engine::has_equipped_ability(int pc_idx, int ability) const {
     if (pc_idx < 0 || pc_idx >= 6) return false;

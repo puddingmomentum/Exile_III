@@ -425,9 +425,25 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
 * Monster attacks go through `damage_pc` with the EXE's kinds: melee is kind 0,
   6 for undead (m_type 7, Data39 `0xa28`) or 7 for demons (m_type 8), + 30
   (`FUN_1018_60ff` at 1018:638b); a monster's bolt is fire (kind 1, 1018:73ee),
-  a missile a weapon hit (1018:76d2). Breath is treated as fire. The hit
-  chance, damage dice and special effects of the attacks are still the
-  engine's own (`step_monsters`), not `FUN_1018_60ff` / `FUN_1018_6e1a`.
+  a missile a weapon hit (1018:76d2). Breath is treated as fire. Ranged
+  attacks and breath still roll the engine's own hit and damage
+  (`FUN_1018_6e1a` isn't ported).
+* Monster melee is `FUN_1018_60ff` (`Engine::monster_melee`): a PC with
+  status 8 can't be found (nothing happens; "Can't find target!" unless
+  `get_ran(1, 0, 100) ≤ chance[level / 2]`). Otherwise each of the monster's
+  3 attacks a > 0 (Data39 `0x3e8` / `0x578` / `0x708`, monster record `+ 0xc`
+  .. `+ 0x10`) rolls `get_ran(1, 0, 100) + 5 × PC status 1 + 5 × Dex bonus −
+  15` against `chance[(skill + 4) / 2]` (skill: Data39 `0x320`) and does
+  `get_ran(a / 100 + 1, 1, a % 100) − PC status 1 + 1`; a sleeping or
+  paralysed PC (status 11 / 12) gets −80 on the roll and double damage. A hit
+  that takes health is shared back by Martyr's Shield (status 10), and the
+  first attack poisons by the monster's poison (Data39 `0xe10`,
+  `FUN_10b0_933f`: an equipped ability-1 item takes off its word + 1, abilities
+  `0x4d` and `0x7f` 1 each, trait 13 adds 1). Monster bless/webs and the
+  combat parry word are 0 in the engine; the attack's special effects
+  (monster record `+ 0x1b`: stealing gold, disease, draining, paralysis, ...)
+  aren't ported. Until this port the engine read the attacks 200 bytes too
+  far (Data39 1200/1600/2000), so every monster had another species' attacks.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

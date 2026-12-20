@@ -183,9 +183,9 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     std::memcpy(tables.monst_level.data(), d39.data() + 0x0000, 200);
     for (size_t i = 0; i < 200; ++i) {
         tables.monst_health[i] = read_u16(d39.data() + 0x00c8 + i * 2);
-        tables.monst_a1[i] = read_u16(d39.data() + 1200 + i * 2);
-        tables.monst_a2[i] = read_u16(d39.data() + 1600 + i * 2);
-        tables.monst_a3[i] = read_u16(d39.data() + 2000 + i * 2);
+        tables.monst_a1[i] = read_u16(d39.data() + 0x3e8 + i * 2); // monster record + 0xc
+        tables.monst_a2[i] = read_u16(d39.data() + 0x578 + i * 2); // + 0xe
+        tables.monst_a3[i] = read_u16(d39.data() + 0x708 + i * 2); // + 0x10
     }
     std::memcpy(tables.monst_armor.data(), d39.data() + 0x0258, 200);
     std::memcpy(tables.monst_skill.data(), d39.data() + 0x0320, 200);

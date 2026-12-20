@@ -388,6 +388,14 @@ public:
     bool test_damage_pc(int pc, int amount, int type) { return damage_pc(pc, amount, type); }
     int test_damage_pc_dealt(int pc, int amount, int type) { return damage_pc_dealt(pc, amount, type); }
     uint8_t test_monster_m_type(uint8_t sp) const { return monster_m_type(sp); }
+    void test_monster_melee(uint8_t sp, int pc) {
+        TownCreature c;
+        c.species = sp;
+        c.active = true;
+        c.attitude = 1;
+        c.hp = c.max_hp = 1000;
+        monster_melee(c, pc, 0, 0);
+    }
     size_t test_restore_creatures(int tid) const {
         std::vector<TownCreature> tmp;
         bool hostile = false;
@@ -661,6 +669,7 @@ private:
     int pc_stat_bonus(int pc_idx, int stat) const;              // FUN_10b0_87af
     bool has_equipped_ability(int pc_idx, int ability) const;   // FUN_1070_0681
     void dumbfound_pc(int pc_idx, int amount);                  // FUN_10b0_16e6
+    void poison_pc(int pc_idx, int amount);                     // FUN_10b0_933f
     int party_total_level() const;                              // FUN_1070_3a53
     int party_total_luck() const;                               // FUN_1070_3fdd
     void drop_monster_treasure(int x, int y, int level, int treasure, int mode = 0); // FUN_1070_3afb
@@ -699,6 +708,7 @@ private:
     int active_x() const;
     int active_y() const;
     int roll_monster_damage(uint8_t species);
+    void monster_melee(TownCreature& c, int pc, int tx, int ty); // FUN_1018_60ff
 
     void use_or_equip_item(size_t item_idx);
     void drop_item(size_t item_idx);

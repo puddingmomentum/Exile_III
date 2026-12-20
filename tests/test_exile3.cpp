@@ -986,6 +986,27 @@ int main(int argc, char** argv) {
                 }
                 fresh.shutdown();
                 check(built && records > 50 && matching == records, "FUN_1090_0000 monster records match the EXE's in exile3.sav");
+                {
+                    e3::Engine f2;
+                    bool ok2 = f2.init(fcfg, err);
+                    int checked = 0, same_att = 0;
+                    const auto& tt = f2.test_tables();
+                    for (int sl = 0; sl < 4 && ok2; ++sl) {
+                        for (int m = 0; m < 60; ++m) {
+                            const int r = 0x1416 + sl * 0x1594 + m * 0x5c;
+                            const int sp = f2.test_pbyte(r + 4);
+                            if (f2.test_pword(r) == 0 || sp == 0 || sp >= 200) continue;
+                            ++checked;
+                            same_att += (static_cast<uint16_t>(f2.test_pword(r + 7 + 0x0c)) == tt.monst_a1[static_cast<size_t>(sp)] &&
+                                         static_cast<uint16_t>(f2.test_pword(r + 7 + 0x0e)) == tt.monst_a2[static_cast<size_t>(sp)] &&
+                                         static_cast<uint16_t>(f2.test_pword(r + 7 + 0x10)) == tt.monst_a3[static_cast<size_t>(sp)] &&
+                                         f2.test_pbyte(r + 7 + 0x0b) == tt.monst_skill[static_cast<size_t>(sp)])
+                                            ? 1 : 0;
+                        }
+                    }
+                    f2.shutdown();
+                    check(checked > 50 && same_att == checked, "Monster attacks (Data39 + 0x3e8/0x578/0x708) and skill match the EXE's records in exile3.sav");
+                }
 
                 // Leaving four towns fills slot 3 without touching what follows the slots.
                 eng.test_set_pword(0x7922 + 2 * 5, 7);
@@ -1218,6 +1239,34 @@ int main(int argc, char** argv) {
                 const int invuln = eng.test_damage_pc_dealt(0, 12, 31);
                 p0.status[4] = 0;
                 p0.items.clear();
+                // FUN_1018_60ff hit chance and damage. Species 1 has one attack of 6:
+                // get_ran(1, 1, 6) + 1, doubled against a sleeping PC, which is always hit.
+                {
+                    const int hp0 = p0.cur_health;
+                    p0.status[8] = 1; // can't be found
+                    eng.test_monster_melee(1, 0);
+                    const bool hidden = p0.cur_health == hp0;
+                    p0.status[8] = 0;
+                    bool asleep_hit = true;
+                    for (int k = 0; k < 20; ++k) {
+                        p0.cur_health = 100;
+                        p0.status[11] = 5;
+                        eng.test_monster_melee(1, 0);
+                        const int lost = 100 - p0.cur_health;
+                        asleep_hit = asleep_hit && lost >= 4 && lost <= 14 && p0.status[11] == 4;
+                    }
+                    p0.status[11] = 0;
+                    p0.status[2] = 0;
+                    p0.status[12] = 3; // paralysed: also always hit
+                    p0.cur_health = 100;
+                    eng.test_monster_melee(35, 0); // species 35: attack 12, poison 4
+                    const bool poisoned = p0.cur_health < 100 && p0.status[2] == 4;
+                    p0.status[12] = 0;
+                    p0.status[2] = 0;
+                    p0.cur_health = hp0;
+                    check(hidden && asleep_hit && poisoned,
+                          "Monster melee (FUN_1018_60ff): status 8 hides the PC; sleeping/paralysed PCs are always hit for double; the first hit poisons");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;

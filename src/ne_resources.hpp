@@ -110,9 +110,9 @@ struct GameTables {
     std::array<uint16_t, 200> monst_health{};    // Data39 (seg 39) + 0x00c8
     std::array<uint8_t, 200> monst_armor{};      // Data39 (seg 39) + 0x0258
     std::array<uint8_t, 200> monst_skill{};      // Data39 (seg 39) + 0x0320
-    std::array<uint16_t, 200> monst_a1{};        // Data39 (seg 39) + 1200 (100*dice+sides)
-    std::array<uint16_t, 200> monst_a2{};        // Data39 (seg 39) + 1600
-    std::array<uint16_t, 200> monst_a3{};        // Data39 (seg 39) + 2000
+    std::array<uint16_t, 200> monst_a1{};        // Data39 (seg 39) + 0x3e8: get_ran(a / 100 + 1, 1, a % 100)
+    std::array<uint16_t, 200> monst_a2{};        // Data39 (seg 39) + 0x578
+    std::array<uint16_t, 200> monst_a3{};        // Data39 (seg 39) + 0x708
     std::array<uint8_t, 200> monst_speed{};      // Data39 (seg 39) + 0x0af0
     std::array<uint8_t, 200> monst_mu{};         // Data39 (seg 39) + 0x0bb8
     std::array<uint8_t, 200> monst_cl{};         // Data39 (seg 39) + 0x0c80

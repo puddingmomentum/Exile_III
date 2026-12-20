@@ -375,23 +375,77 @@ void Engine::consume_ap(int cost) {
     }
 }
 
+// The damage of a monster's attacks: attack a (Data39 + 0x3e8 / 0x578 / 0x708)
+// rolls get_ran(a / 100 + 1, 1, a % 100), as in FUN_1018_60ff. Used for the
+// engine's summoned allies; monsters attacking PCs use monster_melee.
 int Engine::roll_monster_damage(uint8_t species) {
     if (species >= 200) return 3;
     int total = 0;
     const uint16_t attacks[3] = {tables_.monst_a1[species], tables_.monst_a2[species], tables_.monst_a3[species]};
     for (uint16_t a : attacks) {
-        if (a >= 100 && (a / 100) <= 12 && (a % 100) >= 2) {
-            const int dice = a / 100;
-            const int sides = a % 100;
-            for (int d = 0; d < dice; ++d) {
-                total += static_cast<int>(rng_() % static_cast<uint32_t>(sides)) + 1;
-            }
-        }
-    }
-    if (total == 0) {
-        total = 2 + tables_.monster_lvl(species) / 2 + static_cast<int>(rng_() % 5);
+        const int v = static_cast<int16_t>(a);
+        if (v > 0 && v % 100 > 0) total += get_ran(v / 100 + 1, 1, v % 100);
     }
     return total;
+}
+
+// FUN_1018_60ff(monster, pc): a hostile monster's melee attacks on a PC.
+// A PC with status 8 can't be found: nothing happens, with "Can't find
+// target!" unless get_ran(1, 0, 100) <= chance[level / 2]. Otherwise each of
+// the monster's 3 attacks a > 0, while the PC is alive:
+//   roll = get_ran(1, 0, 100) - 5 * min(8, monster bless) + 5 * PC status 1
+//          + 5 * Dex bonus (FUN_10b0_87af) - 15 + 5 * (monster webs / 3)
+//   damage = get_ran(a / 100 + 1, 1, a % 100) + min(8, monster bless)
+//          - PC status 1 + 1
+//   a sleeping or paralysed PC (status 11 / 12): roll - 80, damage x 2.
+// It hits if chance[(skill + 4) / 2] >= roll (skill: Data39 + 0x320). A hit is
+// FUN_10b0_9676 kind 0 (6 undead, 7 demon) + 30. If it took health: Martyr's
+// Shield (status 10) shares the damage back ("Shares damage!"), and the first
+// attack poisons by the monster's poison (FUN_10b0_933f). A miss: "Misses.",
+// sound 2. chance[] is Data32 + 0. The engine's monsters have no bless or web
+// statuses, and the combat parry word isn't ported, so those terms are 0. The
+// attack's special effects (monster record + 0x1b: stealing gold, disease,
+// draining, paralysis, ...) aren't ported.
+void Engine::monster_melee(TownCreature& c, int vi, int tx, int ty) {
+    auto& victim = party_pcs_[static_cast<size_t>(vi)];
+    const uint8_t sp = c.species;
+    if (sp >= 200) return;
+    auto chance = [this](int i) { return tables_.skill_chance[static_cast<size_t>(std::clamp(i, 0, 20))]; };
+    if (victim.status[8] > 0) {
+        if (chance(tables_.monst_level[sp] / 2) < get_ran(1, 0, 100)) log("  Can't find target!");
+        return;
+    }
+    const uint8_t mt = monster_m_type(sp);
+    const int kind = mt == 7 ? 6 : (mt == 8 ? 7 : 0);
+    const uint16_t attacks[3] = {tables_.monst_a1[sp], tables_.monst_a2[sp], tables_.monst_a3[sp]};
+    for (int i = 0; i < 3; ++i) {
+        const int a = static_cast<int16_t>(attacks[i]);
+        if (a <= 0) continue;
+        if (victim.main_status != 1 || !c.active) break;
+        int roll = get_ran(1, 0, 100) + 5 * victim.status[1] + 5 * pc_stat_bonus(vi, 1) - 15;
+        int dam = get_ran(a / 100 + 1, 1, a % 100) - victim.status[1] + 1;
+        if (victim.status[11] > 0 || victim.status[12] > 0) {
+            roll -= 80;
+            dam *= 2;
+        }
+        if (chance((tables_.monst_skill[sp] + 4) / 2) < roll) {
+            log("  " + monster_name(sp) + " misses.");
+            if (sfx_enabled_) assets_.play_sound(2);
+            continue;
+        }
+        const int before = victim.cur_health;
+        const bool hurt = damage_pc(vi, dam, kind + 30);
+        const int lost = victim.main_status == 1 ? before - victim.cur_health : 0;
+        hit_flash_ms_ = now_ms_ + 150;
+        spawn_floating_text(tx, ty, lost > 0 ? ("-" + std::to_string(lost)) : "0", {255, 55, 55, 255});
+        log(monster_name(sp) + " hits " + victim.name + " (" + std::to_string(lost) + ")!");
+        if (!hurt || lost <= 0) continue;
+        if (victim.status[10] > 0) {
+            log("  Shares damage!");
+            deal_damage_to_monster(victim, c, lost, "shield reflects");
+        }
+        if (tables_.monst_poison[sp] > 0 && i == 0) poison_pc(vi, tables_.monst_poison[sp]);
+    }
 }
 
 int Engine::pc_weapon_damage(const PcRecord& pc) const {
@@ -1594,25 +1648,7 @@ void Engine::step_monsters() {
         if (!fleeing && dist <= 1) {
             const int vi = pick_victim();
             if (vi < 0) continue;
-            auto& victim = party_pcs_[static_cast<size_t>(vi)];
-            const int raw = roll_monster_damage(c.species);
-            // FUN_1018_60ff (1018:638b..63e2): kind 0, 6 for undead (m_type 7),
-            // 7 for demons (m_type 8), + 30 (no "takes" line); FUN_10b0_9676
-            // applies armour, status 4 and the rest.
-            const uint8_t mt = monster_m_type(c.species);
-            const int kind = mt == 7 ? 6 : (mt == 8 ? 7 : 0);
-            const int dmg = damage_pc_dealt(vi, raw, kind + 30);
-            if (sfx_enabled_) assets_.play_sound(kSfxHit);
-            hit_flash_ms_ = now_ms_ + 150;
-            spawn_floating_text(tx, ty, dmg == 0 ? "INVULN!" : ("-" + std::to_string(dmg)), {255, 55, 55, 255});
-            log(monster_name(c.species) + " hits " + victim.name + " (" + std::to_string(dmg) + ")!");
-            if (victim.status[10] > 0 && raw > 0) { // Martyr's Shield reflects melee damage!
-                deal_damage_to_monster(victim, c, std::max(1, raw / 2), "shield reflects");
-            }
-            if (dmg > 0 && tables_.monst_poison[c.species] > 0 && (rng_() % 3 == 0)) {
-                victim.status[2] = static_cast<int16_t>(std::min<int>(8, victim.status[2] + std::max(1, static_cast<int>(tables_.monst_poison[c.species]) / 2)));
-                log(victim.name + " is poisoned!");
-            }
+            monster_melee(c, vi, tx, ty);
         } else if (!fleeing && dist >= 2 && dist <= 6 && (can_cast || can_shoot) && (rng_() % 2 == 0)) {
             const int vi = pick_victim();
             if (vi < 0) continue;
