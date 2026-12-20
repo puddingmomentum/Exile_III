@@ -91,6 +91,14 @@ struct TownCreature {
     int sp = -1;
     int max_sp = -1;
     std::array<int16_t, 15> status{};
+    // Record + 0x1c / + 0x1e: morale and its maximum (level x 10, plus
+    // (level - 20) x 10 from level 20); -1 until set.
+    int morale = 0;
+    int max_morale = -1;
+    uint8_t act = 1;      // creature + 0: 1 waiting, 2 roused (active == false is the EXE's 0)
+    int target = 6;       // DS 0x6e2c: 0..5 a PC, 6 none, 100 + i creature i
+    uint8_t wander_x = 0; // DS 0x6cb2: where it wanders to (x 0: nowhere)
+    uint8_t wander_y = 0;
     int save_slot = -1; // index 0..59 in current_town_type if loaded from .SAV
     // Creature-start bytes 8 and 9 (record + 0x56/0x57 in a save). Group 200..204
     // starts hidden until a special calls FUN_1090_4053; otherwise, if group or

@@ -571,6 +571,7 @@ void Engine::activate_group(int group, int attitude) {
         c.group = 0;
         c.active = true;
         c.attitude = static_cast<uint8_t>(attitude == 2 ? 2 : (attitude == 0 ? 0 : 1));
+        c.act = 2; // FUN_1090_4053: creature + 0 = 2
     }
 }
 

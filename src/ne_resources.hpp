@@ -127,6 +127,7 @@ struct GameTables {
     std::array<int16_t, 14> breath_dice{};       // Data48 + 0x878: breath get_ran(n + 2, 1, 8)
     std::array<uint8_t, 81> gorgon_pattern{};    // Data32 + 0x7da: 9x9 pattern of ability 32's cloud
     std::array<uint8_t, 81> single_pattern{};    // Data32 + 0x640: 9x9 pattern, centre square only
+    std::array<uint8_t, 81> ring_pattern{};      // Data32 + 0x788: 9x9 pattern, the 8 squares round the centre
     // Monster spells (FUN_1018_7a51 mage, FUN_1018_888e priest), by caster level row 0..6.
     std::array<int16_t, 7 * 18> monster_mage_pick{};    // Data32 + 0x3f6: 18 picks a row
     std::array<int16_t, 7 * 4> monster_mage_special{};  // Data32 + 0x4f2: slowed, outnumbered, many foes, hurt
@@ -140,6 +141,7 @@ struct GameTables {
     std::array<uint8_t, 20> summon_weak{};              // Data48 + 0x775: Weak Summoning
     std::array<uint8_t, 16> summon_normal{};            // Data48 + 0x789: Summoning
     std::array<uint8_t, 16> summon_major{};             // Data48 + 0x799: Major Summoning
+    std::array<int16_t, 21> monster_sleep_chance{};     // Data48 + 0x1dd0: by level / 2, FUN_1090_3a64
     std::vector<std::string> monster_mage_names;        // DS 0x3368 -> Code27 + 0: mage spells 1..27 (index 0 unused)
     std::vector<std::string> monster_priest_names;      // DS 0x33d4 -> Code27 + 279: priest spells 1..26
     std::array<uint8_t, 200> monst_treasure{};   // Data39 (seg 39) + 0x0ed8 (0..4, creature +0x21)

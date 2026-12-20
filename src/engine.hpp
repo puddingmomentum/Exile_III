@@ -420,12 +420,30 @@ public:
         monster_spell_effect(ci, pc, priest, s, t, t);
     }
     size_t test_creature_count() const { return active_creatures_.size(); }
+    size_t test_add_creature(uint8_t sp, int x, int y, uint8_t attitude, uint8_t act) {
+        TownCreature c;
+        c.species = sp;
+        c.attitude = attitude;
+        c.act = act;
+        c.x = static_cast<uint8_t>(x);
+        c.y = static_cast<uint8_t>(y);
+        c.mobile = 1;
+        c.hp = c.max_hp = tables_.monster_max_hp(sp);
+        c.active = true;
+        init_monster_sp(c);
+        active_creatures_.push_back(c);
+        return active_creatures_.size() - 1;
+    }
+    void test_step_monsters() { step_monsters(); }
+    void test_monster_affect(size_t i, int what, int amount) { monster_affect(active_creatures_[i], what, amount); }
+    bool test_monster_toward(size_t i, int x, int y) { return monster_toward(i, x, y); }
+    bool test_monster_can_enter(size_t i, int x, int y) const { return monster_can_enter(i, x, y); }
     void test_truncate_creatures(size_t n) { if (n < active_creatures_.size()) active_creatures_.resize(n); }
     void test_pattern_effect(int which, int x, int y, int code) {
         pattern_effect(which == 0 ? tables_.single_pattern : (which == 1 ? tables_.blast_pattern : tables_.gorgon_pattern), {x, y}, code);
     }
     int test_monster_side_value(int x, int y, int r) const { return monster_side_value(x, y, r); }
-    void test_tick_monster_spell_state() { tick_monster_spell_state(); }
+    void test_tick_monster_statuses() { tick_monster_statuses(); }
     bool test_monster_breathe(uint8_t sp, int pc) {
         TownCreature c;
         c.species = sp;
@@ -768,8 +786,35 @@ private:
     void monster_ranged(TownCreature& c, int pc);               // FUN_1018_6e1a
     void monster_field_hit(int x, int y, int what);             // FUN_1018_d1e1 / d2d2 / d396
     // Monster spells (engine_monster_spells.cpp).
-    void init_monster_sp(TownCreature& c) const;                // FUN_1090_0000 record + 6 / + 8
-    void tick_monster_spell_state();                            // FUN_1018_5d0b (statuses 1, 3, 6, 9; SP)
+    void init_monster_sp(TownCreature& c) const;                // FUN_1090_0000 record + 6 / + 8, + 0x1c
+    // The monsters' turn (engine_monster_ai.cpp).
+    bool pc_targetable(int pc) const;
+    std::pair<int, int> target_spot(int t) const;
+    bool creature_live(int t) const;
+    bool monster_next_to(const TownCreature& m, int x, int y) const;   // FUN_1080_10e4
+    bool monster_sees(const TownCreature& m, int x, int y, bool from_target) const; // FUN_1080_1187 / 12c9
+    std::pair<int, int> nearest_pc_spot(int x, int y) const;    // FUN_1018_9777
+    bool outside_monster_area(int x, int y) const;              // FUN_1080_02e9
+    int pc_awkwardness(int pc);                                 // FUN_1090_41c3
+    void monster_affect(TownCreature& m, int what, int amount); // FUN_1090_36f7 .. 39f6
+    void monster_sleep(TownCreature& m, int mod, int which, int amount); // FUN_1090_3a64
+    void fold_engine_statuses(TownCreature& c);
+    void tick_monster_statuses();                               // FUN_1018_5d0b
+    bool monster_can_enter(size_t ci, int x, int y) const;      // FUN_1080_0fee / FUN_1090_2e2b (simplified)
+    bool monster_step(size_t ci, int dx, int dy);               // FUN_1090_2465
+    bool monster_toward(size_t ci, int tx, int ty);             // FUN_1090_2005
+    bool monster_away(size_t ci, int tx, int ty);               // FUN_1090_2244
+    bool monster_wander(size_t ci);                             // FUN_1090_1d48
+    bool monster_field_escape(size_t ci, std::pair<int, int>& spot); // FUN_1090_107f / 2612
+    int nearest_enemy_creature(size_t ci);                      // FUN_1090_15f5
+    int pick_pc_target(size_t ci);                              // FUN_1090_175d
+    int pick_target(size_t ci);                                 // FUN_1090_11d9
+    int prefer_adjacent_target(size_t ci, int t);               // FUN_1090_1a10
+    int nearest_pc(int x, int y) const;                         // FUN_1090_18da
+    int random_living_pc();                                     // FUN_1090_188e
+    void monster_melee_monster(size_t ai, size_t ti);           // FUN_1018_67f7
+    void monster_after_action(size_t ci);                       // FUN_1018_5a9c
+    void town_monster_moves();                                  // FUN_1090_0b24
     int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
     std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c
     void monster_spell_damage(TownCreature& m, int dmg, int type); // FUN_10c0_4af4 (approximation)
@@ -896,6 +941,7 @@ private:
 
     std::array<PcRecord, 6> party_pcs_{};
     uint32_t party_age_ = 0;
+    int stuck_moves_ = 0; // DS 0x48d0: idle tries of the creature acting
     uint32_t party_gold_ = 0;
     uint32_t party_food_ = 0;
     int light_level_ = 0;

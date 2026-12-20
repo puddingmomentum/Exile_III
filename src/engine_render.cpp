@@ -1319,7 +1319,12 @@ void Engine::render_world() {
                                               kViewY + vy * Assets::kTileH, face_left);
                 }
             }
-            if (c.attitude == 2 || c.poison > 0 || c.slow > 0 || c.asleep > 0 || c.fear > 0) {
+            // The engine's own marks fold into the EXE statuses on the monsters' turn.
+            const bool poisoned = c.poison > 0 || c.status[2] > 0;
+            const bool slowed = c.slow > 0 || c.status[3] < 0;
+            const bool sleeping = c.asleep > 0 || c.status[11] > 0 || c.status[12] > 0;
+            const bool afraid = c.fear > 0 || (c.max_morale >= 0 && c.morale < 0);
+            if (c.attitude == 2 || poisoned || slowed || sleeping || afraid) {
                 const int vx = c.x - cx + 4, vy = c.y - cy + 4;
                 if (vx >= 0 && vx < kViewTiles && vy >= 0 && vy < kViewTiles && is_tile_visible(c.x, c.y)) {
                     int bx = kViewX + vx * Assets::kTileW + 2;
@@ -1330,10 +1335,10 @@ void Engine::render_world() {
                         SDL_RenderFillRect(renderer_, &dot);
                         bx += 7;
                     }
-                    if (c.poison > 0) { assets_.draw_text(renderer_, assets_.font_tiny(), "P", bx, by, {70, 240, 80, 255}); bx += 7; }
-                    if (c.slow > 0) { assets_.draw_text(renderer_, assets_.font_tiny(), "S", bx, by, {90, 210, 255, 255}); bx += 7; }
-                    if (c.asleep > 0) { assets_.draw_text(renderer_, assets_.font_tiny(), "Z", bx, by, {210, 170, 255, 255}); bx += 7; }
-                    if (c.fear > 0) { assets_.draw_text(renderer_, assets_.font_tiny(), "F", bx, by, {255, 225, 70, 255}); }
+                    if (poisoned) { assets_.draw_text(renderer_, assets_.font_tiny(), "P", bx, by, {70, 240, 80, 255}); bx += 7; }
+                    if (slowed) { assets_.draw_text(renderer_, assets_.font_tiny(), "S", bx, by, {90, 210, 255, 255}); bx += 7; }
+                    if (sleeping) { assets_.draw_text(renderer_, assets_.font_tiny(), "Z", bx, by, {210, 170, 255, 255}); bx += 7; }
+                    if (afraid) { assets_.draw_text(renderer_, assets_.font_tiny(), "F", bx, by, {255, 225, 70, 255}); }
                 }
             }
             if (c.hp < c.max_hp && c.max_hp > 0) {
