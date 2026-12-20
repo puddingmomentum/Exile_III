@@ -195,7 +195,7 @@ bool Engine::pc_give_item(int pc_idx, PcItem it, bool verbose) {
         if (verbose) log(pc.name + " cannot carry that much weight!");
         return false;
     }
-    if (it.ability == 129) { // -0x7f: auto-equip cursed item
+    if (it.ability == 129) { // -0x7f: auto-equip cursed item (FUN_1070_01d1)
         it.ability = 14;
         it.cursed = true;
         it.equipped = true;
@@ -204,6 +204,13 @@ bool Engine::pc_give_item(int pc_idx, PcItem it, bool verbose) {
         it.raw[15] = 1;
         it.raw[19] = 20;
         it.weight = 20;
+    } else if (it.ability == 117) { // 'u': burden-reducing item transform (FUN_1070_01d1)
+        it.ability = 0;
+        it.identified = true;
+        it.raw[10] = 0;
+        it.raw[15] = 1;
+        it.raw[19] = 0xec; // -20
+        it.weight = 0xec;
     }
     write_item_flags(it.raw, it);
     pc.items.push_back(std::move(it));

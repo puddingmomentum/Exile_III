@@ -291,6 +291,18 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x30fe, tables.alchemy_skill);
     read_words(0x3120, tables.alchemy_fail);
     read_words(0x3148, tables.alchemy_product);
+    read_words(0x24c8, tables.stat_bonus);
+    if (d48.size() >= 0x089c + 10) {
+        for (size_t i = 0; i < 5; ++i) {
+            tables.slime_craters[i] = {d48[0x089c + i * 2], d48[0x089c + i * 2 + 1]};
+        }
+    }
+    {
+        const auto d32 = read_segment(32);
+        if (d32.size() >= 0x0736 + 81) {
+            std::memcpy(tables.blast_pattern.data(), d32.data() + 0x0736, 81);
+        }
+    }
     tables.alchemy_names.clear();
     {
         const auto c20 = read_segment(20);

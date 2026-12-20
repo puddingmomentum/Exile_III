@@ -50,6 +50,11 @@ int main(int argc, char** argv) {
     check(tables.monst_breath[73] > 0 && tables.monst_breath[74] > 0, "Data39 breath weapon stats valid");
     check(tables.monst_fire_res[73] == 2 && tables.monst_cold_res[74] == 2 && tables.monst_poison_res[61] == 2,
           "Data39 elemental immunities (FireLiz/IceLiz/Ghost) valid");
+    check(tables.stat_bonus[0] == -3 && tables.stat_bonus[4] == 0 && tables.stat_bonus[19] == 5 && tables.stat_bonus[20] == 5,
+          "Data48 + 0x24c8 stat bonus table loaded from EXILE3.EXE");
+    check(tables.blast_pattern[4 * 9 + 4] == 1 && tables.blast_pattern[0] == 0 &&
+              tables.slime_craters[0].first == 13 && tables.slime_craters[0].second == 2,
+          "Data32 + 0x0736 blast pattern and Data48 + 0x089c slime craters loaded from EXILE3.EXE");
 
     std::cout << "[2] WorldData (OUTDOOR.DAT & TOWN.DAT)\n";
     e3::WorldData world;

@@ -184,14 +184,21 @@ void Engine::treasure_impl(int item, int flag_off, uint16_t dialog, int code, st
         };
         if (button == 1) return finish(false);
         if (item > 0 && (code < 300 || code > 999) && static_cast<size_t>(item) < tables_.master_items.size()) {
-            auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-            if (pc.items.size() >= 24) {
+            PcItem it = make_pc_item(item);
+            const std::string nm = it.full_name;
+            int taker = -1;
+            if (pc_give_item(selected_pc_, it, false)) {
+                taker = selected_pc_;
+            } else {
+                for (int i = 0; i < 6; ++i) {
+                    if (i != selected_pc_ && pc_give_item(i, it, false)) { taker = i; break; }
+                }
+            }
+            if (taker < 0) {
                 show_popup(mode_ == GameMode::Town ? town_name(town_id_) : std::string("Exile III"), "You can't carry any more.");
                 return finish(false);
             }
-            PcItem it = make_pc_item(item);
-            log(pc.name + " takes " + it.full_name + ".");
-            pc.items.push_back(std::move(it));
+            log(party_pcs_[static_cast<size_t>(taker)].name + " takes " + nm + ".");
         }
         if (code >= 1000 && code < 2000) party_food_ += static_cast<uint32_t>(code - 1000);
         if (code >= 2000 && code < 3000) party_gold_ += static_cast<uint32_t>(code - 2000);
@@ -522,15 +529,18 @@ TownCreature* Engine::creature_by_start(int idx) {
     return nullptr;
 }
 
-// FUN_10b0_87af: stat bonus table (DS 1178:24c8) for Str(0)/Dex(1)/Int(2)
-// plus trait 9 (+1 Str) and trait 2 (+1 Int).
+// FUN_10b0_87af: stat bonus table loaded from Data48 + 0x24c8 for Str(0)/Dex(1)/Int(2),
+// plus trait 2 (+1 Int), ability-99 item in slots 0..15 (+1 Int), and trait 9 (+1 Str).
 int Engine::pc_stat_bonus(int pc_idx, int stat) const {
     if (pc_idx < 0 || pc_idx >= 6 || stat < 0 || stat > 2) return 0;
     const auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
-    static constexpr int kBonus[21] = {-3, -3, -2, -2, -1, -1, -1, 0, 0, 0, 0,
-                                       0, 1, 1, 1, 2, 2, 3, 3, 4, 4};
-    int b = kBonus[std::clamp<int>(pc.skills[static_cast<size_t>(stat)], 0, 20)];
-    if (stat == 2 && pc.traits[2]) ++b;
+    int b = tables_.stat_bonus[static_cast<size_t>(std::clamp<int>(pc.skills[static_cast<size_t>(stat)], 0, 20))];
+    if (stat == 2) {
+        if (pc.traits[2]) ++b;
+        for (size_t i = 0; i < pc.items.size() && i < 16; ++i) {
+            if (pc.items[i].ability == 99) { ++b; break; }
+        }
+    }
     if (stat == 0 && pc.traits[9]) ++b;
     return b;
 }
@@ -569,37 +579,103 @@ void Engine::rejoin_party() {
     log("You rejoin your party.");
 }
 
-// FUN_1018_99f2(loc, n): area-effect blast centered on `loc` (radius 2).
-// Places fire bursts on passable tiles around `loc` and damages creatures and
-// PCs within the blast radius (radius 2).
+// FUN_1018_99f2(loc, n) -> FUN_1018_9a2b (Code4.c):
+// Uses Data32 + 0x0736 (9x9 explosion pattern) filled with code = n + 0x32 (50 + n).
+// Checks town 46 (24, 41) and town 23 slime craters (Data48 + 0x089c), masks out
+// opaque walls / out-of-LOS tiles, then rolls get_ran(n, 1, 6) fire damage on
+// living PCs and active creatures standing on any lit tile in the pattern.
 void Engine::area_blast(std::pair<int, int> loc, int amount) {
-    const int dim = town_dim();
-    for (int dx = -1; dx <= 1; ++dx) {
-        for (int dy = -1; dy <= 1; ++dy) {
-            const int tx = loc.first + dx, ty = loc.second + dy;
-            if (tx >= 0 && ty >= 0 && tx < dim && ty < dim && !tables_.is_impassable(current_tile(tx, ty))) {
-                add_field(tx, ty, 0, 0, 6, 2);
-                spawn_burst(tx, ty, 13, 250);
+    const int code = amount + 0x32;
+    if (mode_ == GameMode::Town && code >= 0x32 && code <= 0x59) {
+        if (town_id_ == 46 && loc.first == 0x18 && loc.second == 0x29 && pbyte(0x259) == 0) {
+            set_pbyte(0x259, 1);
+            spawn_burst(loc.first, loc.second, 13, 250);
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            return;
+        }
+        if (town_id_ == 23) {
+            for (size_t i = 0; i < tables_.slime_craters.size(); ++i) {
+                if (loc.first == tables_.slime_craters[i].first &&
+                    loc.second == tables_.slime_craters[i].second &&
+                    pbyte(static_cast<int>(0x14c + i)) == 0) {
+                    set_pbyte(static_cast<int>(0x14c + i), 1);
+                    set_town_tile(loc.first, loc.second, 2);
+                    spawn_burst(loc.first, loc.second, 13, 250);
+                    if (sfx_enabled_) assets_.play_sound(kSfxFire);
+                    return;
+                }
             }
         }
     }
+
+    const int dim = town_dim();
+    std::array<uint8_t, 81> grid = tables_.blast_pattern;
+    for (int r = 0; r < 9; ++r) {
+        for (int c = 0; c < 9; ++c) {
+            const size_t idx = static_cast<size_t>(r * 9 + c);
+            if (grid[idx] == 0) continue;
+            const int tx = loc.first + (r - 4);
+            const int ty = loc.second + (c - 4);
+            if (tx < 0 || ty < 0 || tx >= dim || ty >= dim ||
+                tables_.is_impassable(current_tile(tx, ty)) ||
+                !can_see(loc.first, loc.second, tx, ty)) {
+                grid[idx] = 0;
+                continue;
+            }
+            grid[idx] = static_cast<uint8_t>(code);
+            spawn_burst(tx, ty, 13, 250);
+        }
+    }
     if (sfx_enabled_) assets_.play_sound(kSfxFire);
-    const int pdist = std::max(std::abs(active_x() - loc.first), std::abs(active_y() - loc.second));
-    if (pdist <= 2) damage_party(amount, "A blast of energy!");
+
+    auto cell_code = [&](int x, int y) -> uint8_t {
+        const int dr = x - loc.first + 4;
+        const int dc = y - loc.second + 4;
+        if (dr < 0 || dr >= 9 || dc < 0 || dc >= 9) return 0;
+        return grid[static_cast<size_t>(dr * 9 + dc)];
+    };
+
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status != 1) continue;
+        const bool in_c = combat_mode_ && combat_pcs_[static_cast<size_t>(i)].placed;
+        const int px = in_c ? combat_pcs_[static_cast<size_t>(i)].x : town_x_;
+        const int py = in_c ? combat_pcs_[static_cast<size_t>(i)].y : town_y_;
+        const uint8_t b = cell_code(px, py);
+        if (b >= 0x32 && b < 0x50) {
+            damage_pc(i, get_ran(b - 0x32, 1, 6));
+        } else if (b >= 0x5a && b < 0x78) {
+            damage_pc(i, get_ran(b - 0x5a, 1, 6));
+        } else if (b >= 0x82 && b < 0xa0) {
+            damage_pc(i, get_ran(b - 0x82, 1, 6));
+        }
+    }
     for (auto& c : active_creatures_) {
         if (!c.active || c.species == 0) continue;
-        if (std::max(std::abs(c.x - loc.first), std::abs(c.y - loc.second)) <= 2) {
-            c.hp -= amount;
-            if (c.hp <= 0) c.active = false;
+        const uint8_t b = cell_code(c.x, c.y);
+        if (b >= 0x32 && b < 0x50) {
+            int dmg = get_ran(b - 0x32, 1, 6);
+            if (c.species < 200) {
+                const uint8_t res = tables_.monst_fire_res[c.species];
+                if (res >= 2) dmg = 0;
+                else if (res == 1) dmg /= 2;
+            }
+            if (dmg > 0) {
+                c.hp -= dmg;
+                if (c.hp <= 0) { c.active = false; on_monster_killed(c); }
+            }
         }
     }
 }
 
-// FUN_1090_03f3 (town branch): spawn one of the town's wandering groups
-// (header + 0x04) at a wandering location (header + 0x14), respecting the
-// 51-creature cap and town kill limit.
+// FUN_1090_03f3 (town branch, Code19.c:202-238):
+// Respects town 28 (pbyte 0x1a4 <= 6) and town 103 (pbyte 0xc8a == 0) guards,
+// the 51-creature cap, and town kill limit; spawns group `grp` (0..3) from
+// TOWN.DAT header + 0x04 at a wandering loc (header + 0x14), including the
+// EXE's extra copies (grp > 1 && i == 0; grp == 3 && i == 1).
 void Engine::spawn_town_wandering() {
     if (mode_ != GameMode::Town || encounter_.active) return;
+    if (town_id_ == 28 && pbyte(0x1a4) <= 6) return;
+    if (town_id_ == 103 && pbyte(0xc8a) == 0) return;
     const auto* t = world_.town(town_id_);
     if (!t) return;
     int alive = 0;
@@ -607,26 +683,24 @@ void Engine::spawn_town_wandering() {
     if (alive >= 51) return;
     const int kills = pword(0x7922 + town_id_ * 2);
     if (t->max_kills > 0 && kills >= t->max_kills) return;
-    std::vector<int> valid_groups;
-    for (int g = 0; g < 4; ++g) {
-        for (uint8_t sp : t->wandering[static_cast<size_t>(g)]) {
-            if (sp > 0 && sp < 200) { valid_groups.push_back(g); break; }
-        }
-    }
-    if (valid_groups.empty()) return;
-    const int grp = valid_groups[rng_() % valid_groups.size()];
-    auto loc = t->wandering_locs[rng_() % 4];
+
+    const int grp = get_ran(1, 0, 3);
+    bool any = false;
+    for (uint8_t sp : t->wandering[static_cast<size_t>(grp)]) if (sp > 0 && sp < 200) any = true;
+    if (!any) return;
+
+    auto loc = t->wandering_locs[static_cast<size_t>(get_ran(1, 0, 3))];
     if ((loc.first == 0 && loc.second == 0) || loc.first >= t->size || loc.second >= t->size) {
         loc = {static_cast<uint8_t>(std::clamp(town_x_ + 3, 1, t->size - 2)),
                static_cast<uint8_t>(std::clamp(town_y_ + 3, 1, t->size - 2))};
     }
-    for (int i = 0; i < 4; ++i) {
-        const uint8_t sp = t->wandering[static_cast<size_t>(grp)][static_cast<size_t>(i)];
-        if (sp == 0 || sp >= 200) continue;
+
+    auto place_one = [&](uint8_t sp) {
+        if (sp == 0 || sp >= 200 || alive >= 51) return;
         int sx = -1, sy = -1;
         for (int attempt = 0; attempt < 16; ++attempt) {
-            const int cx = std::clamp(static_cast<int>(loc.first) + static_cast<int>(rng_() % 5) - 2, 1, t->size - 2);
-            const int cy = std::clamp(static_cast<int>(loc.second) + static_cast<int>(rng_() % 5) - 2, 1, t->size - 2);
+            const int cx = std::clamp(static_cast<int>(loc.first) + get_ran(1, 0, 4) - 2, 1, t->size - 2);
+            const int cy = std::clamp(static_cast<int>(loc.second) + get_ran(1, 0, 4) - 2, 1, t->size - 2);
             if (!tables_.is_impassable(current_tile(cx, cy)) && monster_at(cx, cy) == nullptr &&
                 !(cx == town_x_ && cy == town_y_)) {
                 sx = cx;
@@ -634,7 +708,7 @@ void Engine::spawn_town_wandering() {
                 break;
             }
         }
-        if (sx < 0) continue;
+        if (sx < 0) return;
         TownCreature nc;
         nc.active = true;
         nc.species = sp;
@@ -645,7 +719,14 @@ void Engine::spawn_town_wandering() {
         nc.hp = nc.max_hp = std::max<int>(4, tables_.monster_max_hp(sp));
         active_creatures_.push_back(nc);
         ++alive;
-        if (alive >= 51) break;
+    };
+
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t sp = t->wandering[static_cast<size_t>(grp)][static_cast<size_t>(i)];
+        if (sp == 0) continue;
+        place_one(sp);
+        if (grp > 1 && i == 0) place_one(t->wandering[static_cast<size_t>(grp)][0]);
+        if (grp == 3 && i == 1) place_one(t->wandering[3][1]);
     }
 }
 

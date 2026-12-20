@@ -676,6 +676,10 @@ void Engine::save_town_creatures_to_slot(int slot, int tid) {
         p[4] = c.species;
         p[5] = c.x;
         p[6] = c.y;
+        p[0x0b] = static_cast<uint8_t>(c.hp & 0xff);
+        p[0x0c] = static_cast<uint8_t>((c.hp >> 8) & 0xff);
+        p[0x0d] = static_cast<uint8_t>(c.max_hp & 0xff);
+        p[0x0e] = static_cast<uint8_t>((c.max_hp >> 8) & 0xff);
         p[0x53] = c.time_flag;
         p[0x54] = c.alt_species;
         p[0x55] = c.facial_pic;
@@ -706,6 +710,10 @@ bool Engine::load_town_creatures_from_slot(int slot, int tid, std::vector<TownCr
         tc.species = p[4];
         tc.x = p[5];
         tc.y = p[6];
+        const int16_t shp = static_cast<int16_t>(p[0x0b] | (p[0x0c] << 8));
+        const int16_t smhp = static_cast<int16_t>(p[0x0d] | (p[0x0e] << 8));
+        if (shp > 0) tc.hp = shp;
+        if (smhp > 0) tc.max_hp = smhp;
         tc.mobile = 1;
         tc.save_slot = static_cast<int>(m);
         tc.start_idx = static_cast<int>(m);
@@ -740,10 +748,27 @@ void Engine::update_outdoor_view_corner() {
     } else if (ly >= 2 * OutdoorSector::kSize - 6 && cy < OutdoorSector::kGridHeight - 2) {
         ++cy;
     }
+    const int old_cx = static_cast<int>(base_out_c_x_);
+    const int old_cy = static_cast<int>(base_out_c_y_);
     base_out_c_x_ = static_cast<uint8_t>(cx);
     base_out_c_y_ = static_cast<uint8_t>(cy);
     party_rec_[0x12e2] = base_out_c_x_;
     party_rec_[0x12e3] = base_out_c_y_;
+    const int dcx = cx - old_cx;
+    const int dcy = cy - old_cy;
+    if (dcx != 0 || dcy != 0) {
+        std::array<uint8_t, 96 * 96> shifted{};
+        for (int rx = 0; rx < 96; ++rx) {
+            const int nrx = rx - dcx * OutdoorSector::kSize;
+            if (nrx < 0 || nrx >= 96) continue;
+            for (int ry = 0; ry < 96; ++ry) {
+                const int nry = ry - dcy * OutdoorSector::kSize;
+                if (nry < 0 || nry >= 96) continue;
+                shifted[static_cast<size_t>(nrx * 96 + nry)] = out_explored_[static_cast<size_t>(rx * 96 + ry)];
+            }
+        }
+        out_explored_ = shifted;
+    }
 }
 
 void Engine::check_special_encounter(int x, int y) {

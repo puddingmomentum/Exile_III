@@ -88,6 +88,9 @@ struct GameTables {
     std::array<int16_t, 17> alchemy_skill{};       // + 0x30fe: Alchemy needed (copy at + 0x316a for the dialog)
     std::array<int16_t, 20> alchemy_fail{};        // + 0x3120: failure chance (of 0..100) by skill - needed
     std::array<int16_t, 17> alchemy_product{};     // + 0x3148: master item made
+    std::array<int16_t, 21> stat_bonus{};          // Data48 + 0x24c8: FUN_10b0_87af stat bonus table (0..20)
+    std::array<std::pair<uint8_t, uint8_t>, 5> slime_craters{}; // Data48 + 0x089c: town 23 blast targets
+    std::array<uint8_t, 81> blast_pattern{};       // Data32 + 0x0736: 9x9 explosion pattern for FUN_1018_99f2
     uint16_t item_loc_word = 0;                  // + 0x194e: bytes 21..22 of a converted master item (FUN_1068_0886)
     std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0
     std::array<uint8_t, 256> terrain_blocked{};  // Data48 (seg 48) + 0x1c7e
