@@ -119,6 +119,8 @@ struct Town {
     int16_t chop_time = 0;  // header + 0: the town is "chopped" once FUN_10d0_54b8(chop_time, chop_key) holds (0 = never)
     int16_t chop_key = 0;   // header + 2
     int16_t max_kills = 0;  // header + 0x34e: kills that empty the town (DS 1160:0352)
+    std::array<std::array<uint8_t, 4>, 4> wandering{};          // @ 0x04 in TOWN.DAT header
+    std::array<std::pair<uint8_t, uint8_t>, 4> wandering_locs{};// @ 0x14 in TOWN.DAT header
     std::array<std::pair<uint8_t, uint8_t>, 40> special_locs{}; // @ 0x1c in TOWN.DAT header
     std::array<uint8_t, 40> special_ids{};                      // @ 0x6c in TOWN.DAT header
     std::array<std::pair<uint8_t, uint8_t>, 12> sign_locs{};    // @ 0x94 in TOWN.DAT header
@@ -163,6 +165,7 @@ struct PcItem {
     uint8_t charges = 0;
     uint8_t graphic_num = 0;
     uint8_t ability = 0;
+    uint8_t weight = 0;
     uint16_t value = 0;
     uint8_t x = 0; // town ground coord
     uint8_t y = 0;
@@ -207,7 +210,7 @@ struct PcRecord {
     int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
     std::array<uint8_t, 62> mage_spells{};
     std::array<uint8_t, 62> priest_spells{};
-    std::array<uint8_t, 15> traits{}; // @ 0x70c..0x71a
+    std::array<uint8_t, 16> traits{}; // @ 0x70c..0x71b (15=Frail)
     std::vector<PcItem> items;
 };
 

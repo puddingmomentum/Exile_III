@@ -358,6 +358,30 @@ public:
     std::string test_shop_name(size_t i) const { return i < shop_.stock.size() ? shop_.stock[i].full_name : std::string(); }
     uint32_t test_shop_price(size_t i) const { return shop_buy_price(i); }
     void test_buy(size_t i) { buy_shop_item(i); }
+    static int test_item_weight(const PcItem& it) { return item_weight(it); }
+    int test_pc_max_weight(int pc_idx) const { return pc_max_weight(pc_idx); }
+    int test_pc_carry_weight(int pc_idx) const { return pc_carry_weight(pc_idx); }
+    bool test_pc_give_item(int pc_idx, const PcItem& it) { return pc_give_item(pc_idx, it, false); }
+    int test_pc_stat_bonus(int pc_idx, int stat) const { return pc_stat_bonus(pc_idx, stat); }
+    void test_split_party(int x, int y, int solo) { split_party(x, y, solo); }
+    void test_rejoin_party() { rejoin_party(); }
+    void test_spawn_town_wandering() { spawn_town_wandering(); }
+    size_t test_active_creature_count() const {
+        size_t n = 0;
+        for (const auto& c : active_creatures_) if (c.active && c.species != 0) ++n;
+        return n;
+    }
+    void test_remember_town() { remember_current_town(); }
+    size_t test_load_slot_creatures(int slot, int tid) const {
+        std::vector<TownCreature> tmp;
+        return load_town_creatures_from_slot(slot, tid, tmp) ? tmp.size() : 0;
+    }
+    std::pair<int, int> test_outdoor_view_corner() const { return {base_out_c_x_, base_out_c_y_}; }
+    void test_update_outdoor_view() { update_outdoor_view_corner(); }
+    void test_set_pc_trait(int pc_idx, int trait, uint8_t val) {
+        if (pc_idx >= 0 && pc_idx < 6 && trait >= 0 && trait < 16)
+            party_pcs_[static_cast<size_t>(pc_idx)].traits[static_cast<size_t>(trait)] = val;
+    }
     uint32_t test_food() const { return party_food_; }
     size_t test_spell_shop_size() const { return spell_shop_.active ? spell_shop_.offers.size() : 0; }
     std::string test_spell_shop_name(size_t i) const { return i < spell_shop_.offers.size() ? spell_shop_.offers[i].name : std::string(); }
@@ -485,6 +509,10 @@ private:
     void buy_shop_item(size_t idx);
     void sell_pc_item(size_t idx);
     PcItem make_pc_item(int id) const;                          // FUN_1068_0045
+    static int item_weight(const PcItem& it);                   // FUN_1070_094b
+    int pc_max_weight(int pc_idx) const;                        // FUN_1070_082e
+    int pc_carry_weight(int pc_idx) const;                      // FUN_1070_08aa
+    bool pc_give_item(int pc_idx, PcItem it, bool verbose = true); // FUN_1070_01d1
 
     void toggle_combat_mode();
     void consume_ap(int cost);
@@ -576,6 +604,13 @@ private:
     void begin_fight(const OutdoorWanderingGroup& g, int group_idx, const std::string& title);
     std::pair<int, int> outdoor_view_corner() const;
     void move_in_outdoor_view(int x, int y);                    // FUN_10c0_4652
+    void update_outdoor_view_corner();                          // shift 96x96 view (party + 0x12e2)
+    void save_town_creatures_to_slot(int slot, int tid);
+    bool load_town_creatures_from_slot(int slot, int tid, std::vector<TownCreature>& out) const;
+    void split_party(int x, int y, int solo_pc);                // FUN_10e0_0806
+    void rejoin_party();                                        // FUN_10e0_0907
+    void spawn_town_wandering();                                // FUN_1090_03f3 (town branch)
+    int pc_stat_bonus(int pc_idx, int stat) const;              // FUN_10b0_87af
     uint8_t outdoor_view_tile(int x, int y) const;              // party + 0x5e1b[96][96]
     void set_outdoor_view_tile(int x, int y, uint8_t t);        // FUN_1080_1b76 outdoors
     int count_pcs_with_trait(int trait) const;                  // FUN_10b0_a395 (5) / FUN_10b0_a3e3 (6)

@@ -257,15 +257,15 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
             return total;
         };
 
-        // Disarm: Disarm Traps + Luck / 2 + 3 - level / 10 (+2 with an ability-61 item),
-        // clamped to 0..20, against this table and a d100 roll.
+        // Disarm: Disarm Traps + Luck / 2 + Dex bonus (FUN_10b0_87af) + 3 - level / 10
+        // (+2 with an ability-61 item), clamped to 0..20, against this table and a d100 roll.
         static constexpr int kDisarm[21] = {5, 30, 35, 42, 48, 55, 63, 69, 75, 77, 78,
                                             80, 82, 84, 86, 88, 90, 92, 94, 96, 98};
         int bonus = 0;
         for (const auto& it : pc.items) {
             if (it.ability == 61) bonus = 2;
         }
-        const int skill = std::clamp(pc.skills[14] + pc.skills[18] / 2 + 3 - lvl / 10 + bonus * 2, 0, 20);
+        const int skill = std::clamp(pc.skills[14] + pc.skills[18] / 2 + pc_stat_bonus(who, 1) + 3 - lvl / 10 + bonus * 2, 0, 20);
         int d100 = static_cast<int>(rng_() % 101);
         if (pc.traits[4] == 0) d100 -= 6;
         if (t == 8 || t == 11) d100 += 10;
@@ -303,11 +303,9 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
         case 9: // big explosion: 15d8 to everyone
             damage_party(roll(15, 8), "A huge explosion!");
             break;
-        case 10: // disease cloud (FUN_10b0_16e6 on every PC)
-            for (auto& p : party_pcs_) {
-                if (p.main_status == 1) p.status[7] = static_cast<int16_t>(p.status[7] + 3);
-            }
-            log("A cloud of disease bursts out!");
+        case 10: // dumbfounding cloud (FUN_10b0_16e6 on every PC -> status 9)
+            for (int i = 0; i < 6; ++i) pc_add_status(i, 9, 3);
+            log("A cloud of dumbfounding gas bursts out!");
             break;
         default:
             break;
@@ -524,11 +522,131 @@ TownCreature* Engine::creature_by_start(int idx) {
     return nullptr;
 }
 
-// FUN_1018_99f2(loc, n) runs the EXE's area-effect routine at loc. It isn't
-// decoded yet; a blast of n damage on the party stands in.
+// FUN_10b0_87af: stat bonus table (DS 1178:24c8) for Str(0)/Dex(1)/Int(2)
+// plus trait 9 (+1 Str) and trait 2 (+1 Int).
+int Engine::pc_stat_bonus(int pc_idx, int stat) const {
+    if (pc_idx < 0 || pc_idx >= 6 || stat < 0 || stat > 2) return 0;
+    const auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    static constexpr int kBonus[21] = {-3, -3, -2, -2, -1, -1, -1, 0, 0, 0, 0,
+                                       0, 1, 1, 1, 2, 2, 3, 3, 4, 4};
+    int b = kBonus[std::clamp<int>(pc.skills[static_cast<size_t>(stat)], 0, 20)];
+    if (stat == 2 && pc.traits[2]) ++b;
+    if (stat == 0 && pc.traits[9]) ++b;
+    return b;
+}
+
+// FUN_10e0_0806: split the party so one PC goes on alone to (x, y).
+// Non-selected PCs get main_status += 10 until rejoin_party() restores them.
+void Engine::split_party(int x, int y, int solo_pc) {
+    if (solo_pc < 0 || solo_pc >= 6 || party_pcs_[static_cast<size_t>(solo_pc)].main_status != 1) {
+        solo_pc = selected_pc_;
+    }
+    set_pbyte(0xc64, 1);
+    set_pbyte(0xc65, static_cast<uint8_t>(town_x_));
+    set_pbyte(0xc66, static_cast<uint8_t>(town_y_));
+    set_pbyte(0xc67, static_cast<uint8_t>(solo_pc));
+    for (int i = 0; i < 6; ++i) {
+        if (i != solo_pc) {
+            party_pcs_[static_cast<size_t>(i)].main_status =
+                static_cast<int16_t>(party_pcs_[static_cast<size_t>(i)].main_status + 10);
+        }
+    }
+    selected_pc_ = solo_pc;
+    move_party_in_town(x, y);
+    log(party_pcs_[static_cast<size_t>(solo_pc)].name + " goes on alone.");
+}
+
+// FUN_10e0_0907: rejoin the split party at its saved point (party + 0xc65/0xc66).
+void Engine::rejoin_party() {
+    set_pbyte(0xc64, 0);
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status >= 10) {
+            party_pcs_[static_cast<size_t>(i)].main_status =
+                static_cast<int16_t>(party_pcs_[static_cast<size_t>(i)].main_status - 10);
+        }
+    }
+    move_party_in_town(pbyte(0xc65), pbyte(0xc66));
+    log("You rejoin your party.");
+}
+
+// FUN_1018_99f2(loc, n): area-effect blast centered on `loc` (radius 2).
+// Places fire bursts on passable tiles around `loc` and damages creatures and
+// PCs within the blast radius (radius 2).
 void Engine::area_blast(std::pair<int, int> loc, int amount) {
-    spawn_burst(loc.first, loc.second, 13, 250);
-    damage_party(amount, "A blast of energy!");
+    const int dim = town_dim();
+    for (int dx = -1; dx <= 1; ++dx) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            const int tx = loc.first + dx, ty = loc.second + dy;
+            if (tx >= 0 && ty >= 0 && tx < dim && ty < dim && !tables_.is_impassable(current_tile(tx, ty))) {
+                add_field(tx, ty, 0, 0, 6, 2);
+                spawn_burst(tx, ty, 13, 250);
+            }
+        }
+    }
+    if (sfx_enabled_) assets_.play_sound(kSfxFire);
+    const int pdist = std::max(std::abs(active_x() - loc.first), std::abs(active_y() - loc.second));
+    if (pdist <= 2) damage_party(amount, "A blast of energy!");
+    for (auto& c : active_creatures_) {
+        if (!c.active || c.species == 0) continue;
+        if (std::max(std::abs(c.x - loc.first), std::abs(c.y - loc.second)) <= 2) {
+            c.hp -= amount;
+            if (c.hp <= 0) c.active = false;
+        }
+    }
+}
+
+// FUN_1090_03f3 (town branch): spawn one of the town's wandering groups
+// (header + 0x04) at a wandering location (header + 0x14), respecting the
+// 51-creature cap and town kill limit.
+void Engine::spawn_town_wandering() {
+    if (mode_ != GameMode::Town || encounter_.active) return;
+    const auto* t = world_.town(town_id_);
+    if (!t) return;
+    int alive = 0;
+    for (const auto& c : active_creatures_) if (c.active && c.species != 0) ++alive;
+    if (alive >= 51) return;
+    const int kills = pword(0x7922 + town_id_ * 2);
+    if (t->max_kills > 0 && kills >= t->max_kills) return;
+    std::vector<int> valid_groups;
+    for (int g = 0; g < 4; ++g) {
+        for (uint8_t sp : t->wandering[static_cast<size_t>(g)]) {
+            if (sp > 0 && sp < 200) { valid_groups.push_back(g); break; }
+        }
+    }
+    if (valid_groups.empty()) return;
+    const int grp = valid_groups[rng_() % valid_groups.size()];
+    auto loc = t->wandering_locs[rng_() % 4];
+    if ((loc.first == 0 && loc.second == 0) || loc.first >= t->size || loc.second >= t->size) {
+        loc = {static_cast<uint8_t>(std::clamp(town_x_ + 3, 1, t->size - 2)),
+               static_cast<uint8_t>(std::clamp(town_y_ + 3, 1, t->size - 2))};
+    }
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t sp = t->wandering[static_cast<size_t>(grp)][static_cast<size_t>(i)];
+        if (sp == 0 || sp >= 200) continue;
+        int sx = -1, sy = -1;
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const int cx = std::clamp(static_cast<int>(loc.first) + static_cast<int>(rng_() % 5) - 2, 1, t->size - 2);
+            const int cy = std::clamp(static_cast<int>(loc.second) + static_cast<int>(rng_() % 5) - 2, 1, t->size - 2);
+            if (!tables_.is_impassable(current_tile(cx, cy)) && monster_at(cx, cy) == nullptr &&
+                !(cx == town_x_ && cy == town_y_)) {
+                sx = cx;
+                sy = cy;
+                break;
+            }
+        }
+        if (sx < 0) continue;
+        TownCreature nc;
+        nc.active = true;
+        nc.species = sp;
+        nc.attitude = 1;
+        nc.mobile = 1;
+        nc.x = static_cast<uint8_t>(sx);
+        nc.y = static_cast<uint8_t>(sy);
+        nc.hp = nc.max_hp = std::max<int>(4, tables_.monster_max_hp(sp));
+        active_creatures_.push_back(nc);
+        ++alive;
+        if (alive >= 51) break;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -580,6 +698,7 @@ void Engine::move_in_outdoor_view(int x, int y) {
     const auto [cx, cy] = outdoor_view_corner();
     out_x_ = cx * OutdoorSector::kSize + x;
     out_y_ = cy * OutdoorSector::kSize + y;
+    update_outdoor_view_corner();
     update_explored();
 }
 
@@ -1985,7 +2104,7 @@ bool Engine::town_special_keep_l1(int sid) {
         if (n < 5) {
             set_pbyte(0x209, static_cast<uint8_t>(n + 1));
             town_text(n + 1 < 2 ? 0x36 : 0x37);
-            // FUN_1090_03f3 x4 summons wandering monsters; not modelled yet.
+            for (int w = 0; w < 4; ++w) spawn_town_wandering();
             move_party_in_town(0xe, 0x20);
         } else {
             if (n == 5) {
@@ -2053,15 +2172,10 @@ bool Engine::town_special_ghikra(int sid) {
         for (int i = 0; i < 6; ++i) damage_pc(i, dmg);
         return true;
     }
-    case 14: // one PC goes on alone (FUN_10e0_0806). The engine can't split the
-             // party, so the whole party goes and the return point is kept.
+    case 14: // one PC goes on alone (FUN_10e0_0806)
         run_exe_dialog(0xd53, [this](int button) {
             if (button == 1) return;
-            set_pbyte(0xc64, 1);
-            set_pbyte(0xc65, static_cast<uint8_t>(town_x_));
-            set_pbyte(0xc66, static_cast<uint8_t>(town_y_));
-            set_pbyte(0xc67, static_cast<uint8_t>(selected_pc_));
-            move_party_in_town(0x28, 0x25);
+            split_party(0x28, 0x25, selected_pc_);
         });
         return true;
     case 15:
@@ -2071,8 +2185,7 @@ bool Engine::town_special_ghikra(int sid) {
         return true;
     case 16: // FUN_10e0_0907: rejoin the party where it was left
         town_text(0x30);
-        set_pbyte(0xc64, 0);
-        move_party_in_town(pbyte(0xc65), pbyte(0xc66));
+        rejoin_party();
         return true;
     case 17:
         if (pbyte(0x225) == 0) town_text(0x25, 0x26);

@@ -209,6 +209,12 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
         t.size = dim;
 
         // Town header fields (big-endian int16s in TOWN.DAT, flipped on load in Code9.c)
+        for (int g = 0; g < 4; ++g) {
+            for (int m = 0; m < 4; ++m) {
+                t.wandering[static_cast<size_t>(g)][static_cast<size_t>(m)] = rec[0x04 + g * 4 + m];
+            }
+            t.wandering_locs[static_cast<size_t>(g)] = {rec[0x14 + g * 2], rec[0x14 + g * 2 + 1]};
+        }
         for (int s = 0; s < 40; ++s) {
             t.special_locs[static_cast<size_t>(s)] = {rec[0x1c + s * 2], rec[0x1c + s * 2 + 1]};
             t.special_ids[static_cast<size_t>(s)] = rec[0x6c + s];
@@ -420,7 +426,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         std::memcpy(dst.priest_spells.data(), pc.data() + 0x67e, 62);
         std::memcpy(dst.mage_spells.data(), pc.data() + 0x6bc, 62);
         dst.which_graphic = read_le_i16(pc.data() + 0x6fa);
-        std::memcpy(dst.traits.data(), pc.data() + 0x70c, 15);
+        std::memcpy(dst.traits.data(), pc.data() + 0x70c, dst.traits.size());
         dst.race = read_le_i16(pc.data() + 0x71c);
 
         dst.items.clear();
@@ -642,7 +648,7 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         std::memcpy(pc.data() + 0x67e, src.priest_spells.data(), 62);
         std::memcpy(pc.data() + 0x6bc, src.mage_spells.data(), 62);
         write_le16(pc.data() + 0x6fa, static_cast<uint16_t>(src.which_graphic));
-        std::memcpy(pc.data() + 0x70c, src.traits.data(), 15);
+        std::memcpy(pc.data() + 0x70c, src.traits.data(), src.traits.size());
         write_le16(pc.data() + 0x71c, static_cast<uint16_t>(src.race));
         // Rewrite items[24] and equip[24]
         std::memset(pc.data() + 126, 0, 24 * 63);
@@ -764,6 +770,7 @@ PcItem decode_item_record(const uint8_t* ip) {
     item.charges = ip[7];
     item.graphic_num = ip[9];
     item.ability = ip[10];
+    item.weight = ip[19];
     item.value = read_le16(ip + 13);
     item.full_name = read_cstr(ip + 23, 25);
     item.short_name = read_cstr(ip + 48, 15);

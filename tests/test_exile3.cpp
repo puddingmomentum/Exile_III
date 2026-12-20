@@ -905,6 +905,65 @@ int main(int argc, char** argv) {
             eng.test_exe_shop(5, 0, 0, 3);
             check(stocked > 25 && identified == 50 && eng.test_shop_size() > 0, "A new party's merchants have generated stock");
         }
+
+        // Phase 1 parity tests: carry weight, creature_save, rolling 96x96 viewport,
+        // party split/rejoin, stat bonus table, and town wandering spawns.
+        {
+            const int base_max = eng.test_pc_max_weight(0);
+            eng.test_set_pc_trait(0, 9, 1);  // Strong Back (+30)
+            eng.test_set_pc_trait(0, 15, 0); // not Frail
+            check(eng.test_pc_max_weight(0) == base_max + 30, "Strong Back trait adds +30 carry weight (FUN_1070_082e)");
+            eng.test_set_pc_trait(0, 15, 1); // Frail (-50)
+            check(eng.test_pc_max_weight(0) == base_max - 20, "Frail trait subtracts 50 carry weight (FUN_1070_082e)");
+            eng.test_set_pc_trait(0, 9, 0);
+            eng.test_set_pc_trait(0, 15, 0);
+
+            e3::PcItem heavy;
+            heavy.variety = 7; // potion (stacked weight = charges * weight)
+            heavy.charges = 20;
+            heavy.weight = 50; // 1000 weight > max carry
+            check(e3::Engine::test_item_weight(heavy) == 1000, "Stacked item weight multiplies charges * weight (FUN_1070_094b)");
+            check(!eng.test_pc_give_item(0, heavy), "pc_give_item refuses item exceeding carry weight (FUN_1070_01d1)");
+
+            // creature_save persistence on town exit
+            eng.test_enter_town(0, 10, 10);
+            eng.test_close_all_popups();
+            const size_t live_krizsan = eng.test_active_creature_count();
+            eng.test_remember_town();
+            const int kslot = eng.town_memory().slot_of(0);
+            check(kslot >= 0 && eng.test_load_slot_creatures(kslot, 0) == live_krizsan && live_krizsan > 0,
+                  "remember_current_town persists live monsters into creature_save[slot] (party + 0x29a6)");
+
+            // Outdoor 96x96 rolling viewport (party + 0x12e2)
+            eng.test_go_outdoors(7 * 48 + 40, 8 * 48 + 40);
+            eng.test_update_outdoor_view();
+            const auto c0 = eng.test_outdoor_view_corner();
+            eng.test_go_outdoors(c0.first * 48 + 3, c0.second * 48 + 3); // within 6 of top-left edge
+            eng.test_update_outdoor_view();
+            const auto c1 = eng.test_outdoor_view_corner();
+            check(c1.first == c0.first - 1 && c1.second == c0.second - 1 &&
+                      *eng.test_party_rec(0x12e2) == c1.first && *eng.test_party_rec(0x12e3) == c1.second,
+                  "Outdoor 96x96 view corner shifts when within 6 tiles of edge (party + 0x12e2)");
+
+            // Party split & rejoin (FUN_10e0_0806 / FUN_10e0_0907)
+            eng.test_enter_town(41, 15, 15);
+            eng.test_close_all_popups();
+            eng.test_split_party(40, 37, 0);
+            check(eng.test_pbyte(0xc64) == 1 && eng.test_pc(0).main_status == 1 && eng.test_pc(1).main_status == 11,
+                  "split_party sets party + 0xc64 and adds +10 to non-solo PCs' main_status");
+            eng.test_rejoin_party();
+            check(eng.test_pbyte(0xc64) == 0 && eng.test_pc(1).main_status == 1,
+                  "rejoin_party clears party + 0xc64 and restores split PCs' main_status");
+
+            // Town wandering spawn (FUN_1090_03f3 town branch)
+            eng.test_set_pword(0x7922 + 44 * 2, 0);
+            eng.test_enter_town(44, 30, 9); // Goblin Lair (wandering table @ header + 0x04)
+            eng.test_close_all_popups();
+            const size_t before_w = eng.test_active_creature_count();
+            eng.test_spawn_town_wandering();
+            check(eng.test_active_creature_count() > before_w,
+                  "spawn_town_wandering spawns hostile creatures from town header + 0x04");
+        }
         eng.shutdown();
     }
 

@@ -142,6 +142,74 @@ PcItem Engine::make_pc_item(int id) const {
     return decode_item_record(rec.data());
 }
 
+// FUN_1070_094b: item weight. Stackables (arrows/bolts/thrown/potions/herbs)
+// multiply byte 19 (weight) by byte 7 (charges).
+int Engine::item_weight(const PcItem& it) {
+    if (it.variety == 0) return 0;
+    const bool stacked = (it.variety == 5 || it.variety == 6 || it.variety == 24 ||
+                          it.variety == 7 || (it.variety == 21 && it.charges > 0));
+    if (stacked) return static_cast<int>(it.charges) * static_cast<int>(it.weight);
+    return static_cast<int>(it.weight);
+}
+
+// FUN_1070_082e: PC maximum carry weight = 100 + min(Str, 20) * 15
+// + 30 (trait 9, Strong Back) - 50 (trait 15, Frail).
+int Engine::pc_max_weight(int pc_idx) const {
+    if (pc_idx < 0 || pc_idx >= 6) return 0;
+    const auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    const int str = std::clamp<int>(pc.skills[0], 0, 20);
+    const int bonus = pc.traits[9] ? 30 : 0;
+    const int pen = pc.traits[15] ? -50 : 0;
+    return 100 + str * 15 + bonus + pen;
+}
+
+// FUN_1070_08aa: PC current carried weight, minus 30 if carrying an ability-117
+// ('u') burden-reducing item, clamped >= 0.
+int Engine::pc_carry_weight(int pc_idx) const {
+    if (pc_idx < 0 || pc_idx >= 6) return 0;
+    const auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    int total = 0;
+    bool has_lightener = false;
+    for (const auto& it : pc.items) {
+        if (it.variety > 0) {
+            total += item_weight(it);
+            if (it.ability == 117) has_lightener = true;
+        }
+    }
+    if (has_lightener) total -= 30;
+    return std::max(0, total);
+}
+
+// FUN_1070_01d1: give an item to a living PC if they have a free slot (< 24)
+// and enough carry weight. Handles auto-equip cursed ability 129 (-0x7f).
+bool Engine::pc_give_item(int pc_idx, PcItem it, bool verbose) {
+    if (pc_idx < 0 || pc_idx >= 6) return false;
+    if (it.variety == 0) return true;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1 || pc.items.size() >= 24) {
+        if (verbose) log(pc.name + "'s pack is full!");
+        return false;
+    }
+    const int free_wt = pc_max_weight(pc_idx) - pc_carry_weight(pc_idx);
+    if (free_wt < item_weight(it)) {
+        if (verbose) log(pc.name + " cannot carry that much weight!");
+        return false;
+    }
+    if (it.ability == 129) { // -0x7f: auto-equip cursed item
+        it.ability = 14;
+        it.cursed = true;
+        it.equipped = true;
+        it.identified = true;
+        it.raw[10] = 14;
+        it.raw[15] = 1;
+        it.raw[19] = 20;
+        it.weight = 20;
+    }
+    write_item_flags(it.raw, it);
+    pc.items.push_back(std::move(it));
+    return true;
+}
+
 void Engine::submit_talk_ask(const std::string& query) {
     std::string q;
     for (char c : query) {
@@ -417,16 +485,11 @@ void Engine::buy_shop_item(size_t idx) {
         log("Bought food (+10, -" + std::to_string(it.value) + "g).");
         return;
     }
-    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    if (pc.items.size() >= 24) {
-        log(pc.name + "'s pack is full!");
-        return;
-    }
-    party_gold_ -= price;
     PcItem bought = it;
     bought.identified = true; // FUN_1020_06d9 sets byte 15 before giving it
     bought.raw[15] = 1;
-    pc.items.push_back(std::move(bought));
+    if (!pc_give_item(selected_pc_, std::move(bought), true)) return;
+    party_gold_ -= price;
     if (sfx_enabled_) assets_.play_sound(1);
     log("Bought " + it.full_name + " (-" + std::to_string(price) + "g).");
     // FUN_1020_06d9: a merchant's item leaves its list (variety 0) and the
