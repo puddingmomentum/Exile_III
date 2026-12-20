@@ -24,14 +24,19 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
 
 ---
 
-## Phase 2 — Shops, Loot & World Economy Parity
+## Phase 2 — Shops, Loot & World Economy Parity ✅ Complete
 *Finish the remaining non-combat world systems.*
 
-1. **Post-combat item drops (`FUN_1070_3afb`)** — hook combat victory into `Engine::random_item` (`FUN_1070_4025`) to drop actual loot instead of gold only.
-2. **Healer shop (Type 3, `Data48 + 0xa7e`)** — port into `Engine::exe_shop` so all shop types (`0–12`) use EXE tables and pricing.
-3. **Summoned-creature tracking** — flag summons so their deaths do not satisfy Type 3 job-board slay contracts (`FUN_10c0_5051`).
-4. **Help tip 54 (`FUN_1008_38d6`)** — show once before the first scripted special.
-- **Exit Gate:** Headless CTests for healer pricing/services, combat item drops, and summon-exclusion on slay jobs.
+1. **Post-combat item drops (`FUN_1070_3afb`)** — Done
+   - Loaded `Data39 + 0x0ed8` (`monst_treasure`) and all 5 `Data48` treasure tables (`0x1a98`, `0x1ad4`, `0x1b10`, `0x1b3a`, `0x1b9e`).
+   - Ported `drop_monster_treasure()` (`FUN_1070_3afb`) on top of `Engine::random_item` (`FUN_1070_4025`), including Luck/level gold scaling, 1-in-1001 jackpot roll, magic/cursed filters, and Item Lore (`skills[13]`) auto-ID.
+2. **Healer shop (Type 3, `Data48 + 0xa7e`)** — Done
+   - Ported `FUN_1020_0ebe` case 3 and `FUN_1020_06d9` case 7 (`700..708`) into `Engine::exe_shop` and `Engine::buy_shop_item` with verbatim EXE service names, `Data48 + 0xa7e` prices, plague markup, per-PC `Tab` switching, and automatic stock rebuild.
+3. **Summoned-creature tracking (`FUN_10c0_5051`)** — Done
+   - Added `TownCreature::summoned` (`creature_data_type + 0x4c`, persisted in `.SAV` & `creature_save`); temporary summons (`1..99`) expire over turns and skip slay jobs, XP, town kill counts, and treasure drops.
+4. **Help tip 54 (`FUN_1008_38d6`)** — Done
+   - Ported `show_help_tip()` (`RT_STRING 3000 + tip`, `party + 0x7d1a + tip`, respects `party + 0x0c7c`) and invoked tip 54 before scripted town and outdoor specials.
+- **Exit Gate:** All Phase 2 headless CTests passing in `tests/test_exile3.cpp`.
 
 ---
 

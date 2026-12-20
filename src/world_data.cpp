@@ -491,6 +491,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 tc.alt_species = raw[mo + 0x54]; // m_start[6]
                 tc.monster_time = read_le_i16(raw.data() + mo + 0x58); // m_start[10..11]
                 tc.start_idx = static_cast<int>(m);
+                tc.summoned = read_le16(raw.data() + mo + 0x4c);
                 tc.kill_flag = raw[mo + 0x57]; // m_start[9]
                 if (tc.species != 0) {
                     out.town_monsters.push_back(tc);

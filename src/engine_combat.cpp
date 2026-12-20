@@ -232,6 +232,7 @@ void Engine::summon_ally(uint8_t species, int count) {
                 ally.y = static_cast<uint8_t>(ny);
                 ally.mobile = 1;
                 ally.hp = ally.max_hp = std::max(12, species < 200 ? static_cast<int>(tables_.monst_health[species]) : 20);
+                ally.summoned = 25; // temporary summon (1..99 in creature_data_type + 0x4c)
                 ally.active = true;
                 active_creatures_.push_back(ally);
                 spawn_burst(nx, ny, 14, 220);
@@ -452,12 +453,16 @@ void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, cons
     if (m.hp <= 0) {
         m.active = false;
         on_monster_killed(m);
-        const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
-        pc.experience = static_cast<int16_t>(pc.experience + xp);
         add_field(m.x, m.y, 3, 0, -1, 0); // blood splatter
         if (sfx_enabled_) assets_.play_sound(kSfxDeath);
-        log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
-        check_level_up(pc);
+        if (m.summoned == 0 || m.summoned >= 100) {
+            const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
+            pc.experience = static_cast<int16_t>(pc.experience + xp);
+            log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
+            check_level_up(pc);
+        } else {
+            log(pc.name + " banishes " + monster_name(m.species) + "!");
+        }
     } else {
         log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
         // Slime splitting trait on hit
@@ -1475,6 +1480,15 @@ void Engine::fire_ranged_at_nearest() {
 void Engine::step_monsters() {
     if (mode_ != GameMode::Town) return;
     const int dim = town_dim();
+
+    for (auto& c : active_creatures_) {
+        if (c.active && c.summoned > 0 && c.summoned < 100) {
+            if (--c.summoned == 0) {
+                c.active = false;
+                log(monster_name(c.species) + " vanishes in a puff of smoke.");
+            }
+        }
+    }
 
     for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
         auto& c = active_creatures_[ci];

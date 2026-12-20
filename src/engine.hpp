@@ -94,7 +94,10 @@ struct ShopState {
     std::vector<uint32_t> prices; // EXE shops: price of each stock entry (else the item's value)
     std::vector<int> food;        // EXE food shops: food each entry adds (0 = an item)
     std::vector<int> recipe;      // EXE alchemy shops: recipe each entry teaches (-1 = none)
+    std::vector<int> healer_code; // EXE healer shops (type 3): service 700..708 (0 = none)
     std::vector<int> merchant_slot; // types 5..9: party record offset of the entry's item (-1 otherwise)
+    int exe_type = -1;            // EXE shop type (3 = healer rebuilds per PC)
+    int exe_level = 0;            // original shop level before plague markup
     std::vector<SDL_Rect> hit_rects;
     int scroll = 0;
 };
@@ -382,6 +385,30 @@ public:
         if (pc_idx >= 0 && pc_idx < 6 && trait >= 0 && trait < 16)
             party_pcs_[static_cast<size_t>(pc_idx)].traits[static_cast<size_t>(trait)] = val;
     }
+    size_t test_town_items_count() const { return town_items_.size(); }
+    void test_drop_treasure(int x, int y, int level, int treasure, int mode) {
+        drop_monster_treasure(x, y, level, treasure, mode);
+    }
+    void test_show_help_tip(int tip1, int tip2 = 0) { show_help_tip(tip1, tip2); }
+    void test_kill_species(uint8_t species, uint16_t summoned) {
+        TownCreature tc;
+        tc.active = false;
+        tc.species = species;
+        tc.summoned = summoned;
+        tc.x = static_cast<uint8_t>(town_x_);
+        tc.y = static_cast<uint8_t>(town_y_);
+        on_monster_killed(tc);
+    }
+    void test_set_pc_hp(int pc_idx, int16_t hp) {
+        if (pc_idx >= 0 && pc_idx < 6) party_pcs_[static_cast<size_t>(pc_idx)].cur_health = hp;
+    }
+    void test_set_pc_status(int pc_idx, int st, int16_t val) {
+        if (pc_idx >= 0 && pc_idx < 6 && st >= 0 && st < 15)
+            party_pcs_[static_cast<size_t>(pc_idx)].status[static_cast<size_t>(st)] = val;
+    }
+    void test_set_pc_main_status(int pc_idx, int16_t val) {
+        if (pc_idx >= 0 && pc_idx < 6) party_pcs_[static_cast<size_t>(pc_idx)].main_status = val;
+    }
     uint32_t test_food() const { return party_food_; }
     size_t test_spell_shop_size() const { return spell_shop_.active ? spell_shop_.offers.size() : 0; }
     std::string test_spell_shop_name(size_t i) const { return i < spell_shop_.offers.size() ? spell_shop_.offers[i].name : std::string(); }
@@ -611,6 +638,10 @@ private:
     void rejoin_party();                                        // FUN_10e0_0907
     void spawn_town_wandering();                                // FUN_1090_03f3 (town branch)
     int pc_stat_bonus(int pc_idx, int stat) const;              // FUN_10b0_87af
+    int party_total_level() const;                              // FUN_1070_3a53
+    int party_total_luck() const;                               // FUN_1070_3fdd
+    void drop_monster_treasure(int x, int y, int level, int treasure, int mode = 0); // FUN_1070_3afb
+    void show_help_tip(int tip1, int tip2 = 0);                 // FUN_1008_38d6
     uint8_t outdoor_view_tile(int x, int y) const;              // party + 0x5e1b[96][96]
     void set_outdoor_view_tile(int x, int y, uint8_t t);        // FUN_1080_1b76 outdoors
     int count_pcs_with_trait(int trait) const;                  // FUN_10b0_a395 (5) / FUN_10b0_a3e3 (6)

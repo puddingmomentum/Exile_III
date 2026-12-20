@@ -63,14 +63,10 @@ void Engine::take_container_item(size_t list_pos) {
         party_food_ += amt;
         log("Took " + std::to_string(amt) + " food.");
     } else {
-        if (pc.items.size() >= 24) {
-            log(pc.name + "'s pack is full!");
-            return;
-        }
         PcItem picked = it;
         picked.equipped = false;
         picked.contained = false;
-        pc.items.push_back(std::move(picked));
+        if (!pc_give_item(selected_pc_, std::move(picked), true)) return;
         log(pc.name + " takes " + nm + ".");
     }
     if (it.property) trigger_town_hostility("You stole private property!");
@@ -680,6 +676,8 @@ void Engine::save_town_creatures_to_slot(int slot, int tid) {
         p[0x0c] = static_cast<uint8_t>((c.hp >> 8) & 0xff);
         p[0x0d] = static_cast<uint8_t>(c.max_hp & 0xff);
         p[0x0e] = static_cast<uint8_t>((c.max_hp >> 8) & 0xff);
+        p[0x4c] = static_cast<uint8_t>(c.summoned & 0xff);
+        p[0x4d] = static_cast<uint8_t>((c.summoned >> 8) & 0xff);
         p[0x53] = c.time_flag;
         p[0x54] = c.alt_species;
         p[0x55] = c.facial_pic;
@@ -717,6 +715,7 @@ bool Engine::load_town_creatures_from_slot(int slot, int tid, std::vector<TownCr
         tc.mobile = 1;
         tc.save_slot = static_cast<int>(m);
         tc.start_idx = static_cast<int>(m);
+        tc.summoned = static_cast<uint16_t>(p[0x4c] | (p[0x4d] << 8));
         tc.time_flag = p[0x53];
         tc.alt_species = p[0x54];
         tc.facial_pic = p[0x55];
@@ -787,6 +786,7 @@ void Engine::check_special_encounter(int x, int y) {
                 spent_specials_.insert(key);
             }
         } else if (r.kind == specials::Kind::Scripted) {
+            show_help_tip(54, 0); // FUN_1008_38d6(0x36, 0, 0) in FUN_10c0_0000
             run_town_special(town_id_, sid);
         }
     } else if (mode_ == GameMode::Outdoors) {
@@ -806,6 +806,7 @@ void Engine::check_special_encounter(int x, int y) {
                 spent_specials_.insert(key);
             }
         } else if (r.kind == specials::Kind::Scripted) {
+            show_help_tip(54, 0); // FUN_1008_38d6(0x36, 0, 0) in FUN_10c0_0c97
             run_outdoor_special(gx, gy, sid);
         }
     }

@@ -310,23 +310,9 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         return;
     }
 
-    if (tp.node_type == 18) { // Temple Healer
-        const uint32_t cost = static_cast<uint32_t>(std::max(25, tp.extra1));
-        if (party_gold_ < cost) {
-            talk_.body = "Healing & resurrection costs " + std::to_string(cost) + " gold.";
-            return;
-        }
-        party_gold_ -= cost;
-        for (auto& pc : party_pcs_) {
-            if (pc.main_status == 1) {
-                pc.cur_health = pc.max_health;
-                pc.cur_sp = pc.max_sp;
-                pc.status.fill(0);
-            }
-        }
-        if (sfx_enabled_) assets_.play_sound(kSfxHeal);
-        talk_.body = tp.response + "\n\n(Party healed, cured & revived! -" + std::to_string(cost) + "g)";
-        log("Healed at temple (-" + std::to_string(cost) + "g).");
+    if (tp.node_type == 18) { // Temple Healer (FUN_1020_2283: shop type 3, level extra1)
+        const std::string title = tp.response.empty() ? (talk_.title + " — Healer") : tp.response.substr(0, 28);
+        exe_shop(3, 0, 0, tp.extra1, title);
         return;
     }
     if (tp.node_type == 19) { // Identifier
@@ -461,6 +447,43 @@ void Engine::buy_shop_item(size_t idx) {
     if (idx >= shop_.stock.size()) return;
     const auto& it = shop_.stock[idx];
     const uint32_t price = shop_buy_price(idx);
+    if (idx < shop_.healer_code.size() && shop_.healer_code[idx] >= 700) { // FUN_1020_06d9 case 7
+        const int code = shop_.healer_code[idx];
+        if (!pay_gold(static_cast<int>(price))) {
+            log("Not enough gold.");
+            return;
+        }
+        auto& pc = party_pcs_[static_cast<size_t>(std::clamp(selected_pc_, 0, 5))];
+        switch (code) {
+        case 700: pc.cur_health = pc.max_health; break;
+        case 701: pc.status[2] = 0; break;
+        case 702: pc.status[7] = 0; break;
+        case 703: pc.status[12] = 0; break;
+        case 704:
+            for (auto& pit : pc.items) {
+                if (pit.equipped && (pit.ability == 14 || pit.ability == 95)) {
+                    pit.ability = 0;
+                    pit.cursed = false;
+                    pit.raw[10] = 0;
+                }
+            }
+            break;
+        case 705:
+        case 706:
+        case 707:
+            pc.main_status = 1;
+            if (pc.cur_health <= 0) pc.cur_health = std::max<int16_t>(1, pc.max_health);
+            break;
+        case 708: pc.status[9] = 0; break;
+        default: break;
+        }
+        if (sfx_enabled_) assets_.play_sound(kSfxHeal);
+        log(pc.name + ": " + it.full_name + " (-" + std::to_string(price) + "g).");
+        const int lvl = shop_.exe_level;
+        const std::string ttl = shop_.title;
+        exe_shop(3, 0, 0, lvl, ttl); // rebuild stock for this PC (FUN_1020_0ebe)
+        return;
+    }
     if (idx < shop_.recipe.size() && shop_.recipe[idx] >= 0) { // FUN_1020_06d9 case 5
         const int r = shop_.recipe[idx];
         if (alchemy_known(r)) {

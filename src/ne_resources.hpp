@@ -88,6 +88,12 @@ struct GameTables {
     std::array<int16_t, 17> alchemy_skill{};       // + 0x30fe: Alchemy needed (copy at + 0x316a for the dialog)
     std::array<int16_t, 20> alchemy_fail{};        // + 0x3120: failure chance (of 0..100) by skill - needed
     std::array<int16_t, 17> alchemy_product{};     // + 0x3148: master item made
+    std::array<int16_t, 9> healer_prices{};        // Data48 + 0x0a7e: healer service base prices (700..708)
+    std::array<int16_t, 30> treasure_item_level{}; // Data48 + 0x1a98: FUN_1070_3afb [5][6] item levels
+    std::array<int16_t, 30> treasure_item_chance{};// Data48 + 0x1ad4: FUN_1070_3afb [5][6] drop chances
+    std::array<int16_t, 21> id_odds{};             // Data48 + 0x1b10: FUN_1070_3afb Item Lore auto-ID %
+    std::array<int16_t, 50> treasure_val_mult{};   // Data48 + 0x1b3a: FUN_1070_3afb [5][10] value mult
+    std::array<int16_t, 50> treasure_val_base{};   // Data48 + 0x1b9e: FUN_1070_3afb [5][10] value base
     std::array<int16_t, 21> stat_bonus{};          // Data48 + 0x24c8: FUN_10b0_87af stat bonus table (0..20)
     std::array<std::pair<uint8_t, uint8_t>, 5> slime_craters{}; // Data48 + 0x089c: town 23 blast targets
     std::array<uint8_t, 81> blast_pattern{};       // Data32 + 0x0736: 9x9 explosion pattern for FUN_1018_99f2
@@ -110,7 +116,8 @@ struct GameTables {
     std::array<uint8_t, 200> monst_cl{};         // Data39 (seg 39) + 0x0c80
     std::array<uint8_t, 200> monst_breath{};     // Data39 (seg 39) + 0x0d48
     std::array<uint8_t, 200> monst_poison{};     // Data39 (seg 39) + 0x0e10
-    std::array<uint8_t, 200> monst_spec_skill{}; // Data39 (seg 39) + 0x0ed8
+    std::array<uint8_t, 200> monst_spec_skill{}; // Data39 (seg 39) + 0x0ed8 (legacy alias)
+    std::array<uint8_t, 200> monst_treasure{};   // Data39 (seg 39) + 0x0ed8 (0..4, creature +0x21)
     std::array<uint8_t, 200> monst_magic_res{};  // Data39 (seg 39) + 0x12c0 (0=none,1=res,2=imm)
     std::array<uint8_t, 200> monst_fire_res{};   // Data39 (seg 39) + 0x1388
     std::array<uint8_t, 200> monst_cold_res{};   // Data39 (seg 39) + 0x1450

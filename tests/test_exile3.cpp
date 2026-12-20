@@ -55,6 +55,12 @@ int main(int argc, char** argv) {
     check(tables.blast_pattern[4 * 9 + 4] == 1 && tables.blast_pattern[0] == 0 &&
               tables.slime_craters[0].first == 13 && tables.slime_craters[0].second == 2,
           "Data32 + 0x0736 blast pattern and Data48 + 0x089c slime craters loaded from EXILE3.EXE");
+    check(tables.healer_prices[0] == 50 && tables.healer_prices[1] == 30 && tables.healer_prices[6] == 1000 &&
+              tables.healer_prices[7] == 3000 && tables.healer_prices[8] == 100,
+          "Data48 + 0x0a7e healer prices loaded from EXILE3.EXE");
+    check(tables.treasure_item_level[4 * 6 + 0] == 4 && tables.treasure_item_chance[3 * 6 + 0] == 100 &&
+              tables.id_odds[0] == 0 && tables.id_odds[20] == 81 && tables.monst_treasure[38] == 1,
+          "Data48 treasure tables (0x1a98..0x1b9e) and Data39 + 0x0ed8 monster treasure loaded");
 
     std::cout << "[2] WorldData (OUTDOOR.DAT & TOWN.DAT)\n";
     e3::WorldData world;
@@ -968,6 +974,76 @@ int main(int argc, char** argv) {
             eng.test_spawn_town_wandering();
             check(eng.test_active_creature_count() > before_w,
                   "spawn_town_wandering spawns hostile creatures from town header + 0x04");
+        }
+
+        // Phase 2 parity tests: post-combat treasure drops (FUN_1070_3afb),
+        // EXE healer shop (type 3, Data48 + 0x0a7e), summoned-creature tracking
+        // (FUN_10c0_5051), and Help Tip 54 (FUN_1008_38d6).
+        {
+            // 1. Post-combat item drops (FUN_1070_3afb)
+            eng.test_seed(42);
+            eng.test_enter_town(44, 30, 9);
+            eng.test_close_all_popups();
+            const size_t items_before = eng.test_town_items_count();
+            eng.test_drop_treasure(30, 9, 8, 4, 1); // treasure class 4, mode 1 (guaranteed drops)
+            check(eng.test_town_items_count() > items_before,
+                  "drop_monster_treasure (FUN_1070_3afb) places gold and random items on the ground");
+
+            // 2. Healer shop (Type 3, Data48 + 0x0a7e, FUN_1020_0ebe / FUN_1020_06d9)
+            eng.test_enter_town(21, 10, 10); // Fort Emergence (no plague markup)
+            eng.test_close_all_popups();
+            eng.test_set_gold(5000);
+            eng.test_set_pc_hp(0, 5);
+            eng.test_set_pc_status(0, 2, 4); // poison
+            eng.test_set_pc_status(0, 9, 3); // dumbfounded
+            eng.test_exe_shop(3, 0, 0, 2);   // level 2 -> mult 10/10 = 1.0x
+            check(eng.test_shop_size() == 3 &&
+                      eng.test_shop_name(0) == "Heal Damage" && eng.test_shop_price(0) == 50 &&
+                      eng.test_shop_name(1) == "Cure Poison" && eng.test_shop_price(1) == 30 &&
+                      eng.test_shop_name(2) == "Cure Dumbfounding" && eng.test_shop_price(2) == 100,
+                  "Healer shop (type 3) lists PC services in EXE order at Data48 + 0x0a7e prices");
+            eng.test_buy(0); // buy Heal Damage (50g)
+            check(eng.test_pc(0).cur_health == eng.test_pc(0).max_health &&
+                      eng.test_gold() == 4950 && eng.test_shop_size() == 2,
+                  "Buying Heal Damage restores max HP, deducts gold, and rebuilds healer stock");
+            eng.test_buy(0); // Cure Poison (now index 0, 30g)
+            eng.test_buy(0); // Cure Dumbfounding (now index 0, 100g)
+            check(eng.test_pc(0).status[2] == 0 && eng.test_pc(0).status[9] == 0 && eng.test_shop_size() == 0,
+                  "Buying Cure Poison and Cure Dumbfounding clears statuses and empties healer list");
+
+            // 3. Summoned-creature tracking (FUN_10c0_5051)
+            eng.test_set_pword(0x832f + 0, 3);  // Type 3 slay job in slot 0
+            eng.test_set_pword(0x832f + 4, 85); // target species 85 (Demon)
+            const int kills0 = eng.test_pword(0x7922 + 21 * 2);
+            const size_t t_items0 = eng.test_town_items_count();
+            eng.test_kill_species(85, 25); // temporary summoned Demon (1..99)
+            check(eng.test_pword(0x832f + 4) == 85 &&
+                      eng.test_pword(0x7922 + 21 * 2) == kills0 &&
+                      eng.test_town_items_count() == t_items0,
+                  "Killing a summoned creature skips slay jobs, town kills, and treasure (FUN_10c0_5051)");
+            eng.test_kill_species(85, 0); // real Demon (summoned == 0)
+            check(eng.test_pword(0x832f + 4) == -1 &&
+                      eng.test_pword(0x7922 + 21 * 2) == kills0 + 1,
+                  "Killing a non-summoned creature completes the slay job and increments town kills");
+            eng.test_close_all_popups();
+            for (int b = 0; b < 0x0c; ++b) eng.test_set_pbyte(0x832f + b, 0);
+
+            // 4. Help Tip 54 (FUN_1008_38d6: party + 0x7d1a + 54, RT_STRING 3054)
+            eng.test_set_pbyte(0x0c7c, 0);      // instant help enabled
+            eng.test_set_pbyte(0x7d1a + 54, 0); // tip 54 not yet shown
+            eng.test_close_all_popups();
+            eng.test_show_help_tip(54);
+            const bool opened_tip = eng.test_popup_open() && !eng.test_popup_body().empty();
+            eng.test_close_all_popups();
+            eng.test_show_help_tip(54); // second call must not reopen
+            check(opened_tip && eng.test_pbyte(0x7d1a + 54) == 1 && !eng.test_popup_open(),
+                  "Help tip 54 (FUN_1008_38d6) shows RT_STRING 3054 once and persists at party + 0x7d1a + 54");
+            eng.test_set_pbyte(0x0c7c, 1);      // disable instant help
+            eng.test_set_pbyte(0x7d1a + 55, 0);
+            eng.test_show_help_tip(55);
+            check(!eng.test_popup_open() && eng.test_pbyte(0x7d1a + 55) == 0,
+                  "party + 0x0c7c disables non-forced help tips (FUN_1008_38d6)");
+            eng.test_set_pbyte(0x0c7c, 0);
         }
         eng.shutdown();
     }

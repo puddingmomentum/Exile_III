@@ -439,19 +439,25 @@ void Engine::add_job(int job) {
 }
 
 void Engine::on_monster_killed(const TownCreature& m) {
-    if (mode_ == GameMode::Town && !encounter_.active) { // the town's kill count (FUN_10c0_5051)
+    // FUN_10c0_5051 (Code25.c:2629): only non-summoned creatures add to the town's kill count.
+    if (mode_ == GameMode::Town && !encounter_.active && m.summoned == 0) {
         set_pword(0x7922 + town_id_ * 2, static_cast<int16_t>(pword(0x7922 + town_id_ * 2) + 1));
     }
     if (m.group < 200 && m.kill_flag < 10 && (m.group != 0 || m.kill_flag != 0)) set_sdf(m.group, m.kill_flag, 1);
-    // A "slay a monster" job (type 3) for this species now only needs the
-    // delivery: text 19:72, and +4 becomes -1. (The EXE skips this for
-    // summoned creatures, which the engine doesn't track.)
-    for (int i = 0; i < 4; ++i) {
-        const int off = 0x832f + i * 0xc;
-        if (pword(off) == 3 && static_cast<uint16_t>(pword(off + 4)) == m.species) {
-            text2(0x13, 0x48);
-            set_pword(off + 4, -1);
+    // FUN_10c0_5051 (Code25.c:2555-2589): temporary summons (1..99) do not satisfy
+    // Type 3 slay jobs; only non-summoned creatures (summoned == 0) drop treasure.
+    if (m.summoned == 0 || m.summoned >= 100) {
+        for (int i = 0; i < 4; ++i) {
+            const int off = 0x832f + i * 0xc;
+            if (pword(off) == 3 && static_cast<uint16_t>(pword(off + 4)) == m.species) {
+                text2(0x13, 0x48);
+                set_pword(off + 4, -1);
+            }
         }
+    }
+    if (m.summoned == 0 && m.species > 0 && m.species < 200) {
+        drop_monster_treasure(m.x, m.y, tables_.monst_level[m.species] / 2,
+                              tables_.monst_treasure[m.species], 0);
     }
     special_death(m);
 }
@@ -527,6 +533,149 @@ TownCreature* Engine::creature_by_start(int idx) {
         if (c.start_idx == idx) return &c;
     }
     return nullptr;
+}
+
+// FUN_1070_3a53: sum of living PCs' levels.
+int Engine::party_total_level() const {
+    int sum = 0;
+    for (const auto& pc : party_pcs_) {
+        if (pc.main_status == 1) sum += pc.level;
+    }
+    return sum;
+}
+
+// FUN_1070_3fdd: sum of living PCs' Luck (skill 18).
+int Engine::party_total_luck() const {
+    int sum = 0;
+    for (const auto& pc : party_pcs_) {
+        if (pc.main_status == 1) sum += pc.skills[18];
+    }
+    return sum;
+}
+
+// FUN_1070_3afb (Code15.c:2346-2553): exact EXE monster treasure & item drop
+// routine, using Data48 tables (0x1a98, 0x1ad4, 0x1b10, 0x1b3a, 0x1b9e) and
+// Engine::random_item (FUN_1070_4025).
+void Engine::drop_monster_treasure(int x, int y, int level, int treasure, int mode) {
+    if (treasure < 0 || treasure > 4) return;
+    if (mode_ != GameMode::Town) return;
+
+    auto item_total_val = [](const ItemRecord& rec) -> int {
+        const int16_t var = static_cast<int16_t>(rec[0] | (rec[1] << 8));
+        if (var == 0) return 0;
+        const int val = static_cast<int>(rec[13] | (rec[14] << 8));
+        return rec[7] > 0 ? static_cast<int>(rec[7]) * val : val;
+    };
+
+    auto place_ground = [&](const ItemRecord& rec) {
+        if (static_cast<int16_t>(rec[0] | (rec[1] << 8)) == 0) return;
+        if (town_items_.size() >= 115) return;
+        PcItem it = decode_item_record(rec.data());
+        it.x = static_cast<uint8_t>(x);
+        it.y = static_cast<uint8_t>(y);
+        it.contained = false;
+        it.property = false;
+        town_items_.push_back(std::move(it));
+    };
+
+    // 1. Gold drop (b3d6c..b3e37)
+    int gold = 0;
+    if (treasure == 1) {
+        gold = get_ran(2, 1, 7) + 1;
+    } else {
+        gold = (get_ran(1, 0, treasure * 6 + level * 2 + 10) + 5) * treasure;
+    }
+    const int plvl = party_total_level();
+    if (plvl <= 12) ++gold;
+    if (plvl <= 60 && gold > 2) gold += 2;
+    if (gold > 3) {
+        ItemRecord grec = master_item_record(0); // master item 0 = Gold
+        grec[2] = static_cast<uint8_t>(std::clamp(gold, 1, 255));
+        grec[13] = static_cast<uint8_t>(gold & 0xff);
+        grec[14] = static_cast<uint8_t>((gold >> 8) & 0xff);
+        grec[15] = 1;
+        const int r = get_ran(1, 1, 9);
+        if ((treasure > 1 && r < 7) || (treasure == 1 && r < 5) || mode == 1 ||
+            (r < 6 && plvl < 30) || treasure > 2) {
+            place_ground(grec);
+        }
+    }
+
+    // 2. Item drops (i = 0..4, b3e3f..b41cc)
+    const int luck = party_total_luck();
+    for (int i = 0; i < 5; ++i) {
+        const int roll = get_ran(1, 0, 100);
+        const int item_lvl = tables_.treasure_item_level[static_cast<size_t>(treasure * 6 + i)];
+        const int chance = tables_.treasure_item_chance[static_cast<size_t>(treasure * 6 + i)];
+        if (item_lvl < 0 || item_lvl > 4 || roll > chance + luck) continue;
+
+        const int r1 = get_ran(1, 0, 9);
+        const int base_v = tables_.treasure_val_base[static_cast<size_t>(item_lvl * 10 + r1)];
+        const int r2 = get_ran(1, 0, 9);
+        const int mult = tables_.treasure_val_mult[static_cast<size_t>(item_lvl * 10 + r2)];
+        int max_val = ((luck / 3) + (treasure - 1) * 2 + level + base_v) * mult;
+        if (get_ran(1, 0, 1000) == 500) max_val = 10000;
+        if (treasure == 1 && max_val > 100) {
+            max_val = (get_ran(1, 0, 8) < 7) ? 100 : 0;
+        }
+        if (treasure == 2 && max_val > 200) {
+            if (get_ran(1, 0, 8) < 6) max_val = 200;
+        }
+
+        ItemRecord rec = random_item(item_lvl);
+        int val = item_total_val(rec);
+        if (val < item_lvl || val > max_val) {
+            rec = random_item(item_lvl);
+            val = item_total_val(rec);
+            if (val < item_lvl || val > max_val) {
+                rec = random_item(item_lvl);
+                val = item_total_val(rec);
+                if (val > max_val) rec = {};
+            }
+        }
+        if (mode == 0) {
+            if (rec[17] == 1 && level < 2 && get_ran(1, 0, 5) < 3) rec = {};
+            if (rec[17] == 1 && level == 2 && get_ran(1, 0, 5) < 2) rec = {};
+            if (rec[10] == 14 && get_ran(1, 0, 5) < 3) rec = {};
+        }
+        if (mode == 1 && max_val >= 20) {
+            for (int tries = 0; tries < 200; ++tries) {
+                const int16_t v = static_cast<int16_t>(rec[0] | (rec[1] << 8));
+                if (v != 0 && item_total_val(rec) <= max_val) break;
+                rec = random_item(item_lvl);
+            }
+        }
+        if (rec[10] == 14 && get_ran(1, 0, 2) == 1) rec = {};
+        if (static_cast<int16_t>(rec[0] | (rec[1] << 8)) != 0) {
+            for (int p = 0; p < 6; ++p) {
+                const auto& pc = party_pcs_[static_cast<size_t>(p)];
+                if (pc.main_status != 1) continue;
+                const int lore = std::clamp<int>(pc.skills[13], 0, 20);
+                if (get_ran(1, 0, 100) < tables_.id_odds[static_cast<size_t>(lore)]) {
+                    rec[15] = 1; // auto-identified by Item Lore
+                }
+            }
+            place_ground(rec);
+        }
+    }
+}
+
+// FUN_1008_38d6 (Code2.c:1554-1581): one-time help tip from string list 10
+// (RT_STRING 3000 + tip). Respects party + 0x0c7c ("no instant help", unless
+// tip1 >= 200) and persists per-tip flags at party + 0x7d1a + tip.
+void Engine::show_help_tip(int tip1, int tip2) {
+    const bool forced = (tip1 >= 200);
+    if (forced) tip1 -= 200;
+    if (tip1 < 0 || tip1 >= 120) return;
+    if ((pbyte(0x0c7c) == 0 || forced) && pbyte(0x7d1a + tip1) == 0) {
+        set_pbyte(0x7d1a + tip1, 1);
+        std::string body = special_text(10, tip1);
+        if (tip2 > 0) {
+            const std::string s2 = special_text(10, tip2);
+            if (!s2.empty()) body += (body.empty() ? "" : "\n\n") + s2;
+        }
+        if (!body.empty()) show_popup("Exile III Help", body);
+    }
 }
 
 // FUN_10b0_87af: stat bonus table loaded from Data48 + 0x24c8 for Str(0)/Dex(1)/Int(2),
@@ -853,6 +1002,7 @@ void Engine::spawn_wandering_group(int sector) {
 // screen; type 12 sells alchemy recipes (FUN_1098_94de). Type 3 (healer) is
 // still the engine's own.
 void Engine::exe_shop(int type, int first, int last, int level, const std::string& title) {
+    const int raw_level = level;
     const bool in_town = mode_ == GameMode::Town && !encounter_.active;
     if (in_town && town_id_ < 20 && (type < 5 || type > 9)) level += town_id_ % 4;
     level = std::clamp(level, 0, 6);
@@ -878,12 +1028,15 @@ void Engine::exe_shop(int type, int first, int last, int level, const std::strin
     }
 
     open_shop(-1, title);
+    shop_.exe_type = type;
+    shop_.exe_level = raw_level;
     shop_.stock.clear();
     auto add = [this, mult](PcItem it, int cost, int food) {
         if (shop_.stock.size() >= 30) return;
         shop_.prices.push_back(static_cast<uint32_t>(std::max<int64_t>(0, cost * mult / 10)));
         shop_.food.push_back(food);
         shop_.recipe.push_back(-1);
+        shop_.healer_code.push_back(0);
         shop_.merchant_slot.push_back(-1);
         shop_.stock.push_back(std::move(it));
     };
@@ -896,6 +1049,32 @@ void Engine::exe_shop(int type, int first, int last, int level, const std::strin
             PcItem it = make_pc_item(id);
             add(it, item_cost(it), 0);
         }
+    } else if (type == 3) {
+        // FUN_1020_0ebe case 3 (Code5.c:503-557): services 700..708 for the
+        // selected PC, priced from Data48 + 0x0a7e scaled by shop_price_mult.
+        const auto& pc = party_pcs_[static_cast<size_t>(std::clamp(selected_pc_, 0, 5))];
+        auto add_heal = [&](int code, const char* label, size_t price_idx) {
+            PcItem it;
+            it.variety = 7;
+            it.full_name = label;
+            it.value = static_cast<uint16_t>(tables_.healer_prices[price_idx]);
+            it.graphic_num = 18;
+            add(it, tables_.healer_prices[price_idx], 0);
+            if (!shop_.healer_code.empty()) shop_.healer_code.back() = code;
+        };
+        if (pc.cur_health < pc.max_health) add_heal(700, "Heal Damage", 0);
+        if (pc.status[2] > 0) add_heal(701, "Cure Poison", 1);
+        if (pc.status[7] > 0) add_heal(702, "Cure Disease", 2);
+        if (pc.status[12] > 0) add_heal(703, "Cure Paralysis", 3);
+        if (pc.status[9] > 0) add_heal(708, "Cure Dumbfounding", 8);
+        bool has_cursed = false;
+        for (const auto& it : pc.items) {
+            if (it.equipped && (it.ability == 14 || it.ability == 95)) { has_cursed = true; break; }
+        }
+        if (has_cursed) add_heal(704, "Uncurse Items", 4);
+        if (pc.main_status == 4) add_heal(705, "Cure Stoned Character", 5);
+        if (pc.main_status == 2) add_heal(706, "Raise Dead", 6);
+        if (pc.main_status == 3) add_heal(707, "Resurrection", 7);
     } else if (type == 12) {
         for (int i = std::max(0, first); i <= last && i < 17; ++i) {
             PcItem it;

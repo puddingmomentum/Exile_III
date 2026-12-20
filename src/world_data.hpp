@@ -88,6 +88,7 @@ struct TownCreature {
     // starts hidden until a special calls FUN_1090_4053; otherwise, if group or
     // kill_flag is set and kill_flag < 10, killing it sets stuff_done[group][kill_flag].
     int start_idx = -1; // creature slot 0..59 in the town record (the EXE's creature index)
+    uint16_t summoned = 0; // creature_data_type + 0x4c (0=normal, 1..99=temp summon, >=100=perm)
     uint8_t group = 0;
     uint8_t kill_flag = 0;
     uint8_t time_flag = 0;     // creature-start byte 5: when the creature is present (see Engine::apply_creature_start_rules)

@@ -1271,6 +1271,10 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         if (ev.type == SDL_KEYDOWN) {
             const SDL_Keycode key = ev.key.keysym.sym;
             if (key == SDLK_ESCAPE) shop_.active = false;
+            else if (key == SDLK_TAB) {
+                selected_pc_ = (selected_pc_ + 1) % 6;
+                if (shop_.exe_type == 3) exe_shop(3, 0, 0, shop_.exe_level, shop_.title);
+            }
             else if (key == SDLK_PAGEUP || key == SDLK_UP) shop_.scroll = std::max(0, shop_.scroll - 1);
             else if (key == SDLK_PAGEDOWN || key == SDLK_DOWN) shop_.scroll += 1;
             else if (key >= SDLK_1 && key <= SDLK_7) {
