@@ -47,6 +47,15 @@ void Engine::open_container(int x, int y) {
     container_.title = terrain_name(current_tile(x, y));
 }
 
+// FUN_1070_2bbe (item pickup, Code15): gold (variety 3) adds the word
+// at item bytes 2..3 to the party's gold, capped at 3000; food (variety 11)
+// adds that word to the food.
+uint32_t Engine::gold_food_amount(const PcItem& it) {
+    int amt = static_cast<int16_t>(it.raw[2] | (it.raw[3] << 8));
+    if (it.variety == 3 && amt > 3000) amt = 3000;
+    return static_cast<uint32_t>(std::max(0, amt));
+}
+
 void Engine::take_container_item(size_t list_pos) {
     if (list_pos >= container_.item_indices.size()) return;
     const size_t idx = container_.item_indices[list_pos];
@@ -55,11 +64,11 @@ void Engine::take_container_item(size_t list_pos) {
     const auto it = town_items_[idx];
     const std::string nm = it.full_name.empty() ? it.short_name : it.full_name;
     if (it.variety == 3) {
-        const uint32_t amt = std::max<uint32_t>(1, it.value);
+        const uint32_t amt = gold_food_amount(it);
         party_gold_ += amt;
         log("Took " + std::to_string(amt) + " gold.");
-    } else if (it.variety == 4 || it.variety == 11) {
-        const uint32_t amt = std::max<uint32_t>(1, it.item_level > 0 ? it.item_level : 5);
+    } else if (it.variety == 11) {
+        const uint32_t amt = gold_food_amount(it);
         party_food_ += amt;
         log("Took " + std::to_string(amt) + " food.");
     } else {
@@ -463,8 +472,14 @@ void Engine::enter_town(int town_id, int enter_dir, int at_x, int at_y) {
     town_id_ = town_id;
     mode_ = GameMode::Town;
     town_terrain_ = t->terrain;
-    active_creatures_ = t->creatures;
-    apply_creature_start_rules(active_creatures_, *t);
+    bool hostile = false;
+    if (restore_town_creatures(*t, active_creatures_, hostile)) {
+        town_hostile_ = hostile;
+        apply_creature_start_rules(active_creatures_, *t, true);
+    } else {
+        active_creatures_ = t->creatures;
+        apply_creature_start_rules(active_creatures_, *t, false);
+    }
     init_creature_hp();
     town_items_.clear();
     for (const auto& pi : t->preset_items) {
@@ -475,6 +490,12 @@ void Engine::enter_town(int town_id, int enter_dir, int at_x, int at_y) {
             it.contained = (pi.contained != 0);
             it.property = (pi.property != 0);
             if (pi.charges > 0) it.charges = pi.charges;
+            // FUN_10d8_0107: a gold or food preset's amount is the word at item bytes 2..3.
+            if ((it.variety == 3 || it.variety == 11) && pi.amount >= 0) {
+                it.raw[2] = static_cast<uint8_t>(pi.amount & 0xff);
+                it.raw[3] = static_cast<uint8_t>((pi.amount >> 8) & 0xff);
+                it.item_level = it.raw[2];
+            }
             town_items_.push_back(std::move(it));
         }
     }
@@ -642,9 +663,12 @@ bool Engine::show_special_text(const specials::Resolution& r, const std::string&
     return true;
 }
 
-// Town exit (Code28): the town keeps its slot or takes the next one; the town
-// that loses a slot forgets its erased specials. Also persists creature_save[slot]
-// (party + 0x29a6 + slot * 0x1594) so remembered towns keep their monster roster.
+// Town exit (Code28, FUN_10d8_0107 at 10d8:0b..): the town keeps its slot or
+// takes the next one; the town that loses a slot forgets its erased specials.
+// The town's whole creature block (town data 1160:0x1427, 0x1594 bytes) is
+// copied to party + 0x1416 + slot * 0x1594: 60 creature records of 0x5c bytes,
+// then the town number (+ 0x1590, the word at 0x29a6 + slot * 0x1594) and the
+// town-hostile flag (+ 0x1592, set by FUN_1070_23b9).
 void Engine::remember_current_town() {
     const int evicted = town_memory_.remember(town_id_);
     if (evicted >= 0 && evicted != town_id_) specials::forget_town(evicted, spent_specials_);
@@ -652,79 +676,180 @@ void Engine::remember_current_town() {
     if (slot >= 0) save_town_creatures_to_slot(slot, town_id_);
 }
 
+namespace {
+constexpr size_t kSlotBase = 0x1416;
+constexpr size_t kSlotSize = 0x1594;
+constexpr size_t kCreatureSize = 0x5c;
+void put16(uint8_t* p, int v) {
+    p[0] = static_cast<uint8_t>(v & 0xff);
+    p[1] = static_cast<uint8_t>((v >> 8) & 0xff);
+}
+int get16(const uint8_t* p) { return static_cast<int16_t>(p[0] | (p[1] << 8)); }
+} // namespace
+
+// FUN_1090_0000(species): the 0x44-byte monster record kept at creature + 7,
+// built from the Data39 columns (200 bytes or 200 words each).
+void Engine::build_monster_record(uint8_t sp, uint8_t* r) const {
+    std::memset(r, 0, 0x44);
+    const auto& d = tables_.data39;
+    if (sp >= 200 || d.size() < 0x15e0) return;
+    auto b = [&](size_t off) { return d[off + sp]; };
+    auto w = [&](size_t off) { return static_cast<int>(static_cast<int16_t>(d[off + sp * 2] | (d[off + sp * 2 + 1] << 8))); };
+    const int level = b(0);
+    int health = w(0xc8);
+    if (pbyte(0xc7f) != 0) health /= 2; // party + 0xc7f halves monster health
+    r[0] = sp;
+    r[1] = static_cast<uint8_t>(level);
+    put16(r + 2, health);
+    put16(r + 4, health);
+    int mp = 0;
+    if (b(0xbb8) != 0 || b(0xc80) != 0) mp = (sp >= 0xb1 ? 16 : 8) * level;
+    put16(r + 6, mp);
+    put16(r + 8, mp);
+    r[0x0a] = b(0x258);
+    r[0x0b] = b(0x320);
+    put16(r + 0x0c, w(0x3e8));
+    put16(r + 0x0e, w(0x578));
+    put16(r + 0x10, w(0x708));
+    r[0x12] = b(0x898);
+    r[0x13] = b(0x960);
+    r[0x14] = b(0xa28);
+    r[0x15] = b(0xaf0);
+    r[0x17] = b(0xbb8);
+    r[0x18] = b(0xc80);
+    r[0x19] = b(0xd48);
+    r[0x1a] = b(0xed8);
+    r[0x1b] = b(0xfa0);
+    int morale = level * 10;
+    if (level >= 20) morale += (level - 20) * 10;
+    put16(r + 0x1c, morale);
+    put16(r + 0x1e, morale);
+    r[0x20] = b(0xe10);
+    r[0x21] = b(0x1068);
+    // + 0x22: 15 status words, all 0; + 0x40: 0
+    uint8_t imm = 0;
+    if (b(0x12c0) == 1) imm |= 0x01;
+    if (b(0x12c0) == 2) imm |= 0x02;
+    if (b(0x1388) == 1) imm |= 0x04;
+    if (b(0x1388) == 2) imm |= 0x08;
+    if (b(0x1450) == 1) imm |= 0x10;
+    if (b(0x1450) == 2) imm |= 0x20;
+    if (b(0x1518) == 1) imm |= 0x40;
+    if (b(0x1518) == 2) imm |= 0x80;
+    r[0x41] = imm;
+    r[0x42] = b(0x1130);
+    r[0x43] = b(0x11f8);
+}
+
+// Writes the live creatures in the EXE's creature_data layout:
+//   + 0 active, + 2 attitude, + 4 species, + 5/6 location, + 7 monster record
+//   (+ 9 health, + 0xb maximum), + 0x4b mobile, + 0x4c summoned,
+//   + 0x4e the 14-byte creature start record (words little-endian).
 void Engine::save_town_creatures_to_slot(int slot, int tid) {
     if (slot < 0 || slot >= 4) return;
-    const size_t base = 0x29a6 + static_cast<size_t>(slot) * 0x1594;
-    if (base + 0x1594 > party_rec_.size()) return;
-    std::memset(party_rec_.data() + base, 0, 0x1594);
-    party_rec_[base + 0] = static_cast<uint8_t>(tid & 0xff);
-    party_rec_[base + 1] = static_cast<uint8_t>((tid >> 8) & 0xff);
-    size_t next_free = 0;
-    for (const auto& c : active_creatures_) {
+    const size_t base = kSlotBase + static_cast<size_t>(slot) * kSlotSize;
+    if (base + kSlotSize > party_rec_.size()) return;
+    uint8_t* blk = party_rec_.data() + base;
+    std::memset(blk, 0, kSlotSize);
+    const auto* town = world_.town(tid);
+    std::array<bool, 60> used{};
+    std::vector<std::pair<const TownCreature*, size_t>> placed;
+    for (const auto& c : active_creatures_) { // start creatures keep their index
+        if (!c.active || c.species == 0 || c.start_idx < 0 || c.start_idx >= 60) continue;
+        if (used[static_cast<size_t>(c.start_idx)]) continue;
+        used[static_cast<size_t>(c.start_idx)] = true;
+        placed.emplace_back(&c, static_cast<size_t>(c.start_idx));
+    }
+    size_t next = 0;
+    for (const auto& c : active_creatures_) { // the rest (wanderers) take free records
         if (!c.active || c.species == 0) continue;
-        size_t idx = (c.start_idx >= 0 && c.start_idx < 60) ? static_cast<size_t>(c.start_idx) : next_free;
-        while (idx < 60 && (party_rec_[base + 2 + idx * 0x5c] != 0 || party_rec_[base + 2 + idx * 0x5c + 1] != 0)) ++idx;
-        if (idx >= 60) break;
-        if (idx >= next_free) next_free = idx + 1;
-        uint8_t* p = party_rec_.data() + base + 2 + idx * 0x5c;
-        p[0] = 1; p[1] = 0; // active
-        p[2] = c.attitude; p[3] = 0;
+        if (c.start_idx >= 0 && c.start_idx < 60 && placed.end() != std::find_if(placed.begin(), placed.end(), [&](const auto& e) { return e.first == &c; })) continue;
+        while (next < 60 && used[next]) ++next;
+        if (next >= 60) break;
+        used[next] = true;
+        placed.emplace_back(&c, next);
+    }
+    for (const auto& [cp, idx] : placed) {
+        const TownCreature& c = *cp;
+        uint8_t* p = blk + idx * kCreatureSize;
+        put16(p + 0, 1);
+        put16(p + 2, c.attitude);
         p[4] = c.species;
         p[5] = c.x;
         p[6] = c.y;
-        p[0x0b] = static_cast<uint8_t>(c.hp & 0xff);
-        p[0x0c] = static_cast<uint8_t>((c.hp >> 8) & 0xff);
-        p[0x0d] = static_cast<uint8_t>(c.max_hp & 0xff);
-        p[0x0e] = static_cast<uint8_t>((c.max_hp >> 8) & 0xff);
-        p[0x4c] = static_cast<uint8_t>(c.summoned & 0xff);
-        p[0x4d] = static_cast<uint8_t>((c.summoned >> 8) & 0xff);
-        p[0x53] = c.time_flag;
-        p[0x54] = c.alt_species;
-        p[0x55] = c.facial_pic;
-        p[0x56] = c.group;
-        p[0x57] = c.kill_flag;
-        p[0x58] = static_cast<uint8_t>(c.monster_time & 0xff);
-        p[0x59] = static_cast<uint8_t>((c.monster_time >> 8) & 0xff);
-        p[0x5a] = static_cast<uint8_t>(c.personality & 0xff);
-        p[0x5b] = static_cast<uint8_t>((c.personality >> 8) & 0xff);
+        build_monster_record(c.species, p + 7);
+        put16(p + 9, c.hp);
+        put16(p + 0x0b, c.max_hp);
+        p[0x4b] = c.mobile;
+        put16(p + 0x4c, c.summoned);
+        const TownCreature* st = nullptr;
+        if (town && c.start_idx >= 0) {
+            for (const auto& s : town->creatures) if (s.start_idx == c.start_idx) { st = &s; break; }
+        }
+        const TownCreature& s = st ? *st : c;
+        uint8_t* q = p + 0x4e;
+        q[0] = s.species;
+        q[1] = s.attitude;
+        q[2] = s.x;
+        q[3] = s.y;
+        q[4] = s.mobile;
+        q[5] = c.time_flag;
+        q[6] = c.alt_species;
+        q[7] = c.facial_pic;
+        q[8] = c.group;
+        q[9] = c.kill_flag;
+        put16(q + 10, c.monster_time);
+        put16(q + 12, c.personality);
     }
-    party_rec_[base + 0x1592] = town_hostile_ ? 1 : 0;
+    put16(blk + 0x1590, tid);
+    blk[0x1592] = town_hostile_ ? 1 : 0;
 }
 
-bool Engine::load_town_creatures_from_slot(int slot, int tid, std::vector<TownCreature>& out) const {
-    if (slot < 0 || slot >= 4) return false;
-    const size_t base = 0x29a6 + static_cast<size_t>(slot) * 0x1594;
-    if (base + 0x1594 > party_rec_.size()) return false;
-    const int16_t stored_tid = static_cast<int16_t>(party_rec_[base] | (party_rec_[base + 1] << 8));
-    if (stored_tid != tid) return false;
+// FUN_10d8_0107 (Code28.c:138-176) entering a town that holds a slot: the
+// slot's creatures come back instead of the town's start list. A creature
+// is dropped if its saved location is outside the town rectangle
+// (FUN_1080_02e9) or it was summoned; the rest return to their start
+// location (the town's start record for that index) with full health, and
+// time flags 4..6 are checked again. The town-hostile flag comes back too.
+bool Engine::restore_town_creatures(const Town& t, std::vector<TownCreature>& out, bool& hostile) const {
+    const int slot = town_memory_.slot_of(t.id);
+    if (slot < 0) return false;
+    const size_t base = kSlotBase + static_cast<size_t>(slot) * kSlotSize;
+    if (base + kSlotSize > party_rec_.size()) return false;
+    const uint8_t* blk = party_rec_.data() + base;
+    if (get16(blk + 0x1590) != t.id) return false;
     out.clear();
     for (size_t m = 0; m < 60; ++m) {
-        const uint8_t* p = party_rec_.data() + base + 2 + m * 0x5c;
-        const int16_t active = static_cast<int16_t>(p[0] | (p[1] << 8));
-        if (active <= 0 || p[4] == 0) continue;
-        TownCreature tc;
-        tc.active = true;
-        tc.attitude = p[2];
-        tc.species = p[4];
-        tc.x = p[5];
-        tc.y = p[6];
-        const int16_t shp = static_cast<int16_t>(p[0x0b] | (p[0x0c] << 8));
-        const int16_t smhp = static_cast<int16_t>(p[0x0d] | (p[0x0e] << 8));
-        if (shp > 0) tc.hp = shp;
-        if (smhp > 0) tc.max_hp = smhp;
-        tc.mobile = 1;
-        tc.save_slot = static_cast<int>(m);
-        tc.start_idx = static_cast<int>(m);
-        tc.summoned = static_cast<uint16_t>(p[0x4c] | (p[0x4d] << 8));
-        tc.time_flag = p[0x53];
-        tc.alt_species = p[0x54];
-        tc.facial_pic = p[0x55];
-        tc.group = p[0x56];
-        tc.kill_flag = p[0x57];
-        tc.monster_time = static_cast<int16_t>(p[0x58] | (p[0x59] << 8));
-        tc.personality = static_cast<uint16_t>(p[0x5a] | (p[0x5b] << 8));
-        out.push_back(tc);
+        const uint8_t* p = blk + m * kCreatureSize;
+        if (get16(p) <= 0 || p[4] == 0) continue;
+        if (t.is_out_of_bounds(p[5], p[6])) continue;
+        if (get16(p + 0x4c) > 0) continue;
+        TownCreature c;
+        c.active = true;
+        c.attitude = static_cast<uint8_t>(get16(p + 2));
+        c.species = p[4];
+        c.mobile = p[0x4b];
+        c.start_idx = static_cast<int>(m);
+        c.save_slot = static_cast<int>(m);
+        const uint8_t* q = p + 0x4e;
+        c.time_flag = q[5];
+        c.alt_species = q[6];
+        c.facial_pic = q[7];
+        c.group = q[8];
+        c.kill_flag = q[9];
+        c.monster_time = static_cast<int16_t>(get16(q + 10));
+        c.personality = static_cast<uint16_t>(get16(q + 12));
+        c.x = c.y = 0; // the town's start table entry for this index
+        for (const auto& s : t.creatures) {
+            if (s.start_idx == static_cast<int>(m)) { c.x = s.x; c.y = s.y; break; }
+        }
+        if (c.time_flag > 3 && c.time_flag < 7) {
+            if (static_cast<int>((party_age_ / 1000) % 3) + 4 != c.time_flag) continue;
+            c.time_flag = 0;
+        }
+        out.push_back(c);
     }
+    hostile = blk[0x1592] != 0;
     return true;
 }
 
@@ -733,18 +858,24 @@ void Engine::update_outdoor_view_corner() {
     int cy = std::clamp(static_cast<int>(base_out_c_y_), 0, OutdoorSector::kGridHeight - 2);
     const int lx = out_x_ - cx * OutdoorSector::kSize;
     const int ly = out_y_ - cy * OutdoorSector::kSize;
+    // FUN_1010_7169 (1010:7232..72e7), with the new view-local position:
+    //   x < 6 and 0 < cx < 7 -> west (FUN_1040_2621); x > 90 and cx < 5 -> east;
+    //   y < 6 and cy > 0 -> north; y > 90 and cy < 8 -> south.
+    // The shareware EXE refuses to go north while cy < 6 unless registered
+    // (DAT_1178_3d3c); the engine plays the registered game.
+    // (A position outside the view, after a teleport, recentres it.)
     if (lx < 0 || lx >= 2 * OutdoorSector::kSize) {
         cx = std::clamp(out_x_ / OutdoorSector::kSize, 0, OutdoorSector::kGridWidth - 2);
-    } else if (lx < 6 && cx > 0) {
+    } else if (lx < 6 && cx > 0 && cx < 7) {
         --cx;
-    } else if (lx >= 2 * OutdoorSector::kSize - 6 && cx < OutdoorSector::kGridWidth - 2) {
+    } else if (lx > 90 && cx < 5) {
         ++cx;
     }
     if (ly < 0 || ly >= 2 * OutdoorSector::kSize) {
         cy = std::clamp(out_y_ / OutdoorSector::kSize, 0, OutdoorSector::kGridHeight - 2);
     } else if (ly < 6 && cy > 0) {
         --cy;
-    } else if (ly >= 2 * OutdoorSector::kSize - 6 && cy < OutdoorSector::kGridHeight - 2) {
+    } else if (ly > 90 && cy < 8) {
         ++cy;
     }
     const int old_cx = static_cast<int>(base_out_c_x_);
@@ -942,7 +1073,7 @@ void Engine::use_or_equip_item(size_t item_idx) {
         }
         return;
     }
-    if (it.variety == 4 || it.variety == 11) { // Food
+    if (it.variety == 11) { // Food (variety 4 is a bow)
         party_food_ += 10;
         log("Added " + nm + " (+10 food).");
         pc.items.erase(pc.items.begin() + static_cast<ptrdiff_t>(item_idx));
@@ -1010,11 +1141,11 @@ void Engine::pickup_nearby_item() {
         if (d > 1) continue;
         const std::string nm = it.full_name.empty() ? it.short_name : it.full_name;
         if (it.variety == 3) { // Gold
-            const uint32_t amt = std::max<uint32_t>(1, it.value);
+            const uint32_t amt = gold_food_amount(it);
             party_gold_ += amt;
             log("Picked up " + std::to_string(amt) + " gold.");
-        } else if (it.variety == 4 || it.variety == 11) { // Food
-            const uint32_t amt = std::max<uint32_t>(1, it.item_level > 0 ? it.item_level : 5);
+        } else if (it.variety == 11) { // Food
+            const uint32_t amt = gold_food_amount(it);
             party_food_ += amt;
             log("Picked up " + std::to_string(amt) + " food.");
         } else {
@@ -1534,6 +1665,21 @@ void Engine::move_player(int dx, int dy) {
             advance_turn();
         }
     }
+}
+
+// FUN_1080_0459 in mode 0: the obscurity of the squares between two points,
+// summed along the whole line (endpoints excluded; the engine's line walk).
+int Engine::sight_obscurity_sum(int x0, int y0, int x1, int y1) const {
+    const int dx = x1 - x0;
+    const int dy = y1 - y0;
+    const int steps = std::max(std::abs(dx), std::abs(dy));
+    int obs = 0;
+    for (int i = 1; i < steps; ++i) {
+        const int sx = x0 + static_cast<int>(std::lround(static_cast<double>(dx * i) / steps));
+        const int sy = y0 + static_cast<int>(std::lround(static_cast<double>(dy * i) / steps));
+        obs += tables_.obscurity(current_tile(sx, sy));
+    }
+    return obs;
 }
 
 bool Engine::can_see(int x0, int y0, int x1, int y1) const {

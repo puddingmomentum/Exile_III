@@ -362,6 +362,7 @@ public:
     uint32_t test_shop_price(size_t i) const { return shop_buy_price(i); }
     void test_buy(size_t i) { buy_shop_item(i); }
     static int test_item_weight(const PcItem& it) { return item_weight(it); }
+    static uint32_t test_gold_food_amount(const PcItem& it) { return gold_food_amount(it); }
     int test_pc_max_weight(int pc_idx) const { return pc_max_weight(pc_idx); }
     int test_pc_carry_weight(int pc_idx) const { return pc_carry_weight(pc_idx); }
     bool test_pc_give_item(int pc_idx, const PcItem& it) { return pc_give_item(pc_idx, it, false); }
@@ -375,10 +376,22 @@ public:
         return n;
     }
     void test_remember_town() { remember_current_town(); }
-    size_t test_load_slot_creatures(int slot, int tid) const {
-        std::vector<TownCreature> tmp;
-        return load_town_creatures_from_slot(slot, tid, tmp) ? tmp.size() : 0;
+    // As the EXE forgets a town (party + 0x29a6 + slot * 0x1594 = 200).
+    void test_forget_town(int tid) {
+        for (size_t i = 0; i < town_memory_.towns.size(); ++i) {
+            if (town_memory_.towns[i] != tid) continue;
+            town_memory_.towns[i] = 200;
+            set_pword(static_cast<int>(0x29a6 + i * 0x1594), 200);
+        }
     }
+    void test_dumbfound(int pc, int amount) { dumbfound_pc(pc, amount); }
+    size_t test_restore_creatures(int tid) const {
+        std::vector<TownCreature> tmp;
+        bool hostile = false;
+        const auto* t = world_.town(tid);
+        return t && restore_town_creatures(*t, tmp, hostile) ? tmp.size() : 0;
+    }
+    std::array<uint8_t, 0x44> test_monster_record(uint8_t sp) const { std::array<uint8_t, 0x44> r{}; build_monster_record(sp, r.data()); return r; }
     std::pair<int, int> test_outdoor_view_corner() const { return {base_out_c_x_, base_out_c_y_}; }
     void test_update_outdoor_view() { update_outdoor_view_corner(); }
     void test_set_pc_trait(int pc_idx, int trait, uint8_t val) {
@@ -537,6 +550,7 @@ private:
     void sell_pc_item(size_t idx);
     PcItem make_pc_item(int id) const;                          // FUN_1068_0045
     static int item_weight(const PcItem& it);                   // FUN_1070_094b
+    static uint32_t gold_food_amount(const PcItem& it);         // pickup amount: word at bytes 2..3
     int pc_max_weight(int pc_idx) const;                        // FUN_1070_082e
     int pc_carry_weight(int pc_idx) const;                      // FUN_1070_08aa
     bool pc_give_item(int pc_idx, PcItem it, bool verbose = true); // FUN_1070_01d1
@@ -604,7 +618,7 @@ private:
     void add_job(int job);                                      // FUN_1008_3780
     void plot_text(int idx, int idx2);                          // FUN_1008_386f
     void on_monster_killed(const TownCreature& m);
-    void apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town) const;
+    void apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town, bool restored = false) const;
     int town_level() const;                                     // atoi(string 30002 + 20 * town)
     void area_blast(std::pair<int, int> loc, int amount);       // FUN_1018_99f2 (approximation)
     TownCreature* creature_by_start(int idx);
@@ -633,11 +647,14 @@ private:
     void move_in_outdoor_view(int x, int y);                    // FUN_10c0_4652
     void update_outdoor_view_corner();                          // shift 96x96 view (party + 0x12e2)
     void save_town_creatures_to_slot(int slot, int tid);
-    bool load_town_creatures_from_slot(int slot, int tid, std::vector<TownCreature>& out) const;
+    bool restore_town_creatures(const Town& t, std::vector<TownCreature>& out, bool& hostile) const; // FUN_10d8_0107
+    void build_monster_record(uint8_t species, uint8_t* rec) const; // FUN_1090_0000
     void split_party(int x, int y, int solo_pc);                // FUN_10e0_0806
     void rejoin_party();                                        // FUN_10e0_0907
     void spawn_town_wandering();                                // FUN_1090_03f3 (town branch)
     int pc_stat_bonus(int pc_idx, int stat) const;              // FUN_10b0_87af
+    bool has_equipped_ability(int pc_idx, int ability) const;   // FUN_1070_0681
+    void dumbfound_pc(int pc_idx, int amount);                  // FUN_10b0_16e6
     int party_total_level() const;                              // FUN_1070_3a53
     int party_total_luck() const;                               // FUN_1070_3fdd
     void drop_monster_treasure(int x, int y, int level, int treasure, int mode = 0); // FUN_1070_3afb
@@ -739,6 +756,7 @@ private:
     int creature_index(const TownCreature* ptr) const;
     static int direction_index(int dx, int dy);
 
+    int sight_obscurity_sum(int x0, int y0, int x1, int y1) const; // FUN_1080_0459 (mode 0)
     bool can_see(int x0, int y0, int x1, int y1) const;
     bool pt_in_light(int x, int y) const;
     bool is_tile_visible(int tx, int ty) const;

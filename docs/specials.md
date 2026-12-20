@@ -190,7 +190,7 @@ Confidence: **high** = body read and matches its uses; **likely** = inferred fro
 | `FUN_10b0_95db(status)` | – | Set every living PC's main status (2 = dead) | high |
 | `FUN_1040_2c2d(cx, cy, x, y)` | 4 | Set the outdoor position (sector cx, cy, offset x, y) | high |
 | `FUN_10e0_0806` / `FUN_10e0_0907` | – | Send one PC on alone (party + 0xc64..0xc67) / bring the party back together | likely |
-| `FUN_1018_99f2(loc, n)` | 3 | Area-effect routine (spell fields and explosions) at loc | unknown |
+| `FUN_1018_99f2(loc, n)` | 3 | Explosion at loc: `FUN_1018_9a2b` with the 3×3 pattern at Data32 `0x736` and effect `n + 50` (`get_ran(n, 1, 6)` fire damage) | high |
 
 \* Call counts across the special handlers (Code16/18/21/22/24).
 
@@ -220,12 +220,19 @@ Notes from porting them:
   decompile (ids 1, 2, 14, 15, 20, 21); it was read from the disassembly.
 * `FUN_10b0_a3e3` / `FUN_10b0_a395` count living PCs with trait byte 6 / 5.
   `FUN_10b0_183a` raises disease (status 7) and `FUN_10b0_16e6` dumbfounding
-  (status 9), each capped at 8; the engine leaves out their resistance rolls.
+  (status 9), each capped at 8. `Engine::dumbfound_pc` ports `16e6`: a roll
+  `get_ran(1, 0, 90)` (10 less with an equipped ability-75 item, "Ring of Will
+  glows.") under the PC's level takes 2 off the amount; nothing left means
+  "saved". The disease roll isn't ported.
 * Terrain changes and moves use coordinates in the EXE's 96×96 view (two by two
-  sectors, corner at party `+ 0x12e2`). The EXE shifts the view when the party
-  comes within 6 squares of its edge; the engine keeps the loaded save's corner
-  until the party leaves it, so in some places a ferry can land in the wrong
-  sector. Outdoor terrain changes last until the game closes (they aren't saved).
+  sectors, corner (cx, cy) at party `+ 0x12e2`). After each outdoor move
+  (`FUN_1010_7169`, 1010:7232) the view shifts by one sector, judged from the
+  new view-local position: west if x < 6 and 0 < cx < 7, east if x > 90 and
+  cx < 5, north if y < 6 and cy > 0, south if y > 90 and cy < 8. The shareware
+  EXE refuses to go north while cy < 6 unless registered (`DAT_1178_3d3c`: "You
+  need to be registered to go farther north."); the engine plays the
+  registered game. `Engine::update_outdoor_view_corner` follows these rules.
+  Outdoor terrain changes last until the game closes (they aren't saved).
 * Shops (`FUN_1020_0082`) use the EXE's stock; see "Shops" below.
 
 ## Town handlers
@@ -351,25 +358,29 @@ From the switch in `FUN_10c0_0000`. Towns above 119 aren't in `TOWN.DAT`'s
 ## Traps (`FUN_10e0_03ae`)
 
 Type ≥ 20 is type − 20 at triple strength; type 0 picks 1..4 at random; 5 and 6
-do nothing. Disarm: `Disarm Traps + Luck / 2 + 3 − level / 10` (+2 more with an
-ability-61 item), clamped to 0..20, indexes the table at DS 1178:3cd8
+do nothing. Disarm (10e0:0482): `Disarm Traps + Luck / 2 + 3 − level / 10 +
+2 × b`, where b is the Dex bonus (`FUN_10b0_87af(pc, 1)`, table Data48 `0x24c8`)
+plus 2 with an equipped ability-61 item (`FUN_1070_0681`), clamped to 0..20,
+indexes the table at DS 1178:3cd8
 (5, 30, 35, 42, 48, 55, 63, 69, 75, 77, 78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98);
 the trap is disarmed if that beats a 0..100 roll (−6 without PC trait 4, +10 for
 types 8 and 11). Effects: 1 = (level/14 + 2)d10 to the PC, 2 = poison the PC
 (level/14 + 3), 3 = poison everyone (level/14 + 2), 4 = (level/13 + 3)d8 to
-everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 = disease
-everyone, 11 = town turns hostile.
+everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
+`FUN_10b0_16e6(pc, 2)` (dumbfounding) on everyone, 11 = town turns hostile.
 
 ## Known approximations in ported code
 
 * Traps: the EXE asks which PC springs a `who == 7` trap; the active PC does.
-  The disarm bonus from `FUN_xxxx(pc, 1)` isn't decoded (0 is used), and type 10's
-  disease amount is a guess (3).
-* `FUN_1018_99f2` (area effect) is approximated as a burst plus n damage to
-  every PC (towns 29 and 63).
-* Ghikra 14/16 split and rejoin the party; the engine moves the whole party.
-* Keep of Rentar-Ihrno 26: the four wandering monsters `FUN_1090_03f3` summons
-  aren't created, and the ending screen (`FUN_1098_0e09`) is a log line.
+* `FUN_1018_99f2` (`Engine::area_blast`): cells are masked when the obscurity
+  summed along the line from the centre is exactly 5 (`FUN_1080_0459` mode 0)
+  and effects land only on cells of obscurity < 5, but the line walk is the
+  engine's own, and PCs take the damage untyped (`FUN_10b0_9676`'s damage types
+  and armour aren't ported).
+* Keep of Rentar-Ihrno 26: the ending screen (`FUN_1098_0e09`) is a log line.
+* `FUN_1090_03f3`'s spot search loops until a wandering location is more than
+  4 squares from the party or outside the town rectangle; the EXE would hang if
+  none is, the engine gives up after 1000 tries.
 * Dial dialogs 0xcdf, 0xcf4 and 0xd39 are shown as information only; their
   clickable dials aren't modelled.
 * Talk specials and special deaths that change creatures use the creature's slot
@@ -377,9 +388,13 @@ everyone, 11 = town turns hostile.
 * Outdoor erased specials are remembered for the session. The EXE clears the id
   in its loaded sector data, which is never saved and is reloaded from
   `OUTDOOR.DAT` when the sector scrolls out, so the engine remembers them longer.
-* The engine doesn't keep `creature_save`. When it gives a remembered-town slot
-  to a different town, the slot's monster records still belong to the old town,
-  so the original EXE would restore the wrong monsters there.
+* A remembered town's creatures (below) are written with the EXE's record
+  layout, but the engine fills only what it models; status words, spell points
+  and byte `+ 0x47` (facing) are 0.
+* The fresh-load branch of `FUN_10d8_0107` also drops any creature whose start
+  square is outside the town rectangle (`FUN_1080_02e9`), and a few other
+  checks (`FUN_1080_0fee` for wide creatures, start species `M`/`{`); the
+  engine doesn't do those yet.
 
 ## Erased specials and remembered towns
 
@@ -395,6 +410,24 @@ already has a slot reuses it; otherwise slot `party + 0x831c` is taken and that
 index advances mod 4. On entry, a town with a slot gets
 `misc_i = (misc_i & 0x18) | (setup[i] & 0xe7)`. Any other town starts fresh, so
 its one-shot specials fire again. Unused slots hold town 200.
+
+The same slot also keeps the town's creatures (`creature_save`). On leaving,
+Code28 (10d8:25c0) copies the town's whole creature block (town data
+`1160:0x1427`, `0x1594` bytes) to party `+ 0x1416 + i × 0x1594`: 60 records of
+`0x5c` bytes, then the town number at `+ 0x1590` (that is the
+`0x29a6 + i × 0x1594` word above) and the town-hostile flag at `+ 0x1592`
+(set by `FUN_1070_23b9`). A record is `+ 0` active, `+ 2` attitude, `+ 4`
+species, `+ 5/6` location, `+ 7` the `0x44`-byte monster record built by
+`FUN_1090_0000` from the Data39 columns (`+ 9` health, `+ 0xb` maximum, ...),
+`+ 0x4b` mobile, `+ 0x4c` summoned, `+ 0x4e` the 14-byte creature start record.
+On entering a town that holds a slot (Code28.c:138-176) the slot's block comes
+back instead of the start list: creatures whose saved square is outside the
+town rectangle and summoned ones are dropped, the rest go back to their start
+squares with full health, and time flags 4..6 are checked again; the emptying
+rules then apply as for a fresh town. So a remembered town keeps its dead dead
+and stays hostile. The engine does this in `Engine::save_town_creatures_to_slot`
+and `Engine::restore_town_creatures`; its monster records match the EXE's in
+`exile3.sav` byte for byte (health, spell points, statuses and facing aside).
 
 Where these live in `.SAV`: `setup` comes right after the party record, and the
 current town's `misc_i` is at byte 183609, after the stored items and the
@@ -650,6 +683,21 @@ Buying from a list (`FUN_1020_06d9`, item code `(list + 1) × 1000 + slot`)
 zeroes that slot's variety, so the item stays gone until the next restock.
 `Engine::buy_shop_item` does the same.
 
-`FUN_1070_4025` is also the monster treasure roll: `FUN_1070_3afb` calls it to
-place loot after a fight. The engine has no item drops yet, so a victory pays
-only gold. That roll can be ported on top of `Engine::random_item`.
+`FUN_1070_4025` is also the monster treasure roll: `FUN_1070_3afb`
+(`Engine::drop_monster_treasure`) calls it for loot when a creature that wasn't
+summoned dies (`FUN_10c0_5051`, treasure class = creature `+ 0x21`, Data39
+`0xed8`; level = creature level / 2).
+
+* Gold: class 1 `get_ran(2, 1, 7) + 1`, else `(get_ran(1, 0, 6 × class +
+  2 × level + 10) + 5) × class`; +1 if the party's levels total ≤ 12, +2 more
+  if they total ≤ 60 and the gold is over 2. Over 3 gold, master item 0 gets
+  the amount as the word at bytes 2..3 and is placed on some rolls.
+* Five item rolls i: skipped unless `get_ran(1, 0, 100) ≤ party Luck +
+  chance[class][i]` (`0x1ad4`) and level[class][i] (`0x1a98`) ≥ 0. The item's
+  value must lie between `min = base[level][get_ran(0..9)]` (`0x1b9e`) and
+  `max = (Luck / 3 + 2 × (class − 1) + level + min) × mult[level][get_ran(0..9)]`
+  (`0x1b3a`); 1 time in 1001 the window is 100..10000. Up to three items are
+  rolled; the third is dropped only if over the maximum.
+* Picking up gold adds that word (capped at 3000), food (variety 11) adds it to
+  the food (`FUN_1070_2bbe`). Gold and food presets in `TOWN.DAT` put preset
+  `+ 4` there. Variety 4 is a bow, not food.

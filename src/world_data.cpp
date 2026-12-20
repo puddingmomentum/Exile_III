@@ -245,7 +245,7 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
             const uint8_t* pp = rec + 0x0ce + p * 10;
             const int16_t code = read_be16(pp + 2);
             if (code > 0 && code < 415 && pp[0] < dim && pp[1] < dim) {
-                t.preset_items.push_back({pp[0], pp[1], code, pp[6], pp[7], pp[8], pp[9]});
+                t.preset_items.push_back({pp[0], pp[1], code, pp[6], pp[7], pp[8], pp[9], read_be16(pp + 4)});
             }
         }
 

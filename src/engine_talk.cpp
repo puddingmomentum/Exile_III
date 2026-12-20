@@ -470,9 +470,8 @@ void Engine::buy_shop_item(size_t idx) {
             break;
         case 705:
         case 706:
-        case 707:
+        case 707: // FUN_1020_06d9 only sets main_status; health is left as it is
             pc.main_status = 1;
-            if (pc.cur_health <= 0) pc.cur_health = std::max<int16_t>(1, pc.max_health);
             break;
         case 708: pc.status[9] = 0; break;
         default: break;

@@ -264,16 +264,15 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
             return total;
         };
 
-        // Disarm: Disarm Traps + Luck / 2 + Dex bonus (FUN_10b0_87af) + 3 - level / 10
-        // (+2 with an ability-61 item), clamped to 0..20, against this table and a d100 roll.
+        // Disarm (10e0:0482..04f9): Disarm Traps + Luck / 2 + 3 - level / 10
+        // + 2 * (Dex bonus (FUN_10b0_87af) + 2 with an equipped ability-61 item),
+        // clamped to 0..20, against this table and a get_ran(1, 0, 100) roll.
         static constexpr int kDisarm[21] = {5, 30, 35, 42, 48, 55, 63, 69, 75, 77, 78,
                                             80, 82, 84, 86, 88, 90, 92, 94, 96, 98};
-        int bonus = 0;
-        for (const auto& it : pc.items) {
-            if (it.ability == 61) bonus = 2;
-        }
-        const int skill = std::clamp(pc.skills[14] + pc.skills[18] / 2 + pc_stat_bonus(who, 1) + 3 - lvl / 10 + bonus * 2, 0, 20);
-        int d100 = static_cast<int>(rng_() % 101);
+        int bonus = pc_stat_bonus(who, 1);
+        if (has_equipped_ability(who, 61)) bonus += 2; // FUN_1070_0681
+        const int skill = std::clamp(pc.skills[14] + pc.skills[18] / 2 + 3 - lvl / 10 + bonus * 2, 0, 20);
+        int d100 = get_ran(1, 0, 100);
         if (pc.traits[4] == 0) d100 -= 6;
         if (t == 8 || t == 11) d100 += 10;
         if (noclip_ || d100 < kDisarm[skill]) {
@@ -310,9 +309,9 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
         case 9: // big explosion: 15d8 to everyone
             damage_party(roll(15, 8), "A huge explosion!");
             break;
-        case 10: // dumbfounding cloud (FUN_10b0_16e6 on every PC -> status 9)
-            for (int i = 0; i < 6; ++i) pc_add_status(i, 9, 3);
+        case 10: // dumbfounding cloud: FUN_10b0_16e6(pc, 2) on every PC
             log("A cloud of dumbfounding gas bursts out!");
+            for (int i = 0; i < 6; ++i) dumbfound_pc(i, 2);
             break;
         default:
             break;
@@ -475,11 +474,17 @@ void Engine::on_monster_killed(const TownCreature& m) {
 //     when it is chopped, when its kill count (party + 0x7922 + 2 * town)
 //     passes the town's limit, or when one of a few towns' plot flags is set;
 //   * a creature whose kill flag is set stays dead.
-void Engine::apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town) const {
+//   A town restored from its slot (Engine::restore_town_creatures) skips the
+//   group and time-flag rules; the emptying and kill-flag rules apply to both.
+void Engine::apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town, bool restored) const {
     const bool chopped = town.chop_time > 0 && event_day_passed(town.chop_time, town.chop_key);
     std::vector<bool> kept(creatures.size(), false);
     for (size_t i = 0; i < creatures.size(); ++i) {
         auto& c = creatures[i];
+        if (restored) {
+            if (chopped && c.active && c.attitude % 2 == 1) kept[i] = true;
+            continue;
+        }
         if (c.group >= 200 && c.group < 205) c.active = false;
         const int day = c.monster_time % 1000, idx = c.monster_time / 1000;
         switch (c.time_flag) {
@@ -590,10 +595,8 @@ void Engine::drop_monster_treasure(int x, int y, int level, int treasure, int mo
     if (plvl <= 60 && gold > 2) gold += 2;
     if (gold > 3) {
         ItemRecord grec = master_item_record(0); // master item 0 = Gold
-        grec[2] = static_cast<uint8_t>(std::clamp(gold, 1, 255));
-        grec[13] = static_cast<uint8_t>(gold & 0xff);
-        grec[14] = static_cast<uint8_t>((gold >> 8) & 0xff);
-        grec[15] = 1;
+        grec[2] = static_cast<uint8_t>(gold & 0xff); // the amount is the word at bytes 2..3 (1070:3bdd)
+        grec[3] = static_cast<uint8_t>((gold >> 8) & 0xff);
         const int r = get_ran(1, 1, 9);
         if ((treasure > 1 && r < 7) || (treasure == 1 && r < 5) || mode == 1 ||
             (r < 6 && plvl < 30) || treasure > 2) {
@@ -613,8 +616,14 @@ void Engine::drop_monster_treasure(int x, int y, int level, int treasure, int mo
         const int base_v = tables_.treasure_val_base[static_cast<size_t>(item_lvl * 10 + r1)];
         const int r2 = get_ran(1, 0, 9);
         const int mult = tables_.treasure_val_mult[static_cast<size_t>(item_lvl * 10 + r2)];
+        // The item's value must lie in min_val..max_val (1070:3cc1..3d32);
+        // the 1-in-1001 jackpot makes the window 100..10000.
+        int min_val = base_v;
         int max_val = ((luck / 3) + (treasure - 1) * 2 + level + base_v) * mult;
-        if (get_ran(1, 0, 1000) == 500) max_val = 10000;
+        if (get_ran(1, 0, 1000) == 500) {
+            max_val = 10000;
+            min_val = 100;
+        }
         if (treasure == 1 && max_val > 100) {
             max_val = (get_ran(1, 0, 8) < 7) ? 100 : 0;
         }
@@ -624,10 +633,10 @@ void Engine::drop_monster_treasure(int x, int y, int level, int treasure, int mo
 
         ItemRecord rec = random_item(item_lvl);
         int val = item_total_val(rec);
-        if (val < item_lvl || val > max_val) {
+        if (val < min_val || val > max_val) {
             rec = random_item(item_lvl);
             val = item_total_val(rec);
-            if (val < item_lvl || val > max_val) {
+            if (val < min_val || val > max_val) {
                 rec = random_item(item_lvl);
                 val = item_total_val(rec);
                 if (val > max_val) rec = {};
@@ -679,15 +688,16 @@ void Engine::show_help_tip(int tip1, int tip2) {
 }
 
 // FUN_10b0_87af: stat bonus table loaded from Data48 + 0x24c8 for Str(0)/Dex(1)/Int(2),
-// plus trait 2 (+1 Int), ability-99 item in slots 0..15 (+1 Int), and trait 9 (+1 Str).
+// plus trait 2 (+1 Int), an equipped ability-99 item in slots 0..15 (+1 Int), and trait 9 (+1 Str).
 int Engine::pc_stat_bonus(int pc_idx, int stat) const {
     if (pc_idx < 0 || pc_idx >= 6 || stat < 0 || stat > 2) return 0;
     const auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
     int b = tables_.stat_bonus[static_cast<size_t>(std::clamp<int>(pc.skills[static_cast<size_t>(stat)], 0, 20))];
     if (stat == 2) {
         if (pc.traits[2]) ++b;
+        // FUN_1070_0681(pc, 99) < 0x10: an equipped ability-99 item in slots 0..15.
         for (size_t i = 0; i < pc.items.size() && i < 16; ++i) {
-            if (pc.items[i].ability == 99) { ++b; break; }
+            if (pc.items[i].equipped && pc.items[i].ability == 99) { ++b; break; }
         }
     }
     if (stat == 0 && pc.traits[9]) ++b;
@@ -730,9 +740,10 @@ void Engine::rejoin_party() {
 
 // FUN_1018_99f2(loc, n) -> FUN_1018_9a2b (Code4.c):
 // Uses Data32 + 0x0736 (9x9 explosion pattern) filled with code = n + 0x32 (50 + n).
-// Checks town 46 (24, 41) and town 23 slime craters (Data48 + 0x089c), masks out
-// opaque walls / out-of-LOS tiles, then rolls get_ran(n, 1, 6) fire damage on
+// Checks town 46 (24, 41) and town 23 slime craters (Data48 + 0x089c), masks
+// cells by obscurity as the EXE does, then rolls get_ran(n, 1, 6) fire damage on
 // living PCs and active creatures standing on any lit tile in the pattern.
+// PCs take it untyped: FUN_10b0_9676's damage types aren't ported.
 void Engine::area_blast(std::pair<int, int> loc, int amount) {
     const int code = amount + 0x32;
     if (mode_ == GameMode::Town && code >= 0x32 && code <= 0x59) {
@@ -765,9 +776,12 @@ void Engine::area_blast(std::pair<int, int> loc, int amount) {
             if (grid[idx] == 0) continue;
             const int tx = loc.first + (r - 4);
             const int ty = loc.second + (c - 4);
+            // 1018:9d1b: a cell whose line from the centre sums to exactly 5
+            // obscurity (FUN_1080_0459 mode 0) is masked; effects then land
+            // only on cells of obscurity < 5 (FUN_1080_0917).
             if (tx < 0 || ty < 0 || tx >= dim || ty >= dim ||
-                tables_.is_impassable(current_tile(tx, ty)) ||
-                !can_see(loc.first, loc.second, tx, ty)) {
+                sight_obscurity_sum(loc.first, loc.second, tx, ty) == 5 ||
+                tables_.obscurity(current_tile(tx, ty)) >= 5) {
                 grid[idx] = 0;
                 continue;
             }
@@ -816,66 +830,75 @@ void Engine::area_blast(std::pair<int, int> loc, int amount) {
     }
 }
 
-// FUN_1090_03f3 (town branch, Code19.c:202-238):
-// Respects town 28 (pbyte 0x1a4 <= 6) and town 103 (pbyte 0xc8a == 0) guards,
-// the 51-creature cap, and town kill limit; spawns group `grp` (0..3) from
-// TOWN.DAT header + 0x04 at a wandering loc (header + 0x14), including the
-// EXE's extra copies (grp > 1 && i == 0; grp == 3 && i == 1).
+// FUN_1090_03f3 (town branch, 1090:05c8..07de). Group g = get_ran(1, 0, 3)
+// is rolled first. Nothing happens in town 28 while byte 0x1a4 < 7, in town
+// 103 while byte 0xc8a is 0, if group g is empty (FUN_1090_0923), with more
+// than 50 creatures (FUN_1090_03bb), or unless the town's kill count is below
+// its limit. A spot is one of the 4 wandering locations (header + 0x14),
+// rerolled while it lies within 4 squares of the party and inside the town
+// rectangle (FUN_1080_0119 / FUN_1080_02e9). For each member i of the group:
+// one try at spot + (get_ran(0..4) - 2, get_ran(0..4) - 2), placed if the
+// square is free (FUN_1080_0cff); then two more rolls and, for g >= 2 and
+// i == 0, a second copy; then two more and, for g == 3 and i == 1, a third.
+// FUN_1090_3d56 places a creature hostile (attitude 3 for species 0x95..0x9a)
+// in the first of 60 records that is free.
 void Engine::spawn_town_wandering() {
+    const int grp = get_ran(1, 0, 3);
     if (mode_ != GameMode::Town || encounter_.active) return;
-    if (town_id_ == 28 && pbyte(0x1a4) <= 6) return;
+    if (town_id_ == 28 && pbyte(0x1a4) < 7) return;
     if (town_id_ == 103 && pbyte(0xc8a) == 0) return;
     const auto* t = world_.town(town_id_);
     if (!t) return;
-    int alive = 0;
-    for (const auto& c : active_creatures_) if (c.active && c.species != 0) ++alive;
-    if (alive >= 51) return;
-    const int kills = pword(0x7922 + town_id_ * 2);
-    if (t->max_kills > 0 && kills >= t->max_kills) return;
+    const auto& group = t->wandering[static_cast<size_t>(grp)];
+    if (group[0] == 0 && group[1] == 0 && group[2] == 0 && group[3] == 0) return;
+    auto count_active = [this]() {
+        int n = 0;
+        for (const auto& c : active_creatures_) if (c.active && c.species != 0) ++n;
+        return n;
+    };
+    if (count_active() > 50) return;
+    if (pword(0x7922 + town_id_ * 2) >= t->max_kills) return;
 
-    const int grp = get_ran(1, 0, 3);
-    bool any = false;
-    for (uint8_t sp : t->wandering[static_cast<size_t>(grp)]) if (sp > 0 && sp < 200) any = true;
-    if (!any) return;
-
-    auto loc = t->wandering_locs[static_cast<size_t>(get_ran(1, 0, 3))];
-    if ((loc.first == 0 && loc.second == 0) || loc.first >= t->size || loc.second >= t->size) {
-        loc = {static_cast<uint8_t>(std::clamp(town_x_ + 3, 1, t->size - 2)),
-               static_cast<uint8_t>(std::clamp(town_y_ + 3, 1, t->size - 2))};
+    std::pair<int, int> spot;
+    for (int tries = 0;; ++tries) { // the EXE loops until it finds one
+        const auto& l = t->wandering_locs[static_cast<size_t>(get_ran(1, 0, 3))];
+        spot = {l.first, l.second};
+        const bool near = std::abs(spot.first - town_x_) < 5 && std::abs(spot.second - town_y_) < 5;
+        if (!near || t->is_out_of_bounds(spot.first, spot.second) || tries >= 1000) break;
     }
 
-    auto place_one = [&](uint8_t sp) {
-        if (sp == 0 || sp >= 200 || alive >= 51) return;
-        int sx = -1, sy = -1;
-        for (int attempt = 0; attempt < 16; ++attempt) {
-            const int cx = std::clamp(static_cast<int>(loc.first) + get_ran(1, 0, 4) - 2, 1, t->size - 2);
-            const int cy = std::clamp(static_cast<int>(loc.second) + get_ran(1, 0, 4) - 2, 1, t->size - 2);
-            if (!tables_.is_impassable(current_tile(cx, cy)) && monster_at(cx, cy) == nullptr &&
-                !(cx == town_x_ && cy == town_y_)) {
-                sx = cx;
-                sy = cy;
-                break;
-            }
-        }
-        if (sx < 0) return;
+    auto place = [&]() {
+        const int x = static_cast<int8_t>(static_cast<uint8_t>(spot.first + get_ran(1, 0, 4) - 2));
+        const int y = static_cast<int8_t>(static_cast<uint8_t>(spot.second + get_ran(1, 0, 4) - 2));
+        return std::make_pair(x, y);
+    };
+    auto blocked = [&](std::pair<int, int> at) {
+        const int dim = town_dim();
+        if (at.first < 0 || at.second < 0 || at.first >= dim || at.second >= dim) return true;
+        return tables_.is_impassable(current_tile(at.first, at.second)) || monster_at(at.first, at.second) != nullptr ||
+               (at.first == town_x_ && at.second == town_y_);
+    };
+    auto add = [&](uint8_t sp, std::pair<int, int> at) {
+        if (count_active() >= 60) return;
         TownCreature nc;
         nc.active = true;
         nc.species = sp;
-        nc.attitude = 1;
+        nc.attitude = (sp > 0x94 && sp < 0x9b) ? 3 : 1;
         nc.mobile = 1;
-        nc.x = static_cast<uint8_t>(sx);
-        nc.y = static_cast<uint8_t>(sy);
-        nc.hp = nc.max_hp = std::max<int>(4, tables_.monster_max_hp(sp));
+        nc.x = static_cast<uint8_t>(at.first);
+        nc.y = static_cast<uint8_t>(at.second);
+        nc.hp = nc.max_hp = tables_.monster_max_hp(sp);
         active_creatures_.push_back(nc);
-        ++alive;
     };
-
     for (int i = 0; i < 4; ++i) {
-        const uint8_t sp = t->wandering[static_cast<size_t>(grp)][static_cast<size_t>(i)];
+        const uint8_t sp = group[static_cast<size_t>(i)];
         if (sp == 0) continue;
-        place_one(sp);
-        if (grp > 1 && i == 0) place_one(t->wandering[static_cast<size_t>(grp)][0]);
-        if (grp == 3 && i == 1) place_one(t->wandering[3][1]);
+        auto at = place();
+        if (!blocked(at)) add(sp, at);
+        at = place();
+        if (grp >= 2 && i == 0 && !blocked(at)) add(sp, at);
+        at = place();
+        if (grp == 3 && i == 1 && !blocked(at)) add(sp, at);
     }
 }
 
@@ -953,6 +976,39 @@ int Engine::count_pcs_with_trait(int trait) const {
 }
 
 // Raises one status of a living PC, capped at 8 as in the EXE.
+// FUN_1070_0681: true if the PC has an equipped item with this ability.
+bool Engine::has_equipped_ability(int pc_idx, int ability) const {
+    if (pc_idx < 0 || pc_idx >= 6) return false;
+    for (const auto& it : party_pcs_[static_cast<size_t>(pc_idx)].items) {
+        if (it.variety != 0 && it.equipped && it.ability == ability) return true;
+    }
+    return false;
+}
+
+// FUN_10b0_16e6(pc, amount): dumbfound a living PC. Roll get_ran(1, 0, 90),
+// 10 less with an equipped ability-75 item ("Ring of Will glows."); a roll
+// under the PC's level takes 2 off the amount. Nothing left: "saved";
+// otherwise status 9 += amount (at most 8), sound 0x43, help tip 28.
+void Engine::dumbfound_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    int r = get_ran(1, 0, 90);
+    if (has_equipped_ability(pc_idx, 75)) {
+        log("  Ring of Will glows.");
+        r -= 10;
+    }
+    if (r < pc.level) amount -= 2;
+    if (amount < 1) {
+        log("  " + pc.name + " saved.");
+        return;
+    }
+    pc.status[9] = static_cast<int16_t>(std::min(8, pc.status[9] + amount));
+    log("  " + pc.name + " dumbfounded.");
+    if (sfx_enabled_) assets_.play_sound(0x43);
+    show_help_tip(0x1c, 0);
+}
+
 void Engine::pc_add_status(int pc_idx, int status, int amount) {
     if (pc_idx < 0 || pc_idx >= 6 || status < 0 || status >= 15) return;
     auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];

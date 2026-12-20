@@ -12,14 +12,14 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
    - `PcItem::weight` (byte 19) decoded in `decode_item_record`; 16-byte `traits` (`0x70c..0x71b`, including Frail).
    - `item_weight` (`FUN_1070_094b`), `pc_max_weight` (`FUN_1070_082e`), `pc_carry_weight` (`FUN_1070_08aa`), and `pc_give_item` (`FUN_1070_01d1`, incl. auto-equip cursed ability `129`) wired into shops, alchemy, and item transfer.
 2. **`creature_save` persistence (`party + 0x29a6`)** — Done
-   - `remember_current_town()` serializes live town monsters into `creature_save[slot]` (`party + 0x29a6 + slot * 0x1594`) so `.SAV` files never carry stale monsters from evicted towns.
+   - `remember_current_town()` copies the town's creature block into `party + 0x1416 + slot * 0x1594` (EXE layout, monster records from `FUN_1090_0000`, town number at `+ 0x1590`, hostile flag at `+ 0x1592`); `enter_town` restores it for remembered towns (`FUN_10d8_0107`).
 3. **Outdoor 96×96 rolling viewport (`party + 0x12e2`)** — Done
-   - `update_outdoor_view_corner()` shifts `(base_out_c_x_, base_out_c_y_)` whenever the party moves within 6 squares of an edge and keeps `party_rec_[0x12e2..0x12e3]` in sync.
+   - `update_outdoor_view_corner()` shifts `(base_out_c_x_, base_out_c_y_)` by `FUN_1010_7169`'s rules (west x < 6 and 0 < cx < 7, east x > 90 and cx < 5, north y < 6, south y > 90 and cy < 8) and keeps `party_rec_[0x12e2..0x12e3]` in sync.
 4. **Shared special helpers** — Done
    - Party split/rejoin (`FUN_10e0_0806` / `FUN_10e0_0907`, `party + 0xc64..0xc67`, `main_status += 10`).
-   - Radius-2 area-effect blast (`FUN_1018_99f2`) with passable-tile fire fields and creature/party damage.
+   - Explosion (`FUN_1018_99f2`): 3×3 Data32 pattern, obscurity masking, `get_ran(n, 1, 6)` fire damage (PC damage untyped).
    - Town wandering monster spawner (`FUN_1090_03f3` town branch, `TOWN.DAT` header `+0x04/+0x14`) wired into Keep of Rentar-Ihrno special 26.
-   - Traps (`FUN_10e0_03ae`): `FUN_10b0_87af` Dexterity bonus added to disarm roll; case 10 fixed to dumbfounding (`status[9]`, `FUN_10b0_16e6`).
+   - Traps (`FUN_10e0_03ae`): disarm adds `2 × (Dex bonus + 2 with an equipped ability-61 item)`; case 10 is `FUN_10b0_16e6(pc, 2)` with its resistance roll.
 - **Exit Gate:** All Phase 1 headless CTests passing in `tests/test_exile3.cpp`.
 
 ---
@@ -77,7 +77,7 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
 *Bring the core RPG math to 1:1 EXE fidelity.*
 
 1. **Item special abilities (`ability` byte 10):** Audit and port all active/passive item abilities (usable wands/scrolls/potions, weapon procs, armor resistances).
-2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, breath/caster AI, morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease, `FUN_10b0_16e6` dumbfounding).
+2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, breath/caster AI, morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), typed PC damage (`FUN_10b0_9676`).
 3. **Spell targeting & shapes:** Add per-PC targeting for single-target buffs/heals, exact wall/ring AoE patterns, and remaining spell edge cases.
 4. **Optional polish:** EXE debug keys (`FUN_1010_4890`) behind a flag.
 - **Exit Gate:** Regression test suite covering combat math, item abilities, status resistances, and cross-loading saves between original `EXILE3.EXE` and the C++ port.

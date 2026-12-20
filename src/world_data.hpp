@@ -105,6 +105,7 @@ struct PresetItem {
     uint8_t always = 0;
     uint8_t property = 0;
     uint8_t contained = 0;
+    int16_t amount = -1; // preset + 4: gold/food amount (item word 2..3), else ignored here
 };
 
 struct Town {

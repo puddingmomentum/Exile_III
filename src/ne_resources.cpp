@@ -171,7 +171,8 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         tables.terrain_pic[i] = read_u16(d33.data() + 0x00a0 + i * 2);
     }
 
-    auto d39 = read_segment(39); // Data39 (1130): m_pic[200] @ 0x1068, m_x_width @ 0x1130, m_y_width @ 0x11f8
+    auto d39 = read_segment(39);
+    tables.data39 = d39; // Data39 (1130): m_pic[200] @ 0x1068, m_x_width @ 0x1130, m_y_width @ 0x11f8
     if (d39.size() < 0x11f8 + 200) {
         error = "Segment 39 (Data39) too small for monster graphic tables";
         return false;

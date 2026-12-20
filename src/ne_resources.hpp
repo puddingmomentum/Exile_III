@@ -104,6 +104,7 @@ struct GameTables {
     std::array<uint8_t, 200> monst_pic{};        // Data39 (seg 39) + 0x1068
     std::array<uint8_t, 200> monst_x_width{};    // Data39 (seg 39) + 0x1130
     std::array<uint8_t, 200> monst_y_width{};    // Data39 (seg 39) + 0x11f8
+    std::vector<uint8_t> data39;                 // Data39 (seg 39) raw: monster columns for FUN_1090_0000
     std::array<uint8_t, 200> monst_level{};      // Data39 (seg 39) + 0x0000
     std::array<uint16_t, 200> monst_health{};    // Data39 (seg 39) + 0x00c8
     std::array<uint8_t, 200> monst_armor{};      // Data39 (seg 39) + 0x0258

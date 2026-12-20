@@ -282,6 +282,7 @@ int main(int argc, char** argv) {
         // Goblin Lair: kill flags, treasure, a dialog-gated move between towns.
         check(eng.test_pbyte(0x84 + 448) == 1, "exile3.sav already has Goblin Lair kill flag [44][8] set");
         eng.test_set_pbyte(0x84 + 448, 0);
+        eng.test_forget_town(44); // the save remembers town 44 with creature 0 dead
         eng.test_enter_town(44, 30, 9);
         eng.test_close_all_popups();
         check(eng.test_creature_active(0), "Goblin Lair creature 0 present");
@@ -405,6 +406,7 @@ int main(int argc, char** argv) {
 
         // Creature time flags (creature-start byte 5).
         eng.test_set_day(3);
+        eng.test_forget_town(21); // time flags 7/8 apply when a town is loaded fresh
         eng.test_enter_town(21, 5, 8);
         eng.test_close_all_popups();
         check(!eng.test_creature_active(11) && eng.test_creature_active(15),
@@ -442,6 +444,7 @@ int main(int argc, char** argv) {
               "Town 5: flag-4 creature present while (age / 1000) % 3 == 0, flag-5 while it is 1");
         eng.test_set_day(3);
         eng.test_set_pword(0x7922 + 44 * 2, 101);
+        eng.test_forget_town(44); // left earlier, so it would come back from its slot
         eng.test_enter_town(44, 30, 9);
         eng.test_close_all_popups();
         check(eng.test_count_active() == 0, "Goblin Lair empties once its kill count passes its limit of 100");
@@ -942,19 +945,101 @@ int main(int argc, char** argv) {
             const size_t live_krizsan = eng.test_active_creature_count();
             eng.test_remember_town();
             const int kslot = eng.town_memory().slot_of(0);
-            check(kslot >= 0 && eng.test_load_slot_creatures(kslot, 0) == live_krizsan && live_krizsan > 0,
+            check(kslot >= 0 && eng.test_restore_creatures(0) == live_krizsan && live_krizsan > 0,
                   "remember_current_town persists live monsters into creature_save[slot] (party + 0x29a6)");
+            {
+                // EXE slot layout (Code28 at 10d8:25c0): records at party + 0x1416 + slot * 0x1594,
+                // the town number at + 0x1590 (= 0x29a6 + slot * 0x1594), hostile flag at + 0x1592.
+                const int b = 0x1416 + kslot * 0x1594;
+                bool rec_ok = eng.test_pword(0x29a6 + kslot * 0x1594) == 0;
+                bool found = false;
+                for (int m = 0; m < 60 && !found; ++m) {
+                    const int r = b + m * 0x5c;
+                    if (eng.test_pword(r) != 1) continue;
+                    found = true;
+                    const int sp = eng.test_pbyte(r + 4);
+                    rec_ok = rec_ok && sp != 0 && eng.test_pbyte(r + 7) == sp && eng.test_pword(r + 0x0b) > 0 &&
+                             eng.test_pword(r + 9) == eng.test_pword(r + 0x0b) && eng.test_pbyte(r + 0x4e) == sp;
+                }
+                check(rec_ok && found, "creature_save uses the EXE layout: party + 0x1416 + slot * 0x1594, town number at + 0x1590");
 
-            // Outdoor 96x96 rolling viewport (party + 0x12e2)
-            eng.test_go_outdoors(7 * 48 + 40, 8 * 48 + 40);
-            eng.test_update_outdoor_view();
-            const auto c0 = eng.test_outdoor_view_corner();
-            eng.test_go_outdoors(c0.first * 48 + 3, c0.second * 48 + 3); // within 6 of top-left edge
-            eng.test_update_outdoor_view();
-            const auto c1 = eng.test_outdoor_view_corner();
-            check(c1.first == c0.first - 1 && c1.second == c0.second - 1 &&
-                      *eng.test_party_rec(0x12e2) == c1.first && *eng.test_party_rec(0x12e3) == c1.second,
-                  "Outdoor 96x96 view corner shifts when within 6 tiles of edge (party + 0x12e2)");
+                // FUN_1090_0000 rebuilds the records the EXE wrote into exile3.sav (all but
+                // health, spell points, statuses and the runtime byte + 0x40).
+                e3::Engine fresh;
+                e3::Config fcfg = ecfg;
+                bool built = fresh.init(fcfg, err);
+                int records = 0, matching = 0;
+                for (int sl = 0; sl < 4 && built; ++sl) {
+                    for (int m = 0; m < 60; ++m) {
+                        const int r = 0x1416 + sl * 0x1594 + m * 0x5c;
+                        const int sp = fresh.test_pbyte(r + 4);
+                        if (fresh.test_pword(r) == 0 || sp == 0) continue;
+                        ++records;
+                        const auto mr = fresh.test_monster_record(static_cast<uint8_t>(sp));
+                        bool same = true;
+                        for (int i = 0; i < 0x44; ++i) {
+                            if ((i >= 2 && i < 10) || (i >= 0x22 && i <= 0x40)) continue;
+                            same = same && mr[static_cast<size_t>(i)] == fresh.test_pbyte(r + 7 + i);
+                        }
+                        matching += same ? 1 : 0;
+                    }
+                }
+                fresh.shutdown();
+                check(built && records > 50 && matching == records, "FUN_1090_0000 monster records match the EXE's in exile3.sav");
+
+                // Leaving four towns fills slot 3 without touching what follows the slots.
+                eng.test_set_pword(0x7922 + 2 * 5, 7);
+                eng.test_set_pbyte(0x6ccc, 9);
+                for (int tn : {1, 2, 3, 4, 5}) {
+                    eng.test_enter_town(tn, 10, 10);
+                    eng.test_close_all_popups();
+                    eng.test_remember_town();
+                }
+                check(eng.test_pword(0x7922 + 2 * 5) == 7 && eng.test_pbyte(0x6ccc) == 9,
+                      "Saving creatures into slot 3 leaves the merchant lists and kill counts alone");
+                eng.test_set_pword(0x7922 + 2 * 5, 0);
+
+                // Re-entering a remembered town brings back its creatures (FUN_10d8_0107):
+                // the dead stay dead, the hostile flag returns.
+                eng.test_forget_town(4);
+                eng.test_enter_town(4, 10, 10);
+                eng.test_close_all_popups();
+                const int before = eng.test_count_active();
+                int victim = -1;
+                for (int m = 0; m < 60 && victim < 0; ++m) if (eng.test_creature_active(m)) victim = m;
+                eng.test_kill_creature(victim);
+                eng.test_make_town_hostile();
+                eng.test_remember_town();
+                eng.test_enter_town(4, 10, 10);
+                eng.test_close_all_popups();
+                check(victim >= 0 && eng.test_count_active() == before - 1 && !eng.test_creature_active(victim) &&
+                          eng.test_town_hostile(),
+                      "A remembered town keeps its dead dead and stays hostile");
+                eng.test_forget_town(4);
+                eng.test_enter_town(4, 10, 10);
+                eng.test_close_all_popups();
+                check(!eng.test_town_hostile() && eng.test_creature_active(victim), "A forgotten town starts fresh");
+            }
+
+            // Outdoor 96x96 rolling viewport (party + 0x12e2), FUN_1010_7169 rules.
+            auto corner_after = [&](int wx, int wy) {
+                eng.test_go_outdoors(wx, wy);
+                eng.test_update_outdoor_view();
+                return eng.test_outdoor_view_corner();
+            };
+            const auto c0 = corner_after(3 * 48 + 40, 4 * 48 + 40); // outside the old view: recentres on (3, 4)
+            const auto c1 = corner_after(3 * 48 + 3, 4 * 48 + 3);   // within 6 of the top-left edge
+            check(c0 == std::make_pair(3, 4) && c1 == std::make_pair(2, 3) &&
+                      *eng.test_party_rec(0x12e2) == 2 && *eng.test_party_rec(0x12e3) == 3,
+                  "Outdoor 96x96 view corner shifts west/north at local x/y < 6 (party + 0x12e2)");
+            corner_after(4 * 48 + 40, 4 * 48 + 40);                 // corner (4, 4)
+            const auto c2 = corner_after(4 * 48 + 90, 4 * 48 + 40); // local x 90: no shift
+            const auto c3 = corner_after(4 * 48 + 91, 4 * 48 + 40); // local x 91, cx 4 < 5: east
+            const auto c4 = corner_after(5 * 48 + 91, 4 * 48 + 40); // cx 5: never further east
+            check(c2.first == 4 && c3.first == 5 && c4.first == 5, "The view moves east only past local x 90 and while cx < 5");
+            corner_after(7 * 48 + 40, 4 * 48 + 40);                 // corner (7, 4)
+            const auto c5 = corner_after(7 * 48 + 3, 4 * 48 + 40);
+            check(c5.first == 7, "The view doesn't move west from cx 7");
 
             // Party split & rejoin (FUN_10e0_0806 / FUN_10e0_0907)
             eng.test_enter_town(41, 15, 15);
@@ -974,6 +1059,11 @@ int main(int argc, char** argv) {
             eng.test_spawn_town_wandering();
             check(eng.test_active_creature_count() > before_w,
                   "spawn_town_wandering spawns hostile creatures from town header + 0x04");
+            eng.test_set_pword(0x7922 + 44 * 2, 100); // at the limit: the EXE needs kills < limit
+            const size_t at_limit = eng.test_active_creature_count();
+            for (int k = 0; k < 8; ++k) eng.test_spawn_town_wandering();
+            check(eng.test_active_creature_count() == at_limit, "No wandering spawns once the kill count reaches the town's limit");
+            eng.test_set_pword(0x7922 + 44 * 2, 0);
         }
 
         // Phase 2 parity tests: post-combat treasure drops (FUN_1070_3afb),
@@ -1010,6 +1100,66 @@ int main(int argc, char** argv) {
             eng.test_buy(0); // Cure Dumbfounding (now index 0, 100g)
             check(eng.test_pc(0).status[2] == 0 && eng.test_pc(0).status[9] == 0 && eng.test_shop_size() == 0,
                   "Buying Cure Poison and Cure Dumbfounding clears statuses and empties healer list");
+            eng.test_set_pc_main_status(0, 2); // dead
+            eng.test_set_pc_hp(0, 0);
+            eng.test_exe_shop(3, 0, 0, 2);
+            for (size_t k = 0; k < eng.test_shop_size(); ++k) {
+                if (eng.test_shop_name(k) == "Raise Dead") { eng.test_buy(k); break; }
+            }
+            check(eng.test_pc(0).main_status == 1 && eng.test_pc(0).cur_health == 0,
+                  "Raise Dead only sets main_status 1 (FUN_1020_06d9 case 0x2c2)");
+            eng.test_set_pc_hp(0, eng.test_pc(0).max_health);
+            eng.test_close_all_popups();
+
+            // Gold and food pickup amounts (FUN_1070_2bbe): the word at item bytes 2..3.
+            {
+                e3::PcItem g;
+                g.variety = 3;
+                g.raw[2] = 0x40; g.raw[3] = 0x01; // 320
+                e3::PcItem big = g;
+                big.raw[2] = 0x88; big.raw[3] = 0x13; // 5000
+                e3::PcItem f;
+                f.variety = 11;
+                f.raw[2] = 12;
+                check(e3::Engine::test_gold_food_amount(g) == 320 && e3::Engine::test_gold_food_amount(big) == 3000 &&
+                          e3::Engine::test_gold_food_amount(f) == 12,
+                      "Gold adds the word at bytes 2..3 (capped at 3000); food adds that word too");
+            }
+
+            // FUN_10b0_16e6: a roll (0..90) under the PC's level takes 2 off the amount.
+            {
+                auto& p0 = eng.test_pc_mut(0);
+                const int16_t old_level = p0.level;
+                p0.status[9] = 0;
+                p0.level = 100; // always under: amount 2 - 2 = 0, saved
+                eng.test_dumbfound(0, 2);
+                const bool saved = p0.status[9] == 0;
+                p0.level = 0;   // never under
+                eng.test_dumbfound(0, 2);
+                const bool hit = p0.status[9] == 2;
+                eng.test_dumbfound(0, 7);
+                const bool capped = p0.status[9] == 8;
+                p0.level = old_level;
+                p0.status[9] = 0;
+                eng.test_close_all_popups();
+                check(saved && hit && capped, "Dumbfounding (FUN_10b0_16e6): a high level saves; status 9 rises by the amount, at most 8");
+            }
+
+            // FUN_10b0_87af: the ability-99 Int bonus needs the item equipped (FUN_1070_0681).
+            {
+                auto& p0 = eng.test_pc_mut(0);
+                const auto saved_items = p0.items;
+                const int base = eng.test_pc_stat_bonus(0, 2);
+                e3::PcItem amulet;
+                amulet.variety = 13;
+                amulet.ability = 99;
+                p0.items.insert(p0.items.begin(), amulet);
+                const int carried = eng.test_pc_stat_bonus(0, 2);
+                p0.items.front().equipped = true;
+                const int worn = eng.test_pc_stat_bonus(0, 2);
+                p0.items = saved_items;
+                check(carried == base && worn == base + 1, "The ability-99 Int bonus counts only an equipped item");
+            }
 
             // 3. Summoned-creature tracking (FUN_10c0_5051)
             eng.test_set_pword(0x832f + 0, 3);  // Type 3 slay job in slot 0
