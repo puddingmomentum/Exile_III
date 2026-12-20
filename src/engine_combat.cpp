@@ -402,8 +402,8 @@ int Engine::roll_monster_damage(uint8_t species) {
 // FUN_10b0_9676 kind 0 (6 undead, 7 demon) + 30. If it took health: Martyr's
 // Shield (status 10) shares the damage back ("Shares damage!"), and the first
 // attack poisons by the monster's poison (FUN_10b0_933f). A miss: "Misses.",
-// sound 2. chance[] is Data32 + 0. The engine's monsters have no bless or web
-// statuses, and the combat parry word isn't ported, so those terms are 0.
+// sound 2. chance[] is Data32 + 0. Bless and webs are the monster's status 1
+// and 6; the combat parry word isn't ported, so that term is 0.
 // Each hit that took health then runs the special ability (monster_touch_effect).
 void Engine::monster_melee(TownCreature& c, int vi, int tx, int ty) {
     auto& victim = party_pcs_[static_cast<size_t>(vi)];
@@ -421,8 +421,10 @@ void Engine::monster_melee(TownCreature& c, int vi, int tx, int ty) {
         const int a = static_cast<int16_t>(attacks[i]);
         if (a <= 0) continue;
         if (victim.main_status != 1 || !c.active) break;
-        int roll = get_ran(1, 0, 100) + 5 * victim.status[1] + 5 * pc_stat_bonus(vi, 1) - 15;
-        int dam = get_ran(a / 100 + 1, 1, a % 100) - victim.status[1] + 1;
+        const int bless = std::min<int>(8, c.status[1]);
+        int roll = get_ran(1, 0, 100) - 5 * bless + 5 * victim.status[1] + 5 * pc_stat_bonus(vi, 1) - 15 +
+                   5 * (c.status[6] / 3);
+        int dam = get_ran(a / 100 + 1, 1, a % 100) + bless - victim.status[1] + 1;
         if (victim.status[11] > 0 || victim.status[12] > 0) {
             roll -= 80;
             dam *= 2;
@@ -585,16 +587,16 @@ bool Engine::monster_breathe(TownCreature& c, int vi) {
 //        + 5 * status 1 - 5 * obscurity between them; damage get_ran(n, 1, 7)
 //        + min(10, bless); a hit if chance[n * 2] >= roll, FUN_10b0_9676
 //        type 1300 (kind 0, with "takes"), else "Misses %s.".
-// chance[] is Data32 + 0, whose words 21..40 are all 99. The engine's
-// monsters keep no bless, and the combat parry word (DS 0x4972) isn't
-// ported, so those terms are 0.
+// chance[] is Data32 + 0, whose words 21..40 are all 99. Bless is the
+// monster's status 1; the combat parry word (DS 0x4972) isn't ported, so
+// that term is 0.
 void Engine::monster_ranged(TownCreature& c, int vi) {
     const uint8_t sp = c.species;
     if (sp >= 200 || vi < 0 || vi >= 6) return;
     if (party_pcs_[static_cast<size_t>(vi)].main_status != 1) return;
     const int ab = tables_.monst_ability[sp];
     const std::string who = monster_name(sp);
-    const int bless = 0;
+    const int bless = c.status[1];
     auto chance = [this](int i) {
         if (i < 0) return static_cast<int>(tables_.skill_chance[0]);
         return i <= 20 ? static_cast<int>(tables_.skill_chance[static_cast<size_t>(i)]) : 99;
@@ -1788,6 +1790,7 @@ void Engine::fire_ranged_at_nearest() {
 void Engine::step_monsters() {
     if (mode_ != GameMode::Town) return;
     const int dim = town_dim();
+    tick_monster_spell_state();
 
     for (auto& c : active_creatures_) {
         if (c.active && c.summoned > 0 && c.summoned < 100) {
@@ -1854,9 +1857,7 @@ void Engine::step_monsters() {
             return alive.empty() ? -1 : alive[rng_() % alive.size()];
         };
 
-        const bool in_antimagic = has_field_kind(c.x, c.y, 6);
         const bool fleeing = (c.fear > 0) || (c.max_hp > 0 && c.hp * 4 < c.max_hp && tables_.monster_lvl(c.species) < 12);
-        const bool can_cast = !in_antimagic && (tables_.monst_mu[c.species] > 0 || tables_.monst_cl[c.species] > 0);
         const uint8_t breath = tables_.monst_breath[c.species];
         const uint8_t ability = tables_.monst_ability[c.species];
         // FUN_1018_4929: breath, spells and ranged abilities need the target
@@ -1865,61 +1866,43 @@ void Engine::step_monsters() {
         const int edist = square_distance(c.x, c.y, tx, ty);
         const bool in_sight = sight_obscurity_sum(c.x, c.y, tx, ty) < 5 && sight_obscurity_sum(tx, ty, c.x, c.y) < 5;
 
-        // Enemy Priest AI: heal a wounded hostile ally
-        if (!fleeing && !in_antimagic && tables_.monst_cl[c.species] > 0 && (rng_() % 3 == 0)) {
-            bool healed_ally = false;
-            for (auto& ally : active_creatures_) {
-                if (!ally.active || ally.species == 0 || ally.attitude != 1) continue;
-                if (ally.hp * 2 < ally.max_hp &&
-                    std::max(std::abs(ally.x - c.x), std::abs(ally.y - c.y)) <= 6) {
-                    const int amt = 10 + static_cast<int>(rng_() % 12) + tables_.monst_cl[c.species] * 2;
-                    ally.hp = std::min(ally.max_hp, ally.hp + amt);
-                    spawn_burst(ally.x, ally.y, 15, 180);
-                    spawn_floating_text(ally.x, ally.y, "+" + std::to_string(amt), {85, 240, 110, 255});
-                    if (sfx_enabled_) assets_.play_sound(kSfxHeal);
-                    log(monster_name(c.species) + " heals " + monster_name(ally.species) + "!");
-                    healed_ally = true;
-                    break;
-                }
-            }
-            if (healed_ally) continue;
-        }
-
         // 1018:51b5: breath when get_ran(1, 1, 8) < 4 within 7.
         if (!fleeing && in_sight && breath > 0 && get_ran(1, 1, 8) < 4 && edist <= 7) {
             const int vi = pick_victim();
             if (vi >= 0 && monster_breathe(c, vi)) continue;
         }
 
-        // Spells (the engine's own; FUN_1018_7a51 / 888e aren't ported).
-        if (!fleeing && dist >= 2 && dist <= 6 && can_cast && (rng_() % 2 == 0)) {
-            const int vi = pick_victim();
-            if (vi < 0) continue;
-            auto& victim = party_pcs_[static_cast<size_t>(vi)];
-            if (can_cast && tables_.monst_mu[c.species] >= 3 && (rng_() % 3 == 0)) {
-                if (rng_() % 2 == 0) {
-                    add_field(tx, ty, 0, 5, 6, 1);
-                    spawn_burst(tx, ty, 14, 180);
-                    if (sfx_enabled_) assets_.play_sound(kSfxMage);
-                    log(monster_name(c.species) + " casts Web at " + victim.name + "!");
-                } else {
-                    victim.status[3] = static_cast<int16_t>(std::max<int>(-6, victim.status[3] - 3));
-                    spawn_burst(tx, ty, 14, 180);
-                    if (sfx_enabled_) assets_.play_sound(kSfxMage);
-                    log(monster_name(c.species) + " slows " + victim.name + "!");
+        // 1018:5230: a mage (Data39 0xbb8) when get_ran(1, 1, 10) < 9, or < 6
+        // if it is also a priest; 1018:52e5: a priest (0xc80) when
+        // get_ran(1, 1, 8) < 7. Next to the target, 1 in 3 (get_ran(1, 0, 2)
+        // == 2) it doesn't cast unless its level is over 9 (a mage also if its
+        // species is 0xa0 or more). It casts within 10; trying counts as its
+        // action, whatever the spell routine does.
+        if (!fleeing && in_sight) {
+            const uint8_t mu = tables_.monst_mu[c.species];
+            const uint8_t cl = tables_.monst_cl[c.species];
+            const int lvl = tables_.monst_level[c.species];
+            const bool adjacent = dist <= 1;
+            if (mu > 0 && get_ran(1, 1, 10) < (cl > 0 ? 6 : 9)) {
+                const bool skip = adjacent && get_ran(1, 0, 2) >= 2 && c.species < 0xa0 && lvl <= 9;
+                if (!skip && edist <= 10) {
+                    const int vi = pick_victim();
+                    if (vi >= 0) {
+                        monster_cast(ci, vi, false);
+                        continue;
+                    }
                 }
-                continue;
             }
-            const int power = 5 + tables_.monst_mu[c.species] * 2 + tables_.monst_cl[c.species] * 2;
-            // A spell bolt is fire (kind 1); + 30: no "takes" line.
-            const int raw = std::max(1, power + static_cast<int>(rng_() % 7));
-            const int dmg = damage_pc_dealt(vi, raw, 31);
-            hit_flash_ms_ = now_ms_ + 150;
-            spawn_floating_text(tx, ty, dmg == 0 ? "INVULN!" : ("-" + std::to_string(dmg)), {255, 70, 55, 255});
-            spawn_projectile(c.x, c.y, tx, ty, 2, 13, 180);
-            if (sfx_enabled_) assets_.play_sound(kSfxFire);
-            log(monster_name(c.species) + " blasts " + victim.name + " (" + std::to_string(dmg) + ")!");
-            continue;
+            if (cl > 0 && get_ran(1, 1, 8) < 7) {
+                const bool skip = adjacent && get_ran(1, 0, 2) >= 2 && lvl <= 9;
+                if (!skip && edist <= 10) {
+                    const int vi = pick_victim();
+                    if (vi >= 0) {
+                        monster_cast(ci, vi, true);
+                        continue;
+                    }
+                }
+            }
         }
 
         // 1018:537a: a ranged special ability a (Data32 0x66 range > 0) when

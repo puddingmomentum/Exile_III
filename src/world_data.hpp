@@ -83,6 +83,14 @@ struct TownCreature {
     int slow = 0;
     int asleep = 0;
     int fear = 0;
+    // Monster record + 6 / + 8 (creature + 0xd / + 0xf): spell points, -1 until
+    // set from the species (FUN_1090_0000: level x 8, x 16 from species 0xb1,
+    // for a caster). Record + 0x22: status[15] as a PC's (1 bless, 3 haste or
+    // slow, 6 webs, 9 dumbfounded, 10 Martyr's Shield); the engine's own poison,
+    // slow and asleep fields above are kept apart.
+    int sp = -1;
+    int max_sp = -1;
+    std::array<int16_t, 15> status{};
     int save_slot = -1; // index 0..59 in current_town_type if loaded from .SAV
     // Creature-start bytes 8 and 9 (record + 0x56/0x57 in a save). Group 200..204
     // starts hidden until a special calls FUN_1090_4053; otherwise, if group or

@@ -396,6 +396,36 @@ public:
         c.hp = c.max_hp = 1000;
         monster_ranged(c, pc);
     }
+    // Places species sp next to the party / PC pc and has it cast once; returns its index.
+    size_t test_monster_cast(uint8_t sp, int pc, bool priest, int sp_points = -1) {
+        TownCreature c;
+        c.species = sp;
+        c.attitude = 1;
+        const auto [px, py] = pc_spot(pc);
+        c.x = static_cast<uint8_t>(px + 2);
+        c.y = static_cast<uint8_t>(py);
+        c.hp = c.max_hp = tables_.monster_max_hp(sp);
+        c.active = true;
+        init_monster_sp(c);
+        if (sp_points >= 0) c.sp = sp_points;
+        active_creatures_.push_back(c);
+        const size_t ci = active_creatures_.size() - 1;
+        monster_cast(ci, pc, priest);
+        return ci;
+    }
+    TownCreature& test_creature(size_t i) { return active_creatures_[i]; }
+    // Creature ci casts spell s at PC pc; area spells land on the PC's square.
+    void test_monster_spell_effect(size_t ci, int pc, bool priest, int s) {
+        const auto t = combat_mode_ ? pc_spot(pc) : std::make_pair(town_x_, town_y_);
+        monster_spell_effect(ci, pc, priest, s, t, t);
+    }
+    size_t test_creature_count() const { return active_creatures_.size(); }
+    void test_truncate_creatures(size_t n) { if (n < active_creatures_.size()) active_creatures_.resize(n); }
+    void test_pattern_effect(int which, int x, int y, int code) {
+        pattern_effect(which == 0 ? tables_.single_pattern : (which == 1 ? tables_.blast_pattern : tables_.gorgon_pattern), {x, y}, code);
+    }
+    int test_monster_side_value(int x, int y, int r) const { return monster_side_value(x, y, r); }
+    void test_tick_monster_spell_state() { tick_monster_spell_state(); }
     bool test_monster_breathe(uint8_t sp, int pc) {
         TownCreature c;
         c.species = sp;
@@ -650,7 +680,7 @@ private:
     void on_monster_killed(const TownCreature& m);
     void apply_creature_start_rules(std::vector<TownCreature>& creatures, const Town& town, bool restored = false) const;
     int town_level() const;                                     // atoi(string 30002 + 20 * town)
-    void area_blast(std::pair<int, int> loc, int amount);       // FUN_1018_99f2 (approximation)
+    void area_blast(std::pair<int, int> loc, int amount);       // FUN_1018_99f2
     TownCreature* creature_by_start(int idx);
     bool event_day_passed(int day, int idx) const;              // FUN_10d0_54b8
     bool plague_stopped(int plague_idx) const;
@@ -737,6 +767,17 @@ private:
     bool monster_breathe(TownCreature& c, int pc);              // FUN_1018_78ca
     void monster_ranged(TownCreature& c, int pc);               // FUN_1018_6e1a
     void monster_field_hit(int x, int y, int what);             // FUN_1018_d1e1 / d2d2 / d396
+    // Monster spells (engine_monster_spells.cpp).
+    void init_monster_sp(TownCreature& c) const;                // FUN_1090_0000 record + 6 / + 8
+    void tick_monster_spell_state();                            // FUN_1018_5d0b (statuses 1, 3, 6, 9; SP)
+    int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
+    std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c
+    void monster_spell_damage(TownCreature& m, int dmg, int type); // FUN_10c0_4af4 (approximation)
+    void pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<int, int> loc, int code); // FUN_1018_9a2b
+    bool monster_summon(size_t caster, uint8_t species, int turns); // FUN_1090_3f2c
+    void monster_cast(size_t ci, int pc, bool priest);          // FUN_1018_7a51 / FUN_1018_888e
+    void monster_spell_effect(size_t ci, int pc, bool priest, int spell, std::pair<int, int> target,
+                              std::pair<int, int> area);
 
     void use_or_equip_item(size_t item_idx);
     void drop_item(size_t item_idx);

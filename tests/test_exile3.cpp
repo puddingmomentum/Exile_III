@@ -3,6 +3,7 @@
 #include "specials.hpp"
 #include "world_data.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -1375,6 +1376,139 @@ int main(int argc, char** argv) {
                           "Monster missiles (FUN_1018_6e1a) roll get_ran(dice, 1, 7) and skip a hidden PC; heat ray 7d6 fire; breath 6d8 / 3 outside combat");
                     check(drained_sp && spat && web_thrown && cursed && slept && gaze_resisted && stoned,
                           "Ranged specials: spell drain halves SP, acid 6, web 3, stinking cloud curses, gorgon sleeps, gaze stones unless ability 25");
+                }
+                // FUN_1018_7a51 / FUN_1018_888e monster spells, against PC 0.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.skills[18] = 0;
+                        pi.traits[1] = 0;
+                        pi.traits[13] = 0;
+                    }
+                    const size_t n0 = eng.test_creature_count();
+                    const auto& tb = eng.test_tables();
+                    const bool tables_ok =
+                        tb.monster_mage_cost[12] == 4 && tb.monster_mage_area[12] == 1 && tb.monster_mage_area[13] == 0 &&
+                        tb.monster_mage_pick[0] == 1 && tb.monster_mage_pick[6 * 18 + 5] == 27 &&
+                        tb.monster_mage_special[6 * 4 + 3] == 27 && tb.monster_priest_pick[6 * 10] == 26 &&
+                        tb.monster_priest_special[6 * 4 + 3] == 24 && tb.monster_priest_cost[19] == 10 &&
+                        tb.monster_priest_area[18] == 1 && tb.monster_priest_area[26] == 1 && tb.summon_beast[0] == 82 &&
+                        tb.summon_major[15] == 129 && tb.single_pattern[4 * 9 + 4] == 1 && tb.single_pattern[4 * 9 + 5] == 0 &&
+                        tb.monster_mage_names.size() == 28 && tb.monster_mage_names[1] == "Spark" &&
+                        tb.monster_mage_names[27] == "Shockwave" && tb.monster_priest_names.size() == 27 &&
+                        tb.monster_priest_names[1] == "Minor Bless" && tb.monster_priest_names[26] == "Divine Thud";
+                    p0.max_health = p0.cur_health = 30000;
+                    // Too few spell points: gains 1, casts nothing.
+                    const size_t mage = eng.test_monster_cast(27, 0, false, 0); // level 5, mage 2
+                    const bool short_sp = eng.test_creature(mage).sp == 1 && p0.cur_health == 30000;
+                    const size_t big = eng.test_monster_cast(29, 0, false, 0);  // level 25, mage 7
+                    const bool sp_ok = eng.test_creature(big).max_sp == 200 && eng.test_creature(mage).max_sp == 40;
+                    auto lost = [&](int s, bool priest, size_t who = 0) {
+                        const int h = p0.cur_health;
+                        eng.test_monster_spell_effect(who, 0, priest, s);
+                        return h - p0.cur_health;
+                    };
+                    bool dmg_ok = true;
+                    for (int k = 0; k < 20; ++k) {
+                        const int spark = lost(1, false, mage);      // get_ran(2, 1, 4) fire
+                        const int flame = lost(5, false, mage);      // get_ran(level 5, 1, 4) fire
+                        const int kill = lost(23, false, mage);      // get_ran(3, 1, 10) + 35 magic
+                        const int ice = lost(16, false, mage);       // get_ran(level / 5 + 5, 1, 8) cold
+                        const int fireball = lost(12, false, mage);  // get_ran(min(29, 5 * 3 / 4 + 1), 1, 6) on the square
+                        const int shock = lost(27, false, mage);     // 2 away: get_ran(3, 1, 6) kind 4
+                        dmg_ok = dmg_ok && spark >= 2 && spark <= 8 && flame >= 5 && flame <= 20 && kill >= 38 &&
+                                 kill <= 65 && ice >= 6 && ice <= 48 && fireball >= 4 && fireball <= 24 && shock >= 3 &&
+                                 shock <= 18;
+                    }
+                    eng.test_monster_spell_effect(mage, 0, false, 6); // Minor Poison 2..3
+                    const bool poisoned = p0.status[2] >= 2 && p0.status[2] <= 3;
+                    eng.test_monster_spell_effect(mage, 0, false, 7); // Slow: level / 2 + 2
+                    const bool slowed = p0.status[3] == -4;
+                    eng.test_monster_spell_effect(mage, 0, false, 14); // Web: the 5x5 pattern webs 3
+                    const bool webbed = p0.status[6] == 3;
+                    eng.test_monster_spell_effect(mage, 0, false, 3); // Strength: bless + 3
+                    eng.test_monster_spell_effect(mage, 0, false, 2); // Minor Haste: + 2
+                    const bool self_ok = eng.test_creature(mage).status[1] == 3 && eng.test_creature(mage).status[3] == 2;
+                    const size_t before = eng.test_creature_count();
+                    eng.test_monster_spell_effect(mage, 0, false, 10); // Summon Beast
+                    bool beast = false;
+                    if (eng.test_creature_count() == before + 1) {
+                        const auto& b = eng.test_creature(before);
+                        beast = std::find(tb.summon_beast.begin(), tb.summon_beast.end(), b.species) != tb.summon_beast.end() &&
+                                b.attitude == 1 && b.summoned >= 3 && b.summoned <= 12;
+                    }
+                    // Priest: species 21, level 3, priest 2.
+                    const size_t pr = eng.test_monster_cast(21, 0, true, 0);
+                    auto& prc = eng.test_creature(pr);
+                    prc.hp = 1;
+                    eng.test_monster_spell_effect(pr, 0, true, 2); // Light Heal: get_ran(2, 1, 4) + 2, up to the maximum
+                    const bool healed = prc.hp >= std::min(5, prc.max_hp) && prc.hp <= std::min(11, prc.max_hp);
+                    eng.test_monster_spell_effect(pr, 0, true, 5); // Bless from 0: 5
+                    const bool bless5 = prc.status[1] == 5;
+                    eng.test_monster_spell_effect(pr, 0, true, 5); // Bless again: 3 (as compiled)
+                    const bool bless3 = prc.status[1] == 3;
+                    eng.test_monster_spell_effect(pr, 0, true, 6); // Curse 2..3
+                    const bool cursed = p0.status[1] <= -2 && p0.status[1] >= -3;
+                    p0.level = 0;
+                    eng.test_monster_spell_effect(pr, 0, true, 9); // Disease 2..4
+                    const bool diseased = p0.status[7] >= 2 && p0.status[7] <= 4;
+                    eng.test_monster_spell_effect(pr, 0, true, 15); // Martyr's Shield: + 5
+                    prc.hp = 1;
+                    eng.test_monster_spell_effect(pr, 0, true, 25); // Avatar
+                    const bool avatar = prc.hp == prc.max_hp && prc.status[1] == 8 && prc.status[3] == 8 && prc.status[10] == 8;
+                    bool wrack_ok = true;
+                    for (int k = 0; k < 20; ++k) {
+                        const int w = lost(3, true, pr);   // Wrack: get_ran(2, 1, 4) kind 4
+                        const int sm = lost(12, true, pr); // Smite: get_ran(4, 1, 6) + 2 cold
+                        wrack_ok = wrack_ok && w >= 2 && w <= 8 && sm >= 6 && sm <= 26;
+                    }
+                    // FUN_1018_5d0b: SP + 2 every 4th turn; bless steps down on even turns.
+                    auto& mc = eng.test_creature(mage);
+                    mc.sp = 0;
+                    mc.status[1] = 3;
+                    const uint32_t age0 = eng.test_age();
+                    eng.test_set_age(400);
+                    eng.test_tick_monster_spell_state();
+                    const bool ticked = mc.sp == 2 && mc.status[1] == 2;
+                    eng.test_set_age(age0);
+                    // FUN_1018_9a2b codes 4 / 5 on the party's square.
+                    bool pattern_ok = true;
+                    for (int k = 0; k < 20; ++k) {
+                        int h = p0.cur_health;
+                        eng.test_pattern_effect(0, eng.test_party_pos().first, eng.test_party_pos().second, 5); // get_ran(1, 1, 6) + 1 fire
+                        const int fire = h - p0.cur_health;
+                        h = p0.cur_health;
+                        eng.test_pattern_effect(0, eng.test_party_pos().first, eng.test_party_pos().second, 4); // get_ran(2, 1, 6) kind 3
+                        const int force = h - p0.cur_health;
+                        pattern_ok = pattern_ok && fire >= 2 && fire <= 7 && force >= 2 && force <= 12;
+                    }
+                    // Whole casts (choice included) by 7th-level casters: some spell is paid for.
+                    eng.test_truncate_creatures(n0);
+                    bool paid = false;
+                    for (int k = 0; k < 40; ++k) {
+                        p0.cur_health = 30000;
+                        p0.main_status = 1;
+                        const size_t ci = eng.test_monster_cast(98, 0, k % 2 == 1); // mage 7, priest 7
+                        const auto& cc = eng.test_creature(ci);
+                        paid = paid || cc.sp < cc.max_sp;
+                        eng.test_truncate_creatures(n0);
+                    }
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(paid, "Monster casts choose and pay for spells (FUN_1018_7a51 / 888e selection)");
+                    check(tables_ok && sp_ok && short_sp,
+                          "Monster spell tables (Data32 0x3f6/0x4f2/0x52a/0x5b6, Data48 0x642..0x7a9, names); SP level x 8; too few SP gains 1");
+                    check(dmg_ok && poisoned && slowed && webbed && self_ok && beast,
+                          "Monster mage spells: Spark, Flame, Kill, Ice Bolt, Fireball, Shockwave damage; poison, slow, web; Strength/Haste; Summon Beast");
+                    check(healed && bless5 && bless3 && cursed && diseased && avatar && wrack_ok,
+                          "Monster priest spells: Light Heal, Bless (3 after the first), Curse, Disease, Avatar, Wrack, Smite");
+                    check(ticked && pattern_ok,
+                          "Monster SP regain 2 every 4th turn; FUN_1018_9a2b codes 4 (2d6 kind 3) and 5 (1d6+1 fire) hit the party's square");
                 }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");

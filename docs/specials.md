@@ -415,17 +415,21 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
 ## Known approximations in ported code
 
 * Traps: the EXE asks which PC springs a `who == 7` trap; the active PC does.
-* `FUN_1018_99f2` (`Engine::area_blast`): cells are masked when the obscurity
-  summed along the line from the centre is exactly 5 (`FUN_1080_0459` mode 0)
-  and effects land only on cells of obscurity < 5, but the line walk is the
-  engine's own.
+* `FUN_1018_99f2` (`Engine::area_blast`) and the monster spells' areas go
+  through `FUN_1018_9a2b` (`Engine::pattern_effect`): cells are masked when the
+  obscurity summed along the line from the centre is exactly 5
+  (`FUN_1080_0459` mode 0) and effects land only on cells of obscurity < 5,
+  but the line walk is the engine's own. Creature damage there and in
+  Shockwave is an approximation of `FUN_10c0_4af4` (resistance 1 halves, 2
+  stops; no experience); creature web, curse and sleep use the engine's own
+  fields.
 * `FUN_10b0_9676` (`Engine::damage_pc`) leaves out the combat parry word
   (DS `0x4972 + 2 × pc`) and the accumulate-only mode (DS `0x3d59`) used while
   a spell's area is drawn.
 * Monster attacks go through `damage_pc` with the EXE's kinds: melee is kind 0,
   6 for undead (m_type 7, Data39 `0xa28`) or 7 for demons (m_type 8), + 30
-  (`FUN_1018_60ff` at 1018:638b). The engine's own monster spell bolt is fire
-  (kind 1). Missiles, rays and breath are the EXE's (below).
+  (`FUN_1018_60ff` at 1018:638b). Missiles, rays, breath and spells are the
+  EXE's (below).
 * Monster ranged attacks (`FUN_1018_4929`, the monster's turn). With the
   target in sight both ways (`FUN_1080_1187` / `12c9`: obscurity sum < 5),
   in this order, the first that happens is the monster's action:
@@ -437,8 +441,13 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
      n = Data48 `0x878`[b % 10] (0, 1, 2, 3, 4, 5, 7, 10, 17, 23). Outside
      combat (game mode < 10) it does a third. It lands on the target square
      (`FUN_1018_a7f9`) as `FUN_10b0_9676` of that kind. "<monster> breathes."
-  2. Mage and priest spells (`FUN_1018_7a51` / `888e`): not ported; the
-     engine casts its own.
+  2. Mage spells (Data39 `0xbb8` > 0) when `get_ran(1, 1, 10) <` 9 (6 if
+     also a priest), then priest spells (`0xc80` > 0) when
+     `get_ran(1, 1, 8) < 7`. Next to the target, 1 in 3
+     (`get_ran(1, 0, 2) == 2`) the monster doesn't cast unless its level is
+     over 9 (a mage also if its species is `0xa0` or more). It casts within
+     distance 10: `FUN_1018_7a51` / `888e` (`Engine::monster_cast`; see
+     "Monster spells" below). Trying is the monster's action, whatever happens.
   3. The special ability a (record `+ 0x1b`) if Data32 `0x66`[a] (range) > 0,
      `get_ran(1, 1, 8) <` Data32 `0xb6`[a], within range, and either not next
      to the target or a > 7 other than `0x14` and `0x21`:
@@ -469,8 +478,8 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   − 5 × obscurity between them; damage = `get_ran(n, 1, 7)` + min(10, bless).
   It hits if chance[n × 2] ≥ roll, as `FUN_10b0_9676` type 1300 (kind 0, with
   the "takes" line), else "Misses %s.". chance[] is Data32 + 0; its words
-  21..40 are all 99. Not ported: monster bless (0), the combat parry word, and
-  attacks on monsters (targets ≥ 100). The engine's fields from these
+  21..40 are all 99. Bless is the monster's status 1. Not ported: the combat
+  parry word, and attacks on monsters (targets ≥ 100). The engine's fields from these
   attacks are drawn but have no effect on later turns. The engine's monsters
   still only act on a target within 8 squares (Chebyshev) that they can see,
   and its own fleeing rule stops all attacks.
@@ -485,8 +494,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   that takes health is shared back by Martyr's Shield (status 10), and the
   first attack poisons by the monster's poison (Data39 `0xe10`,
   `FUN_10b0_933f`: an equipped ability-1 item takes off its word + 1, abilities
-  `0x4d` and `0x7f` 1 each, trait 13 adds 1). Monster bless/webs and the
-  combat parry word are 0 in the engine. Every hit that takes health then runs
+  `0x4d` and `0x7f` 1 each, trait 13 adds 1). Monster bless (status 1) takes
+  5 × min(8, bless) off the roll and adds min(8, bless) to the damage; its
+  webs (status 6) add 5 × (webs / 3) to the roll. The combat parry word is 0
+  in the engine. Every hit that takes health then runs
   the monster's special ability (monster record `+ 0x1b`, Data39 `0xfa0`;
   `Engine::monster_touch_effect`, 1018:64a4):
 
@@ -510,6 +521,97 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   item prevents acid.
   Until this port the engine read the attacks 200 bytes too
   far (Data39 1200/1600/2000), so every monster had another species' attacks.
+* Monster spells (`FUN_1018_7a51` mage, `FUN_1018_888e` priest;
+  `engine_monster_spells.cpp`). Spell points are monster record `+ 6` /
+  `+ 8` (creature `+ 0xd` / `+ 0xf`): level × 8 (× 16 from species `0xb1`)
+  for a caster, full at the start; `FUN_1018_5d0b` adds 2 every 4th turn
+  (party age) while below the maximum and steps dumbfounding (status 9)
+  toward 0, and on even turns steps bless, haste/slow and webs (1, 3, 6).
+  Monster statuses are the record's 15 words at `+ 0x22` (as a PC's).
+
+  A cast does nothing in antimagic or at a dead PC. The level row is
+  max(1, level − status 9) − 1 (7 rows). The area square (`FUN_1018_965c`)
+  is the best-scoring square within distance 8, in sight of the caster, not
+  obscured and more than 1 away; the score is `FUN_1018_97f6`(square, 1):
+  each creature within 1 (Chebyshev) adds its level, or takes it away if
+  hostile (odd attitude); each living PC within 1 adds 10 in combat, and
+  outside combat the party adds 20 if within 1 and in sight. It must beat
+  10 (ties go to a coin flip, scanning x then y). The spell:
+
+  1. health × 4 < maximum and `get_ran(1, 0, 10) < 9`: the row's "hurt" spell;
+  2. mage: slowed (status 3 < 0) and `get_ran(1, 0, 10) < 7`, or status 3
+     = 0 and `< 5`: the "slowed" spell if any; priest: only when slowed;
+  3. `97f6`(caster, 3), negated for a hostile caster, ≤ −10 and
+     `get_ran(1, 0, 10) < 7`: the "outnumbered" spell if any;
+  4. mage: area score > 50 and `get_ran(1, 0, 10) < 7`: the "many foes" spell
+     if any (the priest's version of this test can never pass);
+  5. the row's `get_ran(1, 0, 17)` pick (priest `get_ran(1, 0, 9)`).
+
+  A hasted mage (status 3 > 0) turns Minor / Major Haste into the "hurt"
+  spell. An area spell (Data48 `0x678` / `0x6e2`) with no area square is
+  picked again from the row's first 10, and if it is still one, nothing
+  happens. Area spells land on the area square, the rest on the target (the
+  party outside combat); either square in antimagic stops it. Mage
+  Shockwave becomes Major Summoning for an even-attitude caster or when
+  `97f6`(caster, 10) < 45; priest Major Heal / Heal All at full health
+  becomes Bless All / Summon Host. Short of the cost (Data48 `0x642` /
+  `0x6ae`), the caster gains 1 SP and casts nothing. Otherwise it pays and
+  logs "%s casts:" / "  %s" (names: DS `0x3368` / `0x33d4`, strings at the
+  start of Code27).
+
+  Tables (Data32): mage picks `0x3f6` (7 × 18), mage specials `0x4f2`
+  (7 × slowed, outnumbered, many foes, hurt), priest picks `0x52a` (7 × 10),
+  priest specials `0x5b6`. Summon lists (Data48): Summon Beast `0x770` (5),
+  Weak Summoning `0x775` (20), Summoning `0x789` (16), Major Summoning
+  `0x799` (16).
+
+  | Mage | Effect |
+  |---|---|
+  | 1 Spark | `get_ran(2, 1, 4)` fire |
+  | 2 Minor Haste / 3 Strength | caster status 3 + 2 / status 1 + 3 |
+  | 4 Flame Cloud | `9a2b` single square, code 5 (fire wall; 1d6+1 fire) on the target |
+  | 5 Flame | `get_ran(level, 1, 4)` fire |
+  | 6 Minor Poison / 15 Poison / 22 Major Poison | poison `get_ran(1, 0, 1)` + 2 / `get_ran(1, 0, 3)` + 4 / `get_ran(1, 1, 2)` + 6 |
+  | 7 Slow / 8 Dumbfound | slow level / 2 + 2 / dumbfound 2 |
+  | 9 Stinking Cloud | 3×3 (Data32 `0x736`) code 7 at the area square |
+  | 10 Summon Beast | one from `0x770` for `get_ran(3, 1, 4)` turns |
+  | 11 Conflagration | 5×5 (Data32 `0x7da`) code 5 |
+  | 12 Fireball / 19 Firestorm | 3×3 / 5×5, `get_ran(min(29, level × 3 / 4 + 1 / + 4), 1, 6)` fire |
+  | 13 / 20 / 26 Summoning | weak `get_ran(2, 1, 3)` + 1, normal `get_ran(2, 1, 2)` + 1, major `get_ran(1, 2, 3)` creatures for `get_ran(4, 1, 4)` turns; a failure says "  Summon failed." and stops |
+  | 14 Web | 5×5 code 1 (webs 3) |
+  | 16 Ice Bolt | `get_ran(level / 5 + 5, 1, 8)` cold |
+  | 17 Slow Group | PCs within 8 (a hostile caster) and the other side's creatures within 7: slow level / 4 + 2 |
+  | 18 Major Haste | same-attitude creatures within 8: status 3 + 3 |
+  | 21 Shockstorm | 5×5 code 4 (force wall; 2d6 kind 3) |
+  | 23 Kill | `get_ran(3, 1, 10)` + 35 kind 3 |
+  | 24 Daemon | species `0x55` for `get_ran(3, 1, 4)` turns |
+  | 25 Major Blessing | same-attitude creatures within 8: health + `get_ran(2, 1, 10)` (no cap), bless + `get_ran(3, 1, 4)` (≤ 8), webs 0, slow cleared; morale isn't kept |
+  | 27 Shockwave | `FUN_1018_a624`: everyone 1..10 away, `get_ran(d / 2 + 2, 1, 6)` kind 4 (creatures only in sight) |
+
+  | Priest | Effect |
+  |---|---|
+  | 1 Minor Bless / 5 Bless | status 1 = min(8, (bless + (spell = 1)) ≠ 0 ? 3 : 5), as compiled: Bless gives 5 only from 0 |
+  | 2 / 10 / 17 / 20 heals | the caster: `get_ran(2, 1, 4)` + 2 / `get_ran(3, 1, 6)` / `get_ran(5, 1, 6)` + 3 / 50, up to the maximum |
+  | 3 Wrack / 7 Wound / 12 Smite | `get_ran(2, 1, 4)` kind 4 / `get_ran(2, 1, 6)` + 2 kind 3 / `get_ran(4, 1, 6)` + 2 cold |
+  | 4 Stumble | single square code 1 (web) on the target |
+  | 6 Curse / 9 Disease | curse `get_ran(1, 0, 1)` + 2 / disease `get_ran(1, 0, 2)` + 2 |
+  | 8 / 22 Summon Spirit / Guardian | species `0x7d` / `0x7a` for `get_ran(3, 1, 4)` turns |
+  | 11 Holy Scourge | slow `get_ran(1, 0, 2)` + 2, curse `get_ran(1, 0, 2)` + 3 |
+  | 13 Curse All / 23 Pestilence | PCs within 8 and the other side within 7: curse `get_ran(2, 0, 2)` + 2 / disease `get_ran(1, 0, 2)` + 2 |
+  | 14 Sticks to Snakes | `get_ran(1, 1, 4)` + 2 snakes (species 100 1 in 8, else 99) |
+  | 15 Martyr's Shield | caster status 10 = min(10, + 5) |
+  | 16 Bless All / 24 Revive All | same-attitude creatures within 8: bless + `get_ran(2, 1, 4)` (≤ 8) / health + the same roll |
+  | 18 Flamestrike | 3×3, `get_ran(level / 2 + 4, 1, 6)` fire |
+  | 19 Summon Host | species `0x7e`, then up to 4 of `0x7d`, for `get_ran(3, 1, 4)` + 1 turns |
+  | 21 Unholy Ravaging | `get_ran(4, 1, 8)` kind 3, slow 6, poison `get_ran(1, 0, 2)` + 5 |
+  | 25 Avatar | "  %s is an avatar!": full health, bless 8, haste 8, Martyr's Shield 8, poison / webs / disease / dumbfounding 0 |
+  | 26 Divine Thud | 5×5, `get_ran(min(29, level × 3 / 4 + 5), 1, 6)` magic |
+
+  Not ported: monster haste and slow (status 3) don't change how often a
+  monster acts, and its Martyr's Shield doesn't hurt attackers; summoned
+  creatures go on the nearest free square within 3 (not `FUN_1090_2612`'s
+  search) and keep the plain time (the EXE adds 100 for a hostile caster);
+  only PCs are targets.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

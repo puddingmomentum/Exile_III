@@ -97,7 +97,7 @@ struct GameTables {
     std::array<int16_t, 21> stat_bonus{};          // Data48 + 0x24c8: FUN_10b0_87af stat bonus table (0..20)
     std::array<std::pair<uint8_t, uint8_t>, 5> slime_craters{}; // Data48 + 0x089c: town 23 blast targets
     std::array<int16_t, 21> skill_chance{};        // Data32 + 0: chance by skill 0..20 (Defence, Luck rolls in FUN_10b0_9676/9e2d)
-    std::array<uint8_t, 81> blast_pattern{};       // Data32 + 0x0736: 9x9 explosion pattern for FUN_1018_99f2
+    std::array<uint8_t, 81> blast_pattern{};       // Data32 + 0x0736: 9x9 grid holding a 3x3 square, FUN_1018_99f2's pattern
     uint16_t item_loc_word = 0;                  // + 0x194e: bytes 21..22 of a converted master item (FUN_1068_0886)
     std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0
     std::array<uint8_t, 256> terrain_blocked{};  // Data48 (seg 48) + 0x1c7e
@@ -126,6 +126,22 @@ struct GameTables {
     std::array<int16_t, 3> breath_missile{};     // Data48 + 0x872: missile graphic of breath type
     std::array<int16_t, 14> breath_dice{};       // Data48 + 0x878: breath get_ran(n + 2, 1, 8)
     std::array<uint8_t, 81> gorgon_pattern{};    // Data32 + 0x7da: 9x9 pattern of ability 32's cloud
+    std::array<uint8_t, 81> single_pattern{};    // Data32 + 0x640: 9x9 pattern, centre square only
+    // Monster spells (FUN_1018_7a51 mage, FUN_1018_888e priest), by caster level row 0..6.
+    std::array<int16_t, 7 * 18> monster_mage_pick{};    // Data32 + 0x3f6: 18 picks a row
+    std::array<int16_t, 7 * 4> monster_mage_special{};  // Data32 + 0x4f2: slowed, outnumbered, many foes, hurt
+    std::array<int16_t, 7 * 10> monster_priest_pick{};  // Data32 + 0x52a: 10 picks a row
+    std::array<int16_t, 7 * 4> monster_priest_special{};// Data32 + 0x5b6: slowed, outnumbered, (unused), hurt
+    std::array<int16_t, 28> monster_mage_cost{};        // Data48 + 0x642: SP of mage spell 1..27
+    std::array<int16_t, 28> monster_mage_area{};        // Data48 + 0x678: > 0: cast at a square
+    std::array<int16_t, 27> monster_priest_cost{};      // Data48 + 0x6ae
+    std::array<int16_t, 27> monster_priest_area{};      // Data48 + 0x6e2
+    std::array<uint8_t, 5> summon_beast{};              // Data48 + 0x770: Summon Beast species
+    std::array<uint8_t, 20> summon_weak{};              // Data48 + 0x775: Weak Summoning
+    std::array<uint8_t, 16> summon_normal{};            // Data48 + 0x789: Summoning
+    std::array<uint8_t, 16> summon_major{};             // Data48 + 0x799: Major Summoning
+    std::vector<std::string> monster_mage_names;        // DS 0x3368 -> Code27 + 0: mage spells 1..27 (index 0 unused)
+    std::vector<std::string> monster_priest_names;      // DS 0x33d4 -> Code27 + 279: priest spells 1..26
     std::array<uint8_t, 200> monst_treasure{};   // Data39 (seg 39) + 0x0ed8 (0..4, creature +0x21)
     std::array<uint8_t, 200> monst_magic_res{};  // Data39 (seg 39) + 0x12c0 (0=none,1=res,2=imm)
     std::array<uint8_t, 200> monst_fire_res{};   // Data39 (seg 39) + 0x1388

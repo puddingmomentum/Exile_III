@@ -17,7 +17,7 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
    - `update_outdoor_view_corner()` shifts `(base_out_c_x_, base_out_c_y_)` by `FUN_1010_7169`'s rules (west x < 6 and 0 < cx < 7, east x > 90 and cx < 5, north y < 6, south y > 90 and cy < 8) and keeps `party_rec_[0x12e2..0x12e3]` in sync.
 4. **Shared special helpers** — Done
    - Party split/rejoin (`FUN_10e0_0806` / `FUN_10e0_0907`, `party + 0xc64..0xc67`, `main_status += 10`).
-   - Explosion (`FUN_1018_99f2`): 3×3 Data32 pattern, obscurity masking, `get_ran(n, 1, 6)` fire damage (PC damage untyped).
+   - Explosion (`FUN_1018_99f2`): 3×3 Data32 pattern, obscurity masking, `get_ran(n, 1, 6)` fire damage, through the shared `FUN_1018_9a2b` port (`Engine::pattern_effect`).
    - Town wandering monster spawner (`FUN_1090_03f3` town branch, `TOWN.DAT` header `+0x04/+0x14`) wired into Keep of Rentar-Ihrno special 26.
    - Traps (`FUN_10e0_03ae`): disarm adds `2 × (Dex bonus + 2 with an equipped ability-61 item)`; case 10 is `FUN_10b0_16e6(pc, 2)` with its resistance roll.
 - **Exit Gate:** All Phase 1 headless CTests passing in `tests/test_exile3.cpp`.
@@ -77,7 +77,7 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
 *Bring the core RPG math to 1:1 EXE fidelity.*
 
 1. **Item special abilities (`ability` byte 10):** Audit and port all active/passive item abilities (usable wands/scrolls/potions, weapon procs, armor resistances).
-2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, caster AI (`FUN_1018_7a51` / `888e`; monster missiles, rays and breath are ported from `FUN_1018_6e1a` / `78ca`), morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), and routing monster attacks and hazards through the ported typed PC damage (`FUN_10b0_9676`, `Engine::damage_pc`).
+2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, caster AI (monster spells `FUN_1018_7a51` / `888e`, missiles, rays and breath `FUN_1018_6e1a` / `78ca` are ported; monster haste/slow timing and attacks on monsters are not), morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), and routing monster attacks and hazards through the ported typed PC damage (`FUN_10b0_9676`, `Engine::damage_pc`).
 3. **Spell targeting & shapes:** Add per-PC targeting for single-target buffs/heals, exact wall/ring AoE patterns, and remaining spell edge cases.
 4. **Optional polish:** EXE debug keys (`FUN_1010_4890`) behind a flag.
 - **Exit Gate:** Regression test suite covering combat math, item abilities, status resistances, and cross-loading saves between original `EXILE3.EXE` and the C++ port.

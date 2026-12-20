@@ -298,6 +298,16 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x086c, tables.breath_kind);
     read_words(0x0872, tables.breath_missile);
     read_words(0x0878, tables.breath_dice);
+    read_words(0x0642, tables.monster_mage_cost);
+    read_words(0x0678, tables.monster_mage_area);
+    read_words(0x06ae, tables.monster_priest_cost);
+    read_words(0x06e2, tables.monster_priest_area);
+    if (d48.size() >= 0x07a9) {
+        std::memcpy(tables.summon_beast.data(), d48.data() + 0x770, 5);
+        std::memcpy(tables.summon_weak.data(), d48.data() + 0x775, 20);
+        std::memcpy(tables.summon_normal.data(), d48.data() + 0x789, 16);
+        std::memcpy(tables.summon_major.data(), d48.data() + 0x799, 16);
+    }
     read_words(0x1a98, tables.treasure_item_level);
     read_words(0x1ad4, tables.treasure_item_chance);
     read_words(0x1b10, tables.id_odds);
@@ -325,7 +335,30 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         }
         if (d32.size() >= 0x7da + 81) {
             std::memcpy(tables.gorgon_pattern.data(), d32.data() + 0x7da, 81);
+            std::memcpy(tables.single_pattern.data(), d32.data() + 0x640, 81);
+            auto words = [&](size_t off, auto& arr) {
+                for (size_t i = 0; i < arr.size(); ++i) arr[i] = read_i16(d32.data() + off + i * 2);
+            };
+            words(0x3f6, tables.monster_mage_pick);
+            words(0x4f2, tables.monster_mage_special);
+            words(0x52a, tables.monster_priest_pick);
+            words(0x5b6, tables.monster_priest_special);
         }
+    }
+    {
+        // The names DS 0x3368 / 0x33d4 point at lie in a row at the start of Code27.
+        const auto c27 = read_segment(27);
+        size_t p = 0;
+        auto next = [&]() {
+            std::string out;
+            while (p < c27.size() && c27[p] != 0) out.push_back(static_cast<char>(c27[p++]));
+            ++p;
+            return out;
+        };
+        tables.monster_mage_names.assign(1, std::string());
+        tables.monster_priest_names.assign(1, std::string());
+        for (int i = 0; i < 27 && p < c27.size(); ++i) tables.monster_mage_names.push_back(next());
+        for (int i = 0; i < 26 && p < c27.size(); ++i) tables.monster_priest_names.push_back(next());
     }
     tables.alchemy_names.clear();
     {

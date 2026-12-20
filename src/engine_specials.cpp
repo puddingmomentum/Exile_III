@@ -887,96 +887,11 @@ void Engine::rejoin_party() {
     log("You rejoin your party.");
 }
 
-// FUN_1018_99f2(loc, n) -> FUN_1018_9a2b (Code4.c):
-// Uses Data32 + 0x0736 (9x9 explosion pattern) filled with code = n + 0x32 (50 + n).
-// Checks town 46 (24, 41) and town 23 slime craters (Data48 + 0x089c), masks
-// cells by obscurity as the EXE does, then rolls get_ran(n, 1, 6) fire damage on
-// living PCs and active creatures standing on any lit tile in the pattern.
-// PCs take it untyped: FUN_10b0_9676's damage types aren't ported.
+// FUN_1018_99f2(loc, n): FUN_1018_9a2b with the Data32 0x736 pattern (a 3x3
+// square) and code n + 0x32: get_ran(n, 1, 6) fire on each lit square (see
+// pattern_effect).
 void Engine::area_blast(std::pair<int, int> loc, int amount) {
-    const int code = amount + 0x32;
-    if (mode_ == GameMode::Town && code >= 0x32 && code <= 0x59) {
-        if (town_id_ == 46 && loc.first == 0x18 && loc.second == 0x29 && pbyte(0x259) == 0) {
-            set_pbyte(0x259, 1);
-            spawn_burst(loc.first, loc.second, 13, 250);
-            if (sfx_enabled_) assets_.play_sound(kSfxFire);
-            return;
-        }
-        if (town_id_ == 23) {
-            for (size_t i = 0; i < tables_.slime_craters.size(); ++i) {
-                if (loc.first == tables_.slime_craters[i].first &&
-                    loc.second == tables_.slime_craters[i].second &&
-                    pbyte(static_cast<int>(0x14c + i)) == 0) {
-                    set_pbyte(static_cast<int>(0x14c + i), 1);
-                    set_town_tile(loc.first, loc.second, 2);
-                    spawn_burst(loc.first, loc.second, 13, 250);
-                    if (sfx_enabled_) assets_.play_sound(kSfxFire);
-                    return;
-                }
-            }
-        }
-    }
-
-    const int dim = town_dim();
-    std::array<uint8_t, 81> grid = tables_.blast_pattern;
-    for (int r = 0; r < 9; ++r) {
-        for (int c = 0; c < 9; ++c) {
-            const size_t idx = static_cast<size_t>(r * 9 + c);
-            if (grid[idx] == 0) continue;
-            const int tx = loc.first + (r - 4);
-            const int ty = loc.second + (c - 4);
-            // 1018:9d1b: a cell whose line from the centre sums to exactly 5
-            // obscurity (FUN_1080_0459 mode 0) is masked; effects then land
-            // only on cells of obscurity < 5 (FUN_1080_0917).
-            if (tx < 0 || ty < 0 || tx >= dim || ty >= dim ||
-                sight_obscurity_sum(loc.first, loc.second, tx, ty) == 5 ||
-                tables_.obscurity(current_tile(tx, ty)) >= 5) {
-                grid[idx] = 0;
-                continue;
-            }
-            grid[idx] = static_cast<uint8_t>(code);
-            spawn_burst(tx, ty, 13, 250);
-        }
-    }
-    if (sfx_enabled_) assets_.play_sound(kSfxFire);
-
-    auto cell_code = [&](int x, int y) -> uint8_t {
-        const int dr = x - loc.first + 4;
-        const int dc = y - loc.second + 4;
-        if (dr < 0 || dr >= 9 || dc < 0 || dc >= 9) return 0;
-        return grid[static_cast<size_t>(dr * 9 + dc)];
-    };
-
-    for (int i = 0; i < 6; ++i) {
-        if (party_pcs_[static_cast<size_t>(i)].main_status != 1) continue;
-        const bool in_c = combat_mode_ && combat_pcs_[static_cast<size_t>(i)].placed;
-        const int px = in_c ? combat_pcs_[static_cast<size_t>(i)].x : town_x_;
-        const int py = in_c ? combat_pcs_[static_cast<size_t>(i)].y : town_y_;
-        const uint8_t b = cell_code(px, py);
-        if (b >= 0x32 && b < 0x50) {
-            damage_pc(i, get_ran(b - 0x32, 1, 6), 1); // 1018:a118 fire
-        } else if (b >= 0x5a && b < 0x78) {
-            damage_pc(i, get_ran(b - 0x5a, 1, 6), 5); // 1018:a147 cold
-        } else if (b >= 0x82 && b < 0xa0) {
-            damage_pc(i, get_ran(b - 0x82, 1, 6), 3); // 1018:a176 magic
-        }
-    }
-    for (auto& c : active_creatures_) {
-        if (!c.active || c.species == 0) continue;
-        const uint8_t b = cell_code(c.x, c.y);
-        if (b >= 0x32 && b < 0x50) {
-            int dmg = get_ran(b - 0x32, 1, 6);
-            if (c.species < 200) {
-                const uint8_t res = tables_.monst_fire_res[c.species];
-                if (res >= 2) dmg = 0;
-                else if (res == 1) dmg /= 2;
-            }
-            if (dmg > 0) {
-                c.hp -= dmg;
-                if (c.hp <= 0) { c.active = false; on_monster_killed(c); }
-            }
-        }
-    }
+    pattern_effect(tables_.blast_pattern, loc, amount + 0x32);
 }
 
 // FUN_1090_03f3 (town branch, 1090:05c8..07de). Group g = get_ran(1, 0, 3)
