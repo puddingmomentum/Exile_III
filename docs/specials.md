@@ -424,10 +424,56 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   a spell's area is drawn.
 * Monster attacks go through `damage_pc` with the EXE's kinds: melee is kind 0,
   6 for undead (m_type 7, Data39 `0xa28`) or 7 for demons (m_type 8), + 30
-  (`FUN_1018_60ff` at 1018:638b); a monster's bolt is fire (kind 1, 1018:73ee),
-  a missile a weapon hit (1018:76d2). Breath is treated as fire. Ranged
-  attacks and breath still roll the engine's own hit and damage
-  (`FUN_1018_6e1a` isn't ported).
+  (`FUN_1018_60ff` at 1018:638b). The engine's own monster spell bolt is fire
+  (kind 1). Missiles, rays and breath are the EXE's (below).
+* Monster ranged attacks (`FUN_1018_4929`, the monster's turn). With the
+  target in sight both ways (`FUN_1080_1187` / `12c9`: obscurity sum < 5),
+  in this order, the first that happens is the monster's action:
+  1. Breath (monster record `+ 0x19`, Data39 `0xd48`) if
+     `get_ran(1, 1, 8) < 4` within distance 7 (`FUN_1080_0000`, whole-number
+     Euclidean): `FUN_1018_78ca` (`Engine::monster_breathe`). The value b
+     gives the type b / 10 (Data48 `0x86c`: kind 1 fire, 5 cold, 3 magic;
+     missile graphic at `0x872`) and the strength `get_ran(n + 2, 1, 8)`,
+     n = Data48 `0x878`[b % 10] (0, 1, 2, 3, 4, 5, 7, 10, 17, 23). Outside
+     combat (game mode < 10) it does a third. It lands on the target square
+     (`FUN_1018_a7f9`) as `FUN_10b0_9676` of that kind. "<monster> breathes."
+  2. Mage and priest spells (`FUN_1018_7a51` / `888e`): not ported; the
+     engine casts its own.
+  3. The special ability a (record `+ 0x1b`) if Data32 `0x66`[a] (range) > 0,
+     `get_ran(1, 1, 8) <` Data32 `0xb6`[a], within range, and either not next
+     to the target or a > 7 other than `0x14` and `0x21`:
+     `FUN_1018_6e1a` (`Engine::monster_ranged`).
+  4. Melee (`FUN_1018_60ff`) next to the target.
+
+  | Ability | Range / chance | `FUN_1018_6e1a` effect |
+  |---|---|---|
+  | 1, 2, `0x14` | 6, 8, 10 / 5, 7, 8 in 8 | "Shoots at %s." missile |
+  | 3 | 8 / 6 | "Throws spear at %s." missile |
+  | 4, 5, 6 | 10 / 6, 5, 5 | "Throws rock at %s." missile |
+  | 7 | 8 / 6 | "Throws razordisk at %s." missile |
+  | `0x22` | 9 / 6 | "Fires spines at %s." missile |
+  | 8 | 6 / 6 | "Gazes at %s.": `get_ran(1, 0, 20)` + level / 4 + status 1 (20 with an equipped ability-25 item); over 14 "%s resists.", else "%s is turned to stone." (`FUN_10b0_9e2d(pc, 4)`) |
+  | 9 | 8 / 6 | a PC with under 4 spell points gives way to the first of 8 picks `get_ran(1, 0, 5)` alive with over 4, in sight and within 8; "Drains %s.", spell points / 2 |
+  | 10 | 6 / 6 | "Hits %s with heat ray.": `get_ran(7, 1, 6)` fire |
+  | `0x0e` | 6 / 4 | "Breathes on %s.": stinking cloud on the target (`FUN_1018_d1e1`): PCs on it cursed by `get_ran(1, 1, 2)` (`FUN_10b0_1606`, status 1 down to −8) |
+  | `0x13` | 4 / 4 | "Throws web at %s.": web (`FUN_1018_d2d2`), webs + 3 |
+  | `0x20` | 8 / 7 | "Gorgon breathes.": the 9×9 pattern at Data32 `0x7da` (a 5×5 with the corners cut), centred on the target and masked as blasts are (`FUN_1018_9a2b` code 12), makes sleep fields (`FUN_1018_d396`): `FUN_10b0_19dd(pc, 3, sleep, 0)` |
+  | `0x21` | 6 / 5 | "Spits acid on %s.": acid 6 |
+
+  The field routines hit, in combat, each living PC on that square, and
+  outside combat every living PC if the party stands on it. A missile
+  doesn't hit a PC with status 8 ("Can't find target!" if
+  chance[a] < `get_ran(1, 0, 100)`). Otherwise, with dice n = Data48
+  `0x81c`[a] (1, 2, 3, 4, 6, 8, 7 for 1..7; 8 for `0x14`; 6 for `0x22`):
+  roll = `get_ran(1, 0, 100)` − 5 × min(10, monster bless) + 5 × PC status 1
+  − 5 × obscurity between them; damage = `get_ran(n, 1, 7)` + min(10, bless).
+  It hits if chance[n × 2] ≥ roll, as `FUN_10b0_9676` type 1300 (kind 0, with
+  the "takes" line), else "Misses %s.". chance[] is Data32 + 0; its words
+  21..40 are all 99. Not ported: monster bless (0), the combat parry word, and
+  attacks on monsters (targets ≥ 100). The engine's fields from these
+  attacks are drawn but have no effect on later turns. The engine's monsters
+  still only act on a target within 8 squares (Chebyshev) that they can see,
+  and its own fleeing rule stops all attacks.
 * Monster melee is `FUN_1018_60ff` (`Engine::monster_melee`): a PC with
   status 8 can't be found (nothing happens; "Can't find target!" unless
   `get_ran(1, 0, 100) ≤ chance[level / 2]`). Otherwise each of the monster's
@@ -461,8 +507,7 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   `get_ran(1, 0, 100) + mod < level × 2 + 30`; an ability-`0x76` item prevents
   sleep and `0x78` or `0x7f` takes 2 off it; an ability-`0x78` item prevents
   paralysis; trait 8 or a negative status 11 prevents sleep. An ability-`0x7a`
-  item prevents acid. (The engine's `monst_spec_skill` table reads Data39
-  `0xed8`, which is the treasure column; its "can shoot" test uses it.)
+  item prevents acid.
   Until this port the engine read the attacks 200 bytes too
   far (Data39 1200/1600/2000), so every monster had another species' attacks.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,

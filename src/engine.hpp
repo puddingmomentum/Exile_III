@@ -388,6 +388,22 @@ public:
     bool test_damage_pc(int pc, int amount, int type) { return damage_pc(pc, amount, type); }
     int test_damage_pc_dealt(int pc, int amount, int type) { return damage_pc_dealt(pc, amount, type); }
     uint8_t test_monster_m_type(uint8_t sp) const { return monster_m_type(sp); }
+    void test_monster_ranged(uint8_t sp, int pc) {
+        TownCreature c;
+        c.species = sp;
+        c.active = true;
+        c.attitude = 1;
+        c.hp = c.max_hp = 1000;
+        monster_ranged(c, pc);
+    }
+    bool test_monster_breathe(uint8_t sp, int pc) {
+        TownCreature c;
+        c.species = sp;
+        c.active = true;
+        c.attitude = 1;
+        c.hp = c.max_hp = 1000;
+        return monster_breathe(c, pc);
+    }
     void test_monster_melee(uint8_t sp, int pc) {
         TownCreature c;
         c.species = sp;
@@ -676,6 +692,7 @@ private:
     void web_pc(int pc_idx, int amount);                        // FUN_10b0_1d03
     void sleep_or_paralyze_pc(int pc_idx, int amount, int which, int mod); // FUN_10b0_19dd
     void acid_pc(int pc_idx, int amount);                       // FUN_10b0_1de3
+    void curse_pc(int pc_idx, int amount);                      // FUN_10b0_1606
     int party_total_level() const;                              // FUN_1070_3a53
     int party_total_luck() const;                               // FUN_1070_3fdd
     void drop_monster_treasure(int x, int y, int level, int treasure, int mode = 0); // FUN_1070_3afb
@@ -716,6 +733,10 @@ private:
     int roll_monster_damage(uint8_t species);
     void monster_melee(TownCreature& c, int pc, int tx, int ty); // FUN_1018_60ff
     void monster_touch_effect(const TownCreature& c, int pc);   // FUN_1018_60ff special abilities
+    std::pair<int, int> pc_spot(int pc) const;                  // where a PC stands (combat or party square)
+    bool monster_breathe(TownCreature& c, int pc);              // FUN_1018_78ca
+    void monster_ranged(TownCreature& c, int pc);               // FUN_1018_6e1a
+    void monster_field_hit(int x, int y, int what);             // FUN_1018_d1e1 / d2d2 / d396
 
     void use_or_equip_item(size_t item_idx);
     void drop_item(size_t item_idx);

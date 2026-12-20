@@ -1300,6 +1300,82 @@ int main(int argc, char** argv) {
                     check(hidden && asleep_hit && poisoned,
                           "Monster melee (FUN_1018_60ff): status 8 hides the PC; sleeping/paralysed PCs are always hit for double; the first hit poisons");
                 }
+                // FUN_1018_6e1a ranged abilities and FUN_1018_78ca breath, against PC 0.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.skills[18] = 0;
+                        pi.traits[1] = 0;
+                    }
+                    const auto& tb = eng.test_tables();
+                    const bool tables_ok = tb.ranged_range[2] == 8 && tb.ranged_chance[2] == 7 && tb.ranged_range[11] == 0 &&
+                                           tb.missile_dice[5] == 6 && tb.missile_dice[0x14] == 8 && tb.breath_kind[1] == 5 &&
+                                           tb.breath_dice[9] == 23 && tb.monst_ability[19] == 2 && tb.monst_ability[173] == 0x20 &&
+                                           tb.gorgon_pattern[4 * 9 + 4] == 1 && tb.gorgon_pattern[0] == 0;
+                    p0.max_health = p0.cur_health = 30000;
+                    p0.status[8] = 1;
+                    eng.test_monster_ranged(19, 0); // arrows: a PC that can't be found isn't hit
+                    const bool unseen = p0.cur_health == 30000;
+                    p0.status[8] = 0;
+                    bool arrows_ok = true;
+                    int arrow_hits = 0;
+                    for (int k = 0; k < 60; ++k) {
+                        const int h = p0.cur_health;
+                        eng.test_monster_ranged(19, 0); // get_ran(2, 1, 7)
+                        const int lost = h - p0.cur_health;
+                        if (lost > 0) ++arrow_hits;
+                        arrows_ok = arrows_ok && (lost == 0 || (lost >= 2 && lost <= 14));
+                    }
+                    bool heat_ok = true;
+                    for (int k = 0; k < 20; ++k) {
+                        const int h = p0.cur_health;
+                        eng.test_monster_ranged(59, 0); // heat ray: get_ran(7, 1, 6) fire
+                        heat_ok = heat_ok && h - p0.cur_health >= 7 && h - p0.cur_health <= 42;
+                    }
+                    bool breath_ok = true;
+                    for (int k = 0; k < 20; ++k) {
+                        const int h = p0.cur_health;
+                        eng.test_monster_breathe(73, 0); // breath 4: fire, get_ran(6, 1, 8), a third outside combat
+                        breath_ok = breath_ok && h - p0.cur_health >= 2 && h - p0.cur_health <= 16;
+                    }
+                    p0.cur_sp = 20;
+                    eng.test_monster_ranged(86, 0); // drains spell points by half
+                    const bool drained_sp = p0.cur_sp == 10;
+                    eng.test_monster_ranged(133, 0); // spits acid 6
+                    const bool spat = p0.status[13] == 6;
+                    eng.test_monster_ranged(118, 0); // web on the party's square
+                    const bool web_thrown = p0.status[6] == 3;
+                    eng.test_monster_ranged(79, 0); // stinking cloud: curse 1..2
+                    const bool cursed = p0.status[1] <= -1 && p0.status[1] >= -2;
+                    bool slept = false;
+                    p0.level = 0;
+                    for (int k = 0; k < 30 && !slept; ++k) {
+                        eng.test_monster_ranged(173, 0); // gorgon: sleep cloud
+                        slept = p0.status[11] == 3;
+                    }
+                    e3::PcItem amulet;
+                    amulet.variety = 13;
+                    amulet.equipped = true;
+                    amulet.ability = 25;
+                    p0.items.push_back(amulet);
+                    p0.status[1] = -8;
+                    eng.test_monster_ranged(103, 0); // gaze: an ability-25 item resists
+                    const bool gaze_resisted = p0.main_status == 1;
+                    p0.items.clear();
+                    eng.test_monster_ranged(103, 0); // level 0, status 1 -8: always stoned
+                    const bool stoned = p0.main_status == 4;
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(tables_ok, "Ranged ability tables: Data32 0x66 range / 0xb6 chance, Data48 0x81c missile dice, 0x86c/0x878 breath, Data32 0x7da pattern");
+                    check(unseen && arrows_ok && arrow_hits > 0 && heat_ok && breath_ok,
+                          "Monster missiles (FUN_1018_6e1a) roll get_ran(dice, 1, 7) and skip a hidden PC; heat ray 7d6 fire; breath 6d8 / 3 outside combat");
+                    check(drained_sp && spat && web_thrown && cursed && slept && gaze_resisted && stoned,
+                          "Ranged specials: spell drain halves SP, acid 6, web 3, stinking cloud curses, gorgon sleeps, gaze stones unless ability 25");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;

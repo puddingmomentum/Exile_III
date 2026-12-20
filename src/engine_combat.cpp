@@ -505,6 +505,206 @@ void Engine::monster_touch_effect(const TownCreature& c, int vi) {
     }
 }
 
+std::pair<int, int> Engine::pc_spot(int pc) const {
+    if (combat_mode_ && pc >= 0 && pc < 6 && combat_pcs_[static_cast<size_t>(pc)].placed)
+        return {combat_pcs_[static_cast<size_t>(pc)].x, combat_pcs_[static_cast<size_t>(pc)].y};
+    return {town_x_, town_y_};
+}
+
+namespace {
+// FUN_1080_0000: whole-number distance between two squares.
+int square_distance(int x0, int y0, int x1, int y1) {
+    const int dx = x0 - x1, dy = y0 - y1;
+    return static_cast<int>(std::sqrt(static_cast<double>(dx * dx + dy * dy)));
+}
+} // namespace
+
+// FUN_1018_d1e1 / d2d2 / d396 (what 1 / 2 / 3): a stinking cloud, web or
+// sleep field at (x, y) (FUN_1038_0c06 / 02f2 / 0f0e). In combat each living
+// PC standing on it, outside combat every living PC if the party stands on
+// it, is cursed by get_ran(1, 1, 2) (FUN_10b0_1606), webbed by 3 or put to
+// sleep (FUN_10b0_19dd(pc, 3, 11, 0)). The engine's fields are drawn but
+// these three do nothing on later turns.
+void Engine::monster_field_hit(int x, int y, int what) {
+    add_field(x, y, 0, what == 1 ? 2 : (what == 2 ? 5 : 3), 8, what == 2 ? 1 : 0);
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status != 1) continue;
+        if (combat_mode_ ? pc_spot(i) != std::make_pair(x, y) : (town_x_ != x || town_y_ != y)) continue;
+        if (what == 1) curse_pc(i, get_ran(1, 1, 2));
+        else if (what == 2) web_pc(i, 3);
+        else sleep_or_paralyze_pc(i, 3, 11, 0);
+    }
+}
+
+// FUN_1018_78ca(monster, target, _): breath (monster record + 0x19, Data39
+// 0xd48). b / 10 picks the type (Data48 0x86c: kind 1 fire, 5 cold, 3 magic;
+// missile graphic at 0x872), b % 10 the strength: get_ran(n + 2, 1, 8) with
+// n = Data48 0x878[b % 10]; a third of that outside combat (mode < 10). The
+// damage lands on the target square (FUN_1018_a7f9): FUN_10b0_9676 with the
+// type's kind. "<monster> breathes.", sound 0x2c.
+bool Engine::monster_breathe(TownCreature& c, int vi) {
+    const uint8_t sp = c.species;
+    if (sp >= 200 || vi < 0 || vi >= 6) return false;
+    const int b = tables_.monst_breath[sp];
+    if (b == 0) return false;
+    const size_t type = static_cast<size_t>(std::min(b / 10, 2));
+    const auto [tx, ty] = pc_spot(vi);
+    spawn_projectile(c.x, c.y, tx, ty, tables_.breath_missile[type], type == 1 ? 14 : 13, 180);
+    if (sfx_enabled_) assets_.play_sound(0x2c);
+    log(monster_name(sp) + " breathes.");
+    int dam = get_ran(tables_.breath_dice[static_cast<size_t>(b % 10)] + 2, 1, 8);
+    if (!combat_mode_) dam /= 3;
+    const int before = party_pcs_[static_cast<size_t>(vi)].cur_health;
+    damage_pc(vi, dam, tables_.breath_kind[type]);
+    const auto& victim = party_pcs_[static_cast<size_t>(vi)];
+    const int lost = victim.main_status == 1 ? before - victim.cur_health : before;
+    hit_flash_ms_ = now_ms_ + 160;
+    spawn_floating_text(tx, ty, "-" + std::to_string(std::max(0, lost)), {255, 120, 40, 255});
+    return true;
+}
+
+// FUN_1018_6e1a(monster, skill, bless, ability, from, target): a monster's
+// ranged special ability (monster record + 0x1b) against a PC:
+//   0x20 "Gorgon breathes.": the 9x9 pattern at Data32 0x7da, centred on the
+//        target, masked as FUN_1018_9a2b masks blasts, makes sleep fields
+//   0x0e "Breathes on %s.": stinking cloud on the target (FUN_1018_d1e1)
+//   0x13 "Throws web at %s.": web on the target (FUN_1018_d2d2)
+//   8    "Gazes at %s.": get_ran(1, 0, 20) + level / 4 + status 1, 20 with an
+//        equipped ability-25 item; over 14 "%s resists.", else "%s is turned
+//        to stone." and FUN_10b0_9e2d(pc, 4)
+//   9    a PC with under 4 spell points gives way to the first of 8 random
+//        picks get_ran(1, 0, 5) that is alive with over 4, in sight (sum of
+//        obscurity < 5) and within 8; "Drains %s.", spell points / 2
+//   10   "Hits %s with heat ray.": get_ran(7, 1, 6) fire (FUN_10b0_9676 kind 1)
+//   0x21 "Spits acid on %s.": acid 6 (FUN_10b0_1de3)
+//   any other: a missile ("Shoots at" 1, 2, 0x14; "Throws spear at" 3;
+//        "Throws razordisk at" 7; "Fires spines at" 0x22; "Throws rock at"
+//        the rest). A PC with status 8 isn't hit ("Can't find target!" if
+//        chance[ability] < get_ran(1, 0, 100)). Otherwise, with n = Data48
+//        0x81c[ability]: roll = get_ran(1, 0, 100) - 5 * min(10, bless)
+//        + 5 * status 1 - 5 * obscurity between them; damage get_ran(n, 1, 7)
+//        + min(10, bless); a hit if chance[n * 2] >= roll, FUN_10b0_9676
+//        type 1300 (kind 0, with "takes"), else "Misses %s.".
+// chance[] is Data32 + 0, whose words 21..40 are all 99. The engine's
+// monsters keep no bless, and the combat parry word (DS 0x4972) isn't
+// ported, so those terms are 0.
+void Engine::monster_ranged(TownCreature& c, int vi) {
+    const uint8_t sp = c.species;
+    if (sp >= 200 || vi < 0 || vi >= 6) return;
+    if (party_pcs_[static_cast<size_t>(vi)].main_status != 1) return;
+    const int ab = tables_.monst_ability[sp];
+    const std::string who = monster_name(sp);
+    const int bless = 0;
+    auto chance = [this](int i) {
+        if (i < 0) return static_cast<int>(tables_.skill_chance[0]);
+        return i <= 20 ? static_cast<int>(tables_.skill_chance[static_cast<size_t>(i)]) : 99;
+    };
+    auto missile = [&](int row, int sound, int tx, int ty) {
+        spawn_projectile(c.x, c.y, tx, ty, row, -1, 180);
+        if (sfx_enabled_) assets_.play_sound(static_cast<uint16_t>(sound));
+    };
+    auto [tx, ty] = pc_spot(vi);
+    if (ab == 0x20) {
+        missile(12, 0x2c, tx, ty);
+        log("Gorgon breathes.");
+        const int dim = town_dim();
+        for (int r = 0; r < 9; ++r) {
+            for (int col = 0; col < 9; ++col) {
+                if (tables_.gorgon_pattern[static_cast<size_t>(r * 9 + col)] == 0) continue;
+                const int x = tx + r - 4, y = ty + col - 4;
+                if (x < 0 || y < 0 || x >= dim || y >= dim ||
+                    sight_obscurity_sum(tx, ty, x, y) == 5 || tables_.obscurity(current_tile(x, y)) >= 5) continue;
+                monster_field_hit(x, y, 3);
+            }
+        }
+        return;
+    }
+    if (ab == 0x0e || ab == 0x13) {
+        auto& pc = party_pcs_[static_cast<size_t>(vi)];
+        missile(ab == 0x0e ? 12 : 8, ab == 0x0e ? 0x2c : 0x0e, tx, ty);
+        log(who + (ab == 0x0e ? " breathes on " : " throws web at ") + pc.name + ".");
+        monster_field_hit(tx, ty, ab == 0x0e ? 1 : 2);
+        return;
+    }
+    if (ab == 8) {
+        auto& pc = party_pcs_[static_cast<size_t>(vi)];
+        missile(14, 0x2b, tx, ty);
+        log(who + " gazes at " + pc.name + ".");
+        int roll = get_ran(1, 0, 20) + pc.level / 4 + pc.status[1];
+        if (has_equipped_ability(vi, 25)) roll = 20;
+        if (roll > 14) {
+            log("  " + pc.name + " resists.");
+        } else {
+            log("  " + pc.name + " is turned to stone.");
+            kill_pc(vi, 4);
+            check_party_wipe();
+        }
+        return;
+    }
+    if (ab == 9) {
+        if (party_pcs_[static_cast<size_t>(vi)].cur_sp < 4) {
+            for (int i = 0; i < 8; ++i) {
+                const int p = get_ran(1, 0, 5);
+                const auto& o = party_pcs_[static_cast<size_t>(p)];
+                if (o.main_status != 1 || o.cur_sp <= 4) continue;
+                const auto [px, py] = pc_spot(p);
+                if (sight_obscurity_sum(c.x, c.y, px, py) >= 5 || square_distance(c.x, c.y, px, py) > 8) continue;
+                vi = p;
+                tx = px;
+                ty = py;
+                break;
+            }
+        }
+        auto& pc = party_pcs_[static_cast<size_t>(vi)];
+        missile(8, 0x2b, tx, ty);
+        log(who + " drains " + pc.name + ".");
+        pc.cur_sp = static_cast<int16_t>(pc.cur_sp / 2);
+        return;
+    }
+    if (ab == 10) {
+        auto& pc = party_pcs_[static_cast<size_t>(vi)];
+        missile(13, 0x33, tx, ty);
+        const int dam = get_ran(7, 1, 6);
+        log(who + " hits " + pc.name + " with heat ray.");
+        damage_pc(vi, dam, 1);
+        hit_flash_ms_ = now_ms_ + 150;
+        return;
+    }
+    if (ab == 0x21) {
+        auto& pc = party_pcs_[static_cast<size_t>(vi)];
+        missile(0, 0x40, tx, ty);
+        log(who + " spits acid on " + pc.name + ".");
+        acid_pc(vi, 6);
+        return;
+    }
+    auto& pc = party_pcs_[static_cast<size_t>(vi)];
+    const char* verb = " throws rock at ";
+    int row = 12, sound = 0x0e;
+    if (ab == 1 || ab == 2 || ab == 0x14) { verb = " shoots at "; row = 3; sound = 0x0c; }
+    else if (ab == 3) { verb = " throws spear at "; row = 5; }
+    else if (ab == 7) { verb = " throws razordisk at "; row = 7; }
+    else if (ab == 0x22) { verb = " fires spines at "; row = 5; }
+    missile(row, sound, tx, ty);
+    log(who + verb + pc.name + ".");
+    if (pc.status[8] > 0) {
+        if (chance(ab) < get_ran(1, 0, 100)) log("  Can't find target!");
+        return;
+    }
+    const int n = (ab >= 0 && ab < 40) ? tables_.missile_dice[static_cast<size_t>(ab)] : 0;
+    const int roll = get_ran(1, 0, 100) - 5 * std::min(10, bless) + 5 * pc.status[1] -
+                     5 * sight_obscurity_sum(c.x, c.y, tx, ty);
+    const int dam = get_ran(n, 1, 7) + std::min(10, bless);
+    if (chance(n * 2) >= roll) {
+        const int before = pc.cur_health;
+        damage_pc(vi, dam, 1300);
+        const int lost = pc.main_status == 1 ? before - pc.cur_health : before;
+        hit_flash_ms_ = now_ms_ + 150;
+        spawn_floating_text(tx, ty, "-" + std::to_string(std::max(0, lost)), {255, 70, 55, 255});
+    } else {
+        log("  Misses " + pc.name + ".");
+    }
+}
+
 int Engine::pc_weapon_damage(const PcRecord& pc) const {
     int best = 2 + pc.skills[0] / 2; // unarmed + Str
     for (const auto& it : pc.items) {
@@ -1657,8 +1857,13 @@ void Engine::step_monsters() {
         const bool in_antimagic = has_field_kind(c.x, c.y, 6);
         const bool fleeing = (c.fear > 0) || (c.max_hp > 0 && c.hp * 4 < c.max_hp && tables_.monster_lvl(c.species) < 12);
         const bool can_cast = !in_antimagic && (tables_.monst_mu[c.species] > 0 || tables_.monst_cl[c.species] > 0);
-        const bool can_shoot = (tables_.monst_spec_skill[c.species] == 1 || tables_.monst_spec_skill[c.species] == 2);
         const uint8_t breath = tables_.monst_breath[c.species];
+        const uint8_t ability = tables_.monst_ability[c.species];
+        // FUN_1018_4929: breath, spells and ranged abilities need the target
+        // in sight both ways (FUN_1080_1187 / 12c9: obscurity sum < 5);
+        // distances are FUN_1080_0000's whole-number ones.
+        const int edist = square_distance(c.x, c.y, tx, ty);
+        const bool in_sight = sight_obscurity_sum(c.x, c.y, tx, ty) < 5 && sight_obscurity_sum(tx, ty, c.x, c.y) < 5;
 
         // Enemy Priest AI: heal a wounded hostile ally
         if (!fleeing && !in_antimagic && tables_.monst_cl[c.species] > 0 && (rng_() % 3 == 0)) {
@@ -1680,33 +1885,14 @@ void Engine::step_monsters() {
             if (healed_ally) continue;
         }
 
-        // Breath weapon (Dragons, Fire/Ice Lizards, Basilisks)
-        if (!fleeing && breath > 0 && dist <= 5 && (rng_() % 3 == 0)) {
+        // 1018:51b5: breath when get_ran(1, 1, 8) < 4 within 7.
+        if (!fleeing && in_sight && breath > 0 && get_ran(1, 1, 8) < 4 && edist <= 7) {
             const int vi = pick_victim();
-            if (vi >= 0) {
-                auto& victim = party_pcs_[static_cast<size_t>(vi)];
-                // Fire damage through FUN_10b0_9676 (kind 1 + 30: no "takes"
-                // line); it applies status 4/5 and the fire-resisting items.
-                const int raw = std::max(3, static_cast<int>(breath) * 2 + static_cast<int>(rng_() % 10));
-                const int dmg = damage_pc_dealt(vi, raw, 31);
-                spawn_projectile(c.x, c.y, tx, ty, 2, 13, 180);
-                for (int bdx = -1; bdx <= 1; ++bdx)
-                    for (int bdy = -1; bdy <= 1; ++bdy)
-                        spawn_burst(tx + bdx, ty + bdy, 13, 200);
-                add_field(tx, ty, 3, 5, -1, 0);
-                hit_flash_ms_ = now_ms_ + 160;
-                spawn_floating_text(tx, ty, dmg == 0 ? "INVULN!" : ("-" + std::to_string(dmg)), {255, 120, 40, 255});
-                if (sfx_enabled_) assets_.play_sound(kSfxFire);
-                log(monster_name(c.species) + " breathes fire on " + victim.name + " (" + std::to_string(dmg) + ")!");
-                continue;
-            }
+            if (vi >= 0 && monster_breathe(c, vi)) continue;
         }
 
-        if (!fleeing && dist <= 1) {
-            const int vi = pick_victim();
-            if (vi < 0) continue;
-            monster_melee(c, vi, tx, ty);
-        } else if (!fleeing && dist >= 2 && dist <= 6 && (can_cast || can_shoot) && (rng_() % 2 == 0)) {
+        // Spells (the engine's own; FUN_1018_7a51 / 888e aren't ported).
+        if (!fleeing && dist >= 2 && dist <= 6 && can_cast && (rng_() % 2 == 0)) {
             const int vi = pick_victim();
             if (vi < 0) continue;
             auto& victim = party_pcs_[static_cast<size_t>(vi)];
@@ -1724,17 +1910,36 @@ void Engine::step_monsters() {
                 }
                 continue;
             }
-            const int power = can_cast ? (5 + tables_.monst_mu[c.species] * 2 + tables_.monst_cl[c.species] * 2)
-                                       : (4 + tables_.monster_lvl(c.species));
-            // FUN_1018_6e1a: a monster's bolt is fire (1018:73ee, kind 1), a
-            // missile a weapon hit (1018:76d2, kind 0); + 30: no "takes" line.
+            const int power = 5 + tables_.monst_mu[c.species] * 2 + tables_.monst_cl[c.species] * 2;
+            // A spell bolt is fire (kind 1); + 30: no "takes" line.
             const int raw = std::max(1, power + static_cast<int>(rng_() % 7));
-            const int dmg = damage_pc_dealt(vi, raw, (can_cast ? 1 : 0) + 30);
+            const int dmg = damage_pc_dealt(vi, raw, 31);
             hit_flash_ms_ = now_ms_ + 150;
             spawn_floating_text(tx, ty, dmg == 0 ? "INVULN!" : ("-" + std::to_string(dmg)), {255, 70, 55, 255});
-            spawn_projectile(c.x, c.y, tx, ty, can_cast ? 2 : 3, can_cast ? 13 : -1, 180);
-            if (sfx_enabled_) assets_.play_sound(can_cast ? kSfxFire : kSfxBow);
-            log(monster_name(c.species) + (can_cast ? " blasts " : " shoots ") + victim.name + " (" + std::to_string(dmg) + ")!");
+            spawn_projectile(c.x, c.y, tx, ty, 2, 13, 180);
+            if (sfx_enabled_) assets_.play_sound(kSfxFire);
+            log(monster_name(c.species) + " blasts " + victim.name + " (" + std::to_string(dmg) + ")!");
+            continue;
+        }
+
+        // 1018:537a: a ranged special ability a (Data32 0x66 range > 0) when
+        // get_ran(1, 1, 8) < Data32 0xb6[a], within range; next to the target
+        // only abilities over 7 other than 0x14 and 0x21.
+        if (!fleeing && in_sight && ability < 40 && tables_.ranged_range[ability] > 0 &&
+            get_ran(1, 1, 8) < tables_.ranged_chance[ability] &&
+            (dist > 1 || (ability > 7 && ability != 0x14 && ability != 0x21)) &&
+            edist <= tables_.ranged_range[ability]) {
+            const int vi = pick_victim();
+            if (vi >= 0) {
+                monster_ranged(c, vi);
+                continue;
+            }
+        }
+
+        if (!fleeing && dist <= 1) {
+            const int vi = pick_victim();
+            if (vi < 0) continue;
+            monster_melee(c, vi, tx, ty);
         } else if (c.mobile != 0) {
             if (has_field_kind(c.x, c.y, 1) && (rng_() % 2 == 0)) continue;
             const int dir = fleeing ? -1 : 1;

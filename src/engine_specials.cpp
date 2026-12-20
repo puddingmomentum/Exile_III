@@ -1225,6 +1225,16 @@ void Engine::acid_pc(int pc_idx, int amount) {
     if (sfx_enabled_) assets_.play_sound(0x2a);
 }
 
+// FUN_10b0_1606(pc, amount): curse. Status 1 -= amount (not below -8),
+// "%s cursed.".
+void Engine::curse_pc(int pc_idx, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1) return;
+    pc.status[1] = static_cast<int16_t>(std::max(-8, pc.status[1] - amount));
+    log("  " + pc.name + " cursed.");
+}
+
 // FUN_10b0_933f(pc, amount): poison a living PC. An equipped ability-1 item
 // takes off its word at bytes 2..3 + 1, ability 0x4d and 0x7f items 1 each;
 // trait 13 adds 1 to an amount over 1 and makes 1 into 2 half the time

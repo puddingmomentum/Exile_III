@@ -194,7 +194,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     std::memcpy(tables.monst_cl.data(), d39.data() + 0x0c80, 200);
     std::memcpy(tables.monst_breath.data(), d39.data() + 0x0d48, 200);
     std::memcpy(tables.monst_poison.data(), d39.data() + 0x0e10, 200);
-    std::memcpy(tables.monst_spec_skill.data(), d39.data() + 0x0ed8, 200);
+    std::memcpy(tables.monst_ability.data(), d39.data() + 0x0fa0, 200);
     std::memcpy(tables.monst_treasure.data(), d39.data() + 0x0ed8, 200);
     if (d39.size() >= 0x1518 + 200) {
         std::memcpy(tables.monst_magic_res.data(), d39.data() + 0x12c0, 200);
@@ -294,6 +294,10 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x3120, tables.alchemy_fail);
     read_words(0x3148, tables.alchemy_product);
     read_words(0x0a7e, tables.healer_prices);
+    read_words(0x081c, tables.missile_dice);
+    read_words(0x086c, tables.breath_kind);
+    read_words(0x0872, tables.breath_missile);
+    read_words(0x0878, tables.breath_dice);
     read_words(0x1a98, tables.treasure_item_level);
     read_words(0x1ad4, tables.treasure_item_chance);
     read_words(0x1b10, tables.id_odds);
@@ -312,6 +316,15 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         }
         if (d32.size() >= 42) {
             for (size_t i = 0; i < 21; ++i) tables.skill_chance[i] = read_i16(d32.data() + i * 2);
+        }
+        if (d32.size() >= 0xb6 + 80) {
+            for (size_t i = 0; i < 40; ++i) {
+                tables.ranged_range[i] = read_i16(d32.data() + 0x66 + i * 2);
+                tables.ranged_chance[i] = read_i16(d32.data() + 0xb6 + i * 2);
+            }
+        }
+        if (d32.size() >= 0x7da + 81) {
+            std::memcpy(tables.gorgon_pattern.data(), d32.data() + 0x7da, 81);
         }
     }
     tables.alchemy_names.clear();

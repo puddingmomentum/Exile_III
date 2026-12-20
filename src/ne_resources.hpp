@@ -118,7 +118,14 @@ struct GameTables {
     std::array<uint8_t, 200> monst_cl{};         // Data39 (seg 39) + 0x0c80
     std::array<uint8_t, 200> monst_breath{};     // Data39 (seg 39) + 0x0d48
     std::array<uint8_t, 200> monst_poison{};     // Data39 (seg 39) + 0x0e10
-    std::array<uint8_t, 200> monst_spec_skill{}; // Data39 (seg 39) + 0x0ed8 (legacy alias)
+    std::array<uint8_t, 200> monst_ability{};    // Data39 (seg 39) + 0x0fa0 (monster record + 0x1b)
+    std::array<int16_t, 40> ranged_range{};      // Data32 + 0x66: range of special ability a (0 = not ranged)
+    std::array<int16_t, 40> ranged_chance{};     // Data32 + 0xb6: used if get_ran(1, 1, 8) < this
+    std::array<int16_t, 40> missile_dice{};      // Data48 + 0x81c: missile damage get_ran(n, 1, 7)
+    std::array<int16_t, 3> breath_kind{};        // Data48 + 0x86c: damage kind of breath type (fire, cold, magic)
+    std::array<int16_t, 3> breath_missile{};     // Data48 + 0x872: missile graphic of breath type
+    std::array<int16_t, 14> breath_dice{};       // Data48 + 0x878: breath get_ran(n + 2, 1, 8)
+    std::array<uint8_t, 81> gorgon_pattern{};    // Data32 + 0x7da: 9x9 pattern of ability 32's cloud
     std::array<uint8_t, 200> monst_treasure{};   // Data39 (seg 39) + 0x0ed8 (0..4, creature +0x21)
     std::array<uint8_t, 200> monst_magic_res{};  // Data39 (seg 39) + 0x12c0 (0=none,1=res,2=imm)
     std::array<uint8_t, 200> monst_fire_res{};   // Data39 (seg 39) + 0x1388
