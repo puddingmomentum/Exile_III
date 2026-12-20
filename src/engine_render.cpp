@@ -589,7 +589,7 @@ void Engine::render_shop_panel() {
         const auto& it = list[idx];
         SDL_Rect row{20, y, 270, 32};
         shop_.hit_rects.push_back(row);
-        const uint32_t price = shop_.selling ? std::max<uint32_t>(1, it.value / 2) : it.value;
+        const uint32_t price = shop_.selling ? std::max<uint32_t>(1, it.value / 2) : shop_buy_price(idx);
         const bool afford = shop_.selling ? !it.equipped : (party_gold_ >= price);
         SDL_SetRenderDrawColor(renderer_, afford ? 220 : 200, afford ? 208 : 194, afford ? 172 : 180, 255);
         SDL_RenderFillRect(renderer_, &row);
@@ -735,6 +735,44 @@ void Engine::render_alchemy_panel() {
         y += 31;
     }
 
+    SDL_Rect done{210, 352, 78, 22};
+    SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+    SDL_RenderFillRect(renderer_, &done);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+    SDL_RenderDrawRect(renderer_, &done);
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Done (Esc)", 220, 356, ink);
+}
+
+// The job board (dialog 0x3bf, FUN_1008_40cb): today's day, the board's four
+// offers with a Take button each, or "You have four jobs." when the party's
+// job slots are full.
+void Engine::render_job_board_panel() {
+    SDL_Rect box{12, 36, 286, 348};
+    SDL_SetRenderDrawColor(renderer_, 236, 226, 196, 255);
+    SDL_RenderFillRect(renderer_, &box);
+    SDL_SetRenderDrawColor(renderer_, 80, 60, 35, 255);
+    SDL_RenderDrawRect(renderer_, &box);
+    const SDL_Color ink{25, 20, 15, 255};
+    assets_.draw_text(renderer_, assets_.font_ui(), "Job Board", 22, 44, {110, 35, 20, 255});
+    assets_.draw_text(renderer_, assets_.font_tiny(), "Day " + std::to_string(current_day()), 230, 50, ink);
+    bool full = true;
+    for (int i = 0; i < 4; ++i) full = full && pword(0x832f + i * 0xc) != 0;
+    if (full) assets_.draw_text(renderer_, assets_.font_tiny(), "You have four jobs.", 22, 66, {120, 30, 20, 255});
+    for (int i = 0; i < 4; ++i) {
+        const int off = 0x835f + job_board_.board * 0x30 + i * 0xc;
+        const int y = 82 + i * 66;
+        auto& take = job_board_.take_rects[static_cast<size_t>(i)];
+        take = SDL_Rect{};
+        if (pword(off) <= 0) continue;
+        assets_.draw_wrapped_text(renderer_, assets_.font_tiny(), job_text(off, false), 22, y, 210, ink);
+        if (full) continue;
+        take = SDL_Rect{238, y + 4, 52, 20};
+        SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
+        SDL_RenderFillRect(renderer_, &take);
+        SDL_SetRenderDrawColor(renderer_, 80, 60, 30, 255);
+        SDL_RenderDrawRect(renderer_, &take);
+        assets_.draw_text(renderer_, assets_.font_tiny(), "Take " + std::to_string(i + 1), 242, y + 7, ink);
+    }
     SDL_Rect done{210, 352, 78, 22};
     SDL_SetRenderDrawColor(renderer_, 190, 170, 125, 255);
     SDL_RenderFillRect(renderer_, &done);
@@ -1372,6 +1410,7 @@ void Engine::render_world() {
     if (container_.active) render_container_panel();
     if (alchemy_.active) render_alchemy_panel();
     if (spec_panel_.active) render_spec_panel();
+    if (job_board_.active) render_job_board_panel();
     if (item_info_.active) render_item_info_panel();
     if (spell_shop_.active) render_spell_shop_panel();
     if (popup_.active) render_popup_panel();

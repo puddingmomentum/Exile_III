@@ -9,7 +9,10 @@
 #include "engine_internal.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 
 namespace e3 {
@@ -162,16 +165,31 @@ int Engine::town_level() const {
 // master item given to the party; `code` adds food (1000..1999), gold
 // (2000..2999) or a special item (300..399). Sets the flag to 20 when taken.
 void Engine::exe_treasure(int item, int flag_off, uint16_t dialog, int code, std::function<void()> on_taken) {
-    if (pbyte(flag_off) != 0) return;
-    run_exe_dialog(dialog, [this, item, flag_off, code, cb = std::move(on_taken)](int button) {
-        if (button == 1) return;
+    treasure_impl(item, flag_off, dialog, code, [cb = std::move(on_taken)](bool taken) {
+        if (taken && cb) cb();
+    });
+}
+
+// Reports whether the treasure was taken; called straight away if the flag is
+// already set (no dialog, as in the EXE).
+void Engine::treasure_impl(int item, int flag_off, uint16_t dialog, int code, std::function<void(bool)> on_done) {
+    if (pbyte(flag_off) != 0) {
+        if (on_done) on_done(false);
+        return;
+    }
+    auto done = std::make_shared<std::function<void(bool)>>(std::move(on_done));
+    const bool shown = run_exe_dialog(dialog, [this, item, flag_off, code, done](int button) {
+        auto finish = [&](bool taken) {
+            if (*done) (*done)(taken);
+        };
+        if (button == 1) return finish(false);
         if (item > 0 && (code < 300 || code > 999) && static_cast<size_t>(item) < tables_.master_items.size()) {
             auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
             if (pc.items.size() >= 24) {
-                show_popup(town_name(town_id_), "You can't carry any more.");
-                return;
+                show_popup(mode_ == GameMode::Town ? town_name(town_id_) : std::string("Exile III"), "You can't carry any more.");
+                return finish(false);
             }
-            PcItem it = make_pc_item(tables_.master_items[static_cast<size_t>(item)]);
+            PcItem it = make_pc_item(item);
             log(pc.name + " takes " + it.full_name + ".");
             pc.items.push_back(std::move(it));
         }
@@ -182,15 +200,34 @@ void Engine::exe_treasure(int item, int flag_off, uint16_t dialog, int code, std
             if (k < spec_items_.size()) {
                 if (spec_items_[k] > 0) {
                     log("You already have this.");
-                    return;
+                    return finish(false);
                 }
                 ++spec_items_[k];
                 log("You get a special item.");
             }
         }
         set_pbyte(flag_off, specials::kDisabledFlag);
-        if (cb) cb();
+        finish(true);
     });
+    if (!shown && *done) (*done)(false);
+}
+
+CallbackAwait<int> Engine::dlg(uint16_t dialog) {
+    return CallbackAwait<int>{[this, dialog](std::function<void(int)> done) {
+        if (!run_exe_dialog(dialog, done)) done(1);
+    }};
+}
+
+CallbackAwait<bool> Engine::ask(uint16_t dialog) {
+    return CallbackAwait<bool>{[this, dialog](std::function<void(bool)> done) {
+        if (!run_exe_dialog(dialog, [done](int b) { done(b > 1); })) done(false);
+    }};
+}
+
+CallbackAwait<bool> Engine::treasure(int item, int flag_off, uint16_t dialog, int code) {
+    return CallbackAwait<bool>{[this, item, flag_off, dialog, code](std::function<void(bool)> done) {
+        treasure_impl(item, flag_off, dialog, code, done);
+    }};
 }
 
 // FUN_10e0_03ae(who = 7, flag, dialog, type): Flee/Onward trap dialog, then a
@@ -401,6 +438,16 @@ void Engine::on_monster_killed(const TownCreature& m) {
         set_pword(0x7922 + town_id_ * 2, static_cast<int16_t>(pword(0x7922 + town_id_ * 2) + 1));
     }
     if (m.group < 200 && m.kill_flag < 10 && (m.group != 0 || m.kill_flag != 0)) set_sdf(m.group, m.kill_flag, 1);
+    // A "slay a monster" job (type 3) for this species now only needs the
+    // delivery: text 19:72, and +4 becomes -1. (The EXE skips this for
+    // summoned creatures, which the engine doesn't track.)
+    for (int i = 0; i < 4; ++i) {
+        const int off = 0x832f + i * 0xc;
+        if (pword(off) == 3 && static_cast<uint16_t>(pword(off + 4)) == m.species) {
+            text2(0x13, 0x48);
+            set_pword(off + 4, -1);
+        }
+    }
     special_death(m);
 }
 
@@ -482,6 +529,558 @@ TownCreature* Engine::creature_by_start(int idx) {
 void Engine::area_blast(std::pair<int, int> loc, int amount) {
     spawn_burst(loc.first, loc.second, 13, 250);
     damage_party(amount, "A blast of energy!");
+}
+
+// ---------------------------------------------------------------------------
+// Outdoor helpers
+// ---------------------------------------------------------------------------
+
+void Engine::text2(int l1, int i1, int l2, int i2) {
+    std::string body;
+    if (l1 > 0 && i1 > 0) body = special_text(l1, i1);
+    if (l2 > 0 && i2 > 0) body += (body.empty() ? "" : "\n\n") + special_text(l2, i2);
+    if (body.empty()) return;
+    const auto* sec = world_.sector(out_x_ / OutdoorSector::kSize, out_y_ / OutdoorSector::kSize);
+    std::string title = sec && !sec->name.empty() ? sec->name : "Exile III";
+    if (encounter_.active) title = encounter_.title;
+    else if (mode_ == GameMode::Town) title = town_name(town_id_);
+    show_popup(title, body);
+}
+
+// FUN_10c0_443a: a one-time fight. If flag_off >= 0 and the flag is set it does
+// nothing; otherwise it sets the flag to 20, and if the party's sector has a
+// special with id `code` (the 50..59 markers), shows the text and starts a
+// fight with the sector's special encounter group `group` at that spot.
+void Engine::outdoor_ambush(int sector, int l1, int i1, int l2, int i2, int group, int flag_off, int code) {
+    if (flag_off >= 0) {
+        if (pbyte(flag_off) != 0) return;
+        set_pbyte(flag_off, specials::kDisabledFlag);
+    }
+    const auto* s = world_.sector(sector % OutdoorSector::kGridWidth, sector / OutdoorSector::kGridWidth);
+    if (!s || group < 0 || group >= 4) return;
+    for (size_t i = 0; i < s->special_ids.size(); ++i) {
+        if (s->special_ids[i] != code) continue;
+        text2(l1, i1, l2, i2);
+        begin_fight(s->special_groups[static_cast<size_t>(group)], -1, s->name.empty() ? "Ambush" : s->name);
+        return;
+    }
+}
+
+// The EXE's 96x96 outdoor view: top-left sector (party + 0x12e2/0x12e3). The
+// engine keeps the loaded save's corner while the party stays inside it.
+std::pair<int, int> Engine::outdoor_view_corner() const {
+    int cx = std::clamp(static_cast<int>(base_out_c_x_), 0, OutdoorSector::kGridWidth - 2);
+    int cy = std::clamp(static_cast<int>(base_out_c_y_), 0, OutdoorSector::kGridHeight - 2);
+    if (out_x_ < cx * 48 || out_x_ >= cx * 48 + 96) cx = std::clamp(out_x_ / 48, 0, OutdoorSector::kGridWidth - 2);
+    if (out_y_ < cy * 48 || out_y_ >= cy * 48 + 96) cy = std::clamp(out_y_ / 48, 0, OutdoorSector::kGridHeight - 2);
+    return {cx, cy};
+}
+
+void Engine::move_in_outdoor_view(int x, int y) {
+    const auto [cx, cy] = outdoor_view_corner();
+    out_x_ = cx * OutdoorSector::kSize + x;
+    out_y_ = cy * OutdoorSector::kSize + y;
+    update_explored();
+}
+
+uint8_t Engine::outdoor_view_tile(int x, int y) const {
+    const auto [cx, cy] = outdoor_view_corner();
+    return world_.world_outdoor_tile(cx * OutdoorSector::kSize + x, cy * OutdoorSector::kSize + y);
+}
+
+void Engine::set_outdoor_view_tile(int x, int y, uint8_t t) {
+    if (x < 0 || y < 0 || x >= 2 * OutdoorSector::kSize || y >= 2 * OutdoorSector::kSize) return;
+    const auto [cx, cy] = outdoor_view_corner();
+    world_.set_world_outdoor_tile(cx * OutdoorSector::kSize + x, cy * OutdoorSector::kSize + y, t);
+}
+
+// Living PCs with trait byte `trait` set (party + 0x70c + trait).
+int Engine::count_pcs_with_trait(int trait) const {
+    int n = 0;
+    for (const auto& pc : party_pcs_) {
+        if (pc.main_status == 1 && trait >= 0 && trait < static_cast<int>(pc.traits.size()) && pc.traits[static_cast<size_t>(trait)] > 0) ++n;
+    }
+    return n;
+}
+
+// Raises one status of a living PC, capped at 8 as in the EXE.
+void Engine::pc_add_status(int pc_idx, int status, int amount) {
+    if (pc_idx < 0 || pc_idx >= 6 || status < 0 || status >= 15) return;
+    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
+    if (pc.main_status != 1 || amount <= 0) return;
+    auto& v = pc.status[static_cast<size_t>(status)];
+    v = static_cast<int16_t>(std::min(8, v + amount));
+    log(pc.name + (status == 7 ? " is diseased." : status == 9 ? " is dumbfounded." : " is affected."));
+}
+
+// A handler that returns 0 refuses the move onto its square (the dispatcher's
+// caller keeps the party where it was).
+void Engine::block_outdoor_move() {
+    if (prev_out_pos_.first < 0) return;
+    if (encounter_.active) { // a fight already started from this square: come back to the previous one
+        encounter_.return_x = prev_out_pos_.first;
+        encounter_.return_y = prev_out_pos_.second;
+        return;
+    }
+    if (mode_ != GameMode::Outdoors) return;
+    out_x_ = prev_out_pos_.first;
+    out_y_ = prev_out_pos_.second;
+    update_explored();
+}
+
+// FUN_1090_03f3 places one of the sector's wandering groups near the party;
+// here the party fights it straight away.
+void Engine::spawn_wandering_group(int sector) {
+    const auto* s = world_.sector(sector % OutdoorSector::kGridWidth, sector / OutdoorSector::kGridWidth);
+    if (!s) return;
+    std::vector<size_t> choices;
+    for (size_t i = 0; i < s->wandering.size(); ++i) {
+        if (s->wandering[i].lead_species() != 0) choices.push_back(i);
+    }
+    if (choices.empty()) return;
+    begin_fight(s->wandering[choices[rng_() % choices.size()]], -1, s->name.empty() ? "Ambush" : s->name);
+}
+
+// FUN_1020_0082(type, first, last, level, title) and the stock it builds
+// (FUN_1020_0ebe). Types 0..2 sell master items shop_items[first..last],
+// type 4 food records first..last, types 5..9 the five ten-item lists the
+// party record keeps at + 0x6ccc (refilled by restock_merchants). Buying from
+// one of those lists empties the slot (FUN_1020_06d9 zeroes its variety).
+// An item's cost is its value, times its charges if it has any; the price is
+// cost * mult[level] / 10. In towns 0..19 the level rises by town % 4 (the
+// plague stages), except for types 5..9. Types 10..12 (spells, alchemy) and 3
+// (healer) open the engine's own screens.
+void Engine::exe_shop(int type, int first, int last, int level, const std::string& title) {
+    if (type == 10 || type == 11) {
+        open_spell_shop(type == 11, title);
+        return;
+    }
+    if (type == 12) {
+        open_alchemy();
+        return;
+    }
+    const bool in_town = mode_ == GameMode::Town && !encounter_.active;
+    if (in_town && town_id_ < 20 && (type < 5 || type > 9)) level += town_id_ % 4;
+    level = std::clamp(level, 0, 6);
+    const int64_t mult = tables_.shop_price_mult[static_cast<size_t>(level)];
+
+    open_shop(-1, title);
+    shop_.stock.clear();
+    auto add = [this, mult](PcItem it, int cost, int food) {
+        if (shop_.stock.size() >= 30) return;
+        shop_.prices.push_back(static_cast<uint32_t>(std::max<int64_t>(0, cost * mult / 10)));
+        shop_.food.push_back(food);
+        shop_.merchant_slot.push_back(-1);
+        shop_.stock.push_back(std::move(it));
+    };
+    auto item_cost = [](const PcItem& it) { return it.charges > 0 ? it.charges * it.value : it.value; };
+
+    if (type >= 0 && type <= 2) {
+        for (int i = std::max(0, first); i <= last && static_cast<size_t>(i) < tables_.shop_items.size(); ++i) {
+            const int id = tables_.shop_items[static_cast<size_t>(i)];
+            if (id <= 0 || static_cast<size_t>(id) >= tables_.master_items.size()) continue;
+            PcItem it = make_pc_item(id);
+            add(it, item_cost(it), 0);
+        }
+    } else if (type == 4) {
+        for (int i = std::max(0, first); i <= last && static_cast<size_t>(i) < tables_.shop_food.size(); ++i) {
+            const auto& f = tables_.shop_food[static_cast<size_t>(i)];
+            PcItem it;
+            it.variety = 11;
+            it.full_name = f.name + " (" + std::to_string(f.food) + " food)";
+            it.value = static_cast<uint16_t>(f.value);
+            it.graphic_num = f.graphic_num;
+            add(it, f.value, f.food);
+        }
+    } else if (type >= 5 && type <= 9) {
+        for (int i = 0; i < 10; ++i) {
+            const int off = 0x6ccc + (type - 5) * 0x276 + i * 63;
+            if (off + 63 > static_cast<int>(party_rec_.size())) break;
+            const uint8_t* ip = party_rec_.data() + off;
+            if ((ip[0] | (ip[1] << 8)) == 0) continue;
+            PcItem it = decode_item_record(ip);
+            it.identified = true; // FUN_1070_41a4 marks the stock identified
+            const size_t before = shop_.stock.size();
+            add(it, item_cost(it), 0);
+            if (shop_.stock.size() > before) shop_.merchant_slot.back() = off;
+        }
+        if (shop_.stock.empty()) log("The merchant has nothing to sell right now.");
+    }
+}
+
+// FUN_1048_004f(times, lo, hi): the sum of `times` rolls of lo + rand() % (hi - lo + 1).
+int Engine::get_ran(int times, int lo, int hi) {
+    const int span = hi - lo + 1;
+    if (span == 0) return 0;
+    int sum = 0;
+    for (int i = 0; i < times; ++i) sum += lo + static_cast<int>(rng_() & 0x7fff) % span;
+    return sum;
+}
+
+// FUN_1068_0045(id): master item `id` (Data38, 59 bytes) as a 63-byte item
+// record, converted by FUN_1068_0886; ids outside 0..414 give the blank
+// record at DS:0x1812 (all zero). Bytes 0..15 copy over, 16 and 18 are 0,
+// 17/19/20 take master bytes 16/17/18, 21..22 the word at DS:0x194e, and the
+// two names move from 19/44 to 23/48.
+Engine::ItemRecord Engine::master_item_record(int id) const {
+    ItemRecord r{};
+    if (id < 0 || id >= 0x19f || static_cast<size_t>(id) >= tables_.master_items.size()) return r;
+    const auto& m = tables_.master_items[static_cast<size_t>(id)].raw59;
+    std::memcpy(r.data(), m.data(), 16);
+    r[17] = m[16];
+    r[19] = m[17];
+    r[20] = m[18];
+    r[21] = static_cast<uint8_t>(tables_.item_loc_word & 0xff);
+    r[22] = static_cast<uint8_t>(tables_.item_loc_word >> 8);
+    for (size_t i = 0; i < 25 && m[19 + i] != 0; ++i) r[23 + i] = m[19 + i];
+    for (size_t i = 0; i < 15 && m[44 + i] != 0; ++i) r[48 + i] = m[44 + i];
+    return r;
+}
+
+// FUN_1070_4025(level): a random item of treasure level `level`. The picker
+// comes from Data48 + 0x1c02[get_ran(0..41) (+3 at level >= 3, +3 more at
+// level 4)]; each picker (Code14, FUN_1068_00cb..0817) chooses a master item
+// and may adjust it. Byte 2 is the item level, 7 the charges, 9 the graphic.
+Engine::ItemRecord Engine::random_item(int level) {
+    const auto& t = tables_;
+    const int l = level;
+    auto pick = [this](const auto& table, int lo, int hi) {
+        const int i = get_ran(1, lo, hi);
+        return (i >= 0 && static_cast<size_t>(i) < table.size()) ? table[static_cast<size_t>(i)] : int16_t{-1};
+    };
+    auto set_variety = [](ItemRecord& r, int v) { r[0] = static_cast<uint8_t>(v & 0xff); r[1] = static_cast<uint8_t>((v >> 8) & 0xff); };
+    auto variety = [](const ItemRecord& r) { return static_cast<int16_t>(r[0] | (r[1] << 8)); };
+    auto add_byte = [](ItemRecord& r, size_t at, int v) { r[at] = static_cast<uint8_t>(r[at] + v); };
+
+    int r0 = get_ran(1, 0, 0x29);
+    if (l > 2) r0 += 3;
+    if (l == 4) r0 += 3;
+    const int kind = (r0 >= 0 && static_cast<size_t>(r0) < t.item_gen_kind.size()) ? t.item_gen_kind[static_cast<size_t>(r0)] : 0;
+
+    ItemRecord rec{}; // the default case leaves only variety 0 (and value 0, below)
+    switch (kind) {
+    case 1: { // FUN_1068_00cb: food (master item 1), only one time in three
+        rec = master_item_record(1);
+        add_byte(rec, 9, get_ran(1, 0, 2));
+        const int food = get_ran(1, 5, 10);
+        rec[2] = static_cast<uint8_t>(food & 0xff);
+        rec[3] = static_cast<uint8_t>((food >> 8) & 0xff);
+        if (get_ran(1, 0, 2) != 1) set_variety(rec, 0);
+        break;
+    }
+    case 2: // FUN_1068_014a
+        if (l != 0) {
+            const int id = get_ran(1, 0, 0x32) == 2 ? get_ran(1, 0, 7) + 0x18a : get_ran(1, (l - 1) * 16 + 0x23, 0x62);
+            rec = master_item_record(id);
+        }
+        break;
+    case 3: // FUN_1068_01e3
+        if (l != 0) rec = master_item_record(get_ran(1, (l - 1) * 5 + 0x7c, 0x8e));
+        break;
+    case 4: // FUN_1068_0395
+        rec = master_item_record(get_ran(1, 0, 100) < (4 - l) * 20 ? get_ran(1, 0x8f, 0x9d) : get_ran(1, 0xf7, 0xff));
+        break;
+    case 5: // FUN_1068_0258
+        rec = master_item_record(pick(t.item_gen_t5, l * 2, 15));
+        break;
+    case 6: { // FUN_1068_055f
+        const int id = get_ran(1, 0, 100) < (4 - l) * 20 ? get_ran(1, 100, 0x79) : get_ran(1, 0x11e, 0x127);
+        rec = master_item_record(id);
+        if (variety(rec) != 4 && variety(rec) != 0x17 && rec[10] != 0x41) add_byte(rec, 7, get_ran(1, 0, l) - 1);
+        break;
+    }
+    case 7: { // FUN_1068_03f7
+        const int id = get_ran(1, 0, 0x50) < (4 - l) * 20 ? pick(t.item_gen_t7, 0, 16) : get_ran(1, 0x100, 0x11d);
+        rec = master_item_record(id);
+        if (get_ran(1, 0, 6) <= l) add_byte(rec, 7, 1);
+        if (get_ran(1, 0, 10) <= l) add_byte(rec, 7, 1);
+        add_byte(rec, 9, get_ran(1, 0, 2));
+        break;
+    }
+    case 8: { // FUN_1068_04d6
+        int id = get_ran(1, 0xb4, 0xd8);
+        if (get_ran(1, 0, 0x50) < (4 - l) * 20) id = pick(t.item_gen_t8, 0, 0x16);
+        rec = master_item_record(id);
+        break;
+    }
+    case 9: { // FUN_1068_069c
+        const int id = get_ran(1, 0, 12) == 4 ? get_ran(1, 0, 1) + 0x176 : get_ran(1, 0x128, 0x132);
+        rec = master_item_record(id);
+        add_byte(rec, 7, get_ran(1, -1, l));
+        break;
+    }
+    case 10: { // FUN_1068_072c
+        int id;
+        if (get_ran(1, 0, 0x55) < (4 - l) * 20) {
+            id = pick(t.item_gen_t10, 0, 14);
+        } else {
+            id = get_ran(1, 0x141, 0x14c);
+            if (id < 0x147 && get_ran(1, 0, 7) <= l) id -= 7;
+            if (id < 0x147 && get_ran(1, 0, 8) <= l) id -= 7;
+        }
+        rec = master_item_record(id);
+        add_byte(rec, 9, get_ran(1, 0, 2));
+        break;
+    }
+    case 11: // FUN_1068_0817
+        rec = master_item_record(pick(t.item_gen_t11, 0, 0x17));
+        break;
+    case 12: { // FUN_1068_0600
+        int n = get_ran(1, 0, 3);
+        if (n < 3 && l >= 3) ++n;
+        if (n < 3 && l == 4) ++n;
+        rec = master_item_record(0xb0 + n);
+        if (get_ran(1, 0, 6) <= l) add_byte(rec, 7, 1);
+        if (get_ran(1, 0, 10) <= l) add_byte(rec, 7, 1);
+        break;
+    }
+    case 13: // FUN_1068_02b9
+        rec = master_item_record(pick(t.item_gen_t13, l * 2, 15 - (4 - l)));
+        break;
+    case 14: // FUN_1068_0327
+        rec = master_item_record(pick(t.item_gen_t14, l * 2, 14 - (4 - l)));
+        break;
+    default:
+        break;
+    }
+    if (variety(rec) == 0) { rec[13] = 0; rec[14] = 0; }
+    return rec;
+}
+
+// FUN_1070_41a4: refill the five ten-item merchant lists at party record +
+// 0x6ccc + list * 0x276. Slot i gets a random item of level Data48 +
+// 0x1c62[i] (1,1,1,1,2,2,2,3,3,4); gold (variety 3) and food (11) become
+// the blank record, and every slot is marked identified (byte 15 = 1).
+void Engine::restock_merchants() {
+    for (int list = 0; list < 5; ++list) {
+        for (int slot = 0; slot < 10; ++slot) {
+            ItemRecord rec = random_item(tables_.restock_level[static_cast<size_t>(slot)]);
+            const int v = static_cast<int16_t>(rec[0] | (rec[1] << 8));
+            if (v == 3 || v == 11) rec = master_item_record(-1);
+            rec[15] = 1;
+            std::memcpy(party_rec_.data() + 0x6ccc + list * 0x276 + slot * 63, rec.data(), rec.size());
+        }
+    }
+}
+
+namespace {
+// FUN_1080_0000: whole-number distance between two sectors (x low byte, y high byte).
+int sector_distance(uint16_t a, uint16_t b) {
+    const int dx = static_cast<int8_t>(a & 0xff) - static_cast<int8_t>(b & 0xff);
+    const int dy = static_cast<int8_t>(a >> 8) - static_cast<int8_t>(b >> 8);
+    return static_cast<int>(std::sqrt(static_cast<double>(dx * dx + dy * dy)));
+}
+constexpr int kJobOffers = 0x835f;  // 6 boards x 4 offers x 12 bytes
+constexpr int kActiveJobs = 0x832f; // the party's 4 jobs, 12 bytes each
+constexpr int kJobBanned = 0x847f;  // 6 bytes: 1 = on probation at that board
+} // namespace
+
+// FUN_1008_3c91: new offers on the six job boards, run with every restock.
+// Each board has four 12-byte slots at party record + 0x835f + board * 0x30 +
+// slot * 0xc: +0 job type (0 = none), +4 a type-specific value, +6 the time
+// allowed in days, +8 the destination (0..39), +10 the board. A destination
+// with no town (Data33 word < 0) or in the board's own sector gets type 0.
+void Engine::generate_job_offers() {
+    auto dist = sector_distance;
+    for (int board = 0; board < 6; ++board) {
+        for (int slot = 0; slot < 4; ++slot) {
+            const int off = 0x835f + board * 0x30 + slot * 0xc;
+            int type = get_ran(1, 0, 5);
+            const int dest = get_ran(1, 0, 0x27);
+            if (tables_.job_dest_town[static_cast<size_t>(dest)] < 0) type = 0;
+            set_pword(off + 8, static_cast<int16_t>(dest));
+            set_pword(off + 10, static_cast<int16_t>(board));
+            const int d = dist(tables_.job_board_sector[static_cast<size_t>(board)],
+                               tables_.job_dest_sector[static_cast<size_t>(dest)]);
+            if (d == 0) type = 0;
+            set_pword(off, static_cast<int16_t>(type));
+            int reward = 0;
+            switch (type) {
+            case 1: reward = get_ran(1, 0, 3) + (d + 1) * 3; break;
+            case 2:
+                set_pword(off + 4, static_cast<int16_t>(get_ran(1, 0, 9)));
+                reward = get_ran(1, 0, 4) + (d + 1) * 3;
+                break;
+            case 3:
+                set_pword(off + 4, static_cast<int16_t>(get_ran(1, 0, 1) == 0 ? get_ran(1, 0x3a, 0x58) : get_ran(1, 0x73, 0x89)));
+                reward = get_ran(2, 1, 6) + (d + 1) * 5 + 10;
+                break;
+            case 4: case 5:
+                set_pword(off + 4, static_cast<int16_t>(get_ran(1, 10, 15)));
+                reward = get_ran(1, 0, 1) + d;
+                break;
+            default: continue; // type 0 leaves +4 and +6 as they were
+            }
+            set_pword(off + 6, static_cast<int16_t>(reward));
+        }
+    }
+}
+
+// FUN_10d0_2540: the text of a 12-byte job record at party offset `off` (an
+// offer when `active` is false, one of the party's jobs when true) and its pay,
+// which depends only on the type and the distance in sectors from the board to
+// the destination. The time is "within N days" on an offer and "by Day N" on a
+// job taken (FUN_1008_3e97 adds the day to it).
+std::string Engine::job_text(int off, bool active, int* reward) const {
+    const int type = pword(off), value = pword(off + 4), time = pword(off + 6);
+    const int dest = std::clamp<int>(pword(off + 8), 0, 39), board = std::clamp<int>(pword(off + 10), 0, 5);
+    auto str = [this](int list, int idx) {
+        return format_exile_text(ne_.get_string_or(static_cast<uint16_t>(specials::text_id(list, idx))));
+    };
+    auto fmt = [](const char* f, auto... args) {
+        char buf[512];
+        std::snprintf(buf, sizeof(buf), f, args...);
+        return std::string(buf);
+    };
+    int pay = 0;
+    std::string out;
+    if (type > 0 && type <= 5) {
+        const std::string who = str(19, dest + 1);
+        const std::string when = fmt(active ? "by Day %d" : "within %d days", time);
+        const char* lead = active ? "You must" : "We need someone to";
+        const int d = sector_distance(tables_.job_board_sector[static_cast<size_t>(board)],
+                                      tables_.job_dest_sector[static_cast<size_t>(dest)]);
+        switch (type) {
+        case 1:
+            pay = d * 60 + 60;
+            out = fmt("Message: %s an important message to %s %s. Pay is %d gold.",
+                      active ? "You must convey" : "We need someone to convey", who.c_str(), when.c_str(), pay);
+            break;
+        case 2:
+            pay = d * 70 + 75;
+            out = fmt("Delivery: %s deliver %s to %s %s. Pay is %d gold.", lead, str(19, value + 40).c_str(),
+                      who.c_str(), when.c_str(), pay);
+            break;
+        case 3:
+            pay = d * 150 + 400;
+            if (value < 0) { // the monster has been slain (FUN_10c0_5051)
+                out = fmt("Magical Supplies: %s deliver monster parts to %s %s. Pay is %d gold.", lead, who.c_str(),
+                          when.c_str(), pay);
+            } else {
+                out = fmt("Magical Supplies: %s slay a %s and take its body to %s %s. Pay is %d gold.", lead,
+                          str(2, value).c_str(), who.c_str(), when.c_str(), pay);
+            }
+            break;
+        case 4:
+            pay = d * 140 + 200;
+            out = fmt("Rush Delivery: %s deliver %s to %s %s. Time is of the essence. Pay is %d gold.", lead,
+                      str(19, value + 40).c_str(), who.c_str(), when.c_str(), pay);
+            break;
+        case 5:
+            pay = d * 120 + 150;
+            out = fmt("Rush Message: %s an incredibly urgent message to %s %s. Time is of the essence. Pay is %d gold.",
+                      active ? "You must deliver" : "We need someone to deliver", who.c_str(), when.c_str(), pay);
+            break;
+        }
+    }
+    if (reward) *reward = pay;
+    return out;
+}
+
+// FUN_1008_40cb: the job board dialog (0x3bf) for board 0..5, opened by talk
+// node type 25 (extra 1 = the board). It shows today's day and the board's four
+// offers, each with a Take button (items 5, 7, 9, 11) when there is an offer.
+// With all four of the party's job slots full the Take buttons are hidden and
+// the dialog says "You have four jobs."
+void Engine::open_job_board(int board) {
+    if (board < 0 || board > 5) return;
+    job_board_ = JobBoardState{};
+    job_board_.active = true;
+    job_board_.board = board;
+    if (sfx_enabled_) assets_.play_sound(kSfxPriest); // FUN_1008_38d6(0x33)
+}
+
+// FUN_1008_3e97, Take button of offer `slot`: the offer moves into the first
+// free job slot (party + 0x832f), its time becomes a deadline (+6 += today),
+// and the offer's type is cleared.
+bool Engine::take_job_offer(int slot) {
+    if (!job_board_.active || slot < 0 || slot > 3) return false;
+    const int src = kJobOffers + job_board_.board * 0x30 + slot * 0xc;
+    if (pword(src) <= 0) return false; // the button is hidden
+    for (int i = 0; i < 4; ++i) {
+        const int dst = kActiveJobs + i * 0xc;
+        if (pword(dst) != 0) continue;
+        for (int b = 0; b < 12; ++b) set_pbyte(dst + b, pbyte(src + b));
+        set_pword(dst + 6, static_cast<int16_t>(pword(dst + 6) + current_day()));
+        set_pword(src, 0);
+        if (sfx_enabled_) assets_.play_sound(kSfxClick);
+        log("You take the job. (See your Jobs list.)");
+        return true;
+    }
+    return false;
+}
+
+// FUN_1020_1484, on starting a conversation with `personality`: every job whose
+// destination (Data33 word + dest * 2) is this person is finished. A "slay a
+// monster" job (type 3) whose monster is still alive (+4 > 0) only gets text
+// 19:71. Otherwise the party sees text 19:(60 + type), is paid the job's
+// reward (FUN_1070_05e6) and the job slot is cleared. Personality 20 counts as
+// 19 once any of plot bytes 0xc85, 0xc87, 0xc8a is set.
+void Engine::complete_jobs_for(int personality) {
+    if (personality == 0x14 && (pbyte(0xc85) || pbyte(0xc87) || pbyte(0xc8a))) personality = 0x13;
+    for (int i = 0; i < 4; ++i) {
+        const int off = kActiveJobs + i * 0xc;
+        const int type = pword(off);
+        if (type <= 0) continue;
+        const int dest = pword(off + 8);
+        if (dest < 0 || dest >= 40 || tables_.job_dest_town[static_cast<size_t>(dest)] != personality) continue;
+        if (type == 3 && pword(off + 4) > 0) {
+            text2(0x13, 0x47);
+            continue;
+        }
+        text2(0x13, type + 60);
+        int pay = 0;
+        job_text(off, false, &pay);
+        party_gold_ += static_cast<uint32_t>(pay);
+        log("You are paid " + std::to_string(pay) + " gold.");
+        set_pword(off, 0);
+    }
+}
+
+// FUN_1010_5889, once the day changes during a turn: each of the six boards'
+// probation flags (party + 0x847f) clears on get_ran(1, 0, 50) == 25, then any
+// job past its deadline fails with text 19:70, puts its board on probation and
+// is dropped.
+void Engine::check_new_day(int old_day) {
+    if (current_day() == old_day) return;
+    for (int b = 0; b < 6; ++b) {
+        if (get_ran(1, 0, 0x32) == 0x19) set_pbyte(kJobBanned + b, 0);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const int off = kActiveJobs + i * 0xc;
+        if (pword(off) <= 0 || pword(off + 6) >= current_day()) continue;
+        text2(0x13, 0x46);
+        const int board = pword(off + 10);
+        if (board >= 0 && board < 6) set_pbyte(kJobBanned + board, 1);
+        set_pword(off, 0);
+    }
+}
+
+// FUN_1010_5889, run after every turn's time step: when the party's age is a
+// multiple of 4000 the merchants restock (FUN_1070_41a4), the job boards get
+// new offers (FUN_1008_3c91) and the ten once-per-restock flags at party
+// record + 0xc50..0xc59 are cleared.
+void Engine::check_merchant_restock() {
+    if (party_age_ % 4000 != 0) return;
+    restock_merchants();
+    generate_job_offers();
+    for (int i = 0; i < 10; ++i) set_pbyte(0xc50 + i, 0);
+}
+
+uint32_t Engine::shop_buy_price(size_t idx) const {
+    if (idx < shop_.prices.size()) return shop_.prices[idx];
+    return idx < shop_.stock.size() ? shop_.stock[idx].value : 0;
+}
+
+// FUN_10c0_0c97 dispatch: sector -> handler (text ids are handled before this).
+bool Engine::run_ported_outdoor_special(int sector, int sid) {
+    if (sector < 0 || sector >= OutdoorSector::kSectorCount || sid <= 0 || sid >= 100) return false;
+    if (sid >= 50 && sid < 60) return false;
+    if (sector <= 20) outdoor_special_0_20(sector, sid);
+    else if (sector <= 44) outdoor_special_21_44(sector, sid);
+    else if (sector <= 79) outdoor_special_45_79(sector, sid);
+    else outdoor_special_80_89(sector, sid);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1909,7 +2508,7 @@ bool Engine::give_master_item(int item, int charges) {
     if (item < 0 || static_cast<size_t>(item) >= tables_.master_items.size()) return false;
     for (auto& pc : party_pcs_) {
         if (pc.main_status != 1 || pc.items.size() >= 24) continue;
-        PcItem it = make_pc_item(tables_.master_items[static_cast<size_t>(item)]);
+        PcItem it = make_pc_item(item);
         if (charges > 0) it.charges = static_cast<uint8_t>(charges);
         log(pc.name + " receives " + it.full_name + ".");
         pc.items.push_back(std::move(it));

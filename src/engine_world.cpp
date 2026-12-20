@@ -238,6 +238,47 @@ void Engine::start_outdoor_encounter(int group_idx) {
     const auto& oc = out_creatures_[static_cast<size_t>(group_idx)];
     const uint8_t lead = oc.lead_species();
     if (!oc.exists || lead == 0) return;
+    OutdoorWanderingGroup g;
+    g.monst = oc.monst;
+    begin_fight(g, group_idx, "Ambush: " + monster_name(lead));
+}
+
+// Places a group's creatures in the fight arena, from row `row` down.
+void Engine::spawn_fight_group(const OutdoorWanderingGroup& oc, int row) {
+    const size_t first = active_creatures_.size();
+    const size_t cap = first + 10;
+    int spawned = 0;
+    for (uint8_t sp : oc.monst) {
+        if (sp == 0 || sp >= 200) continue;
+        const int count = (spawned < 2) ? (1 + static_cast<int>(rng_() % 2)) : 1;
+        for (int k = 0; k < count && active_creatures_.size() < cap; ++k) {
+            TownCreature tc;
+            tc.species = sp;
+            tc.attitude = 1;
+            tc.x = static_cast<uint8_t>(13 + (spawned % 6) * 1 + static_cast<int>(rng_() % 2));
+            tc.y = static_cast<uint8_t>(std::clamp(row + (spawned / 5) * 2, 1, 30));
+            tc.mobile = 1;
+            tc.active = true;
+            active_creatures_.push_back(tc);
+            ++spawned;
+        }
+    }
+    for (size_t i = first; i < active_creatures_.size(); ++i) {
+        auto& c = active_creatures_[i];
+        c.max_hp = tables_.monster_max_hp(c.species);
+        c.hp = c.max_hp;
+    }
+}
+
+void Engine::begin_fight(const OutdoorWanderingGroup& oc, int group_idx, const std::string& title) {
+    const uint8_t lead = oc.lead_species();
+    if (lead == 0) return;
+    if (encounter_.active) { // another wave from the same special (FUN_10c0_443a again): it joins the fight
+        if (active_creatures_.size() >= 30) return;
+        spawn_fight_group(oc, 4 + static_cast<int>(rng_() % 4));
+        log(monster_name(lead) + " band joins the fight!");
+        return;
+    }
 
     const uint8_t base_tile = world_.world_outdoor_tile(out_x_, out_y_);
     uint8_t floor_tile = 2; // grass
@@ -266,29 +307,13 @@ void Engine::start_outdoor_encounter(int group_idx) {
     floats_.clear();
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = false;
 
-    int spawned = 0;
-    for (uint8_t sp : oc.monst) {
-        if (sp == 0 || sp >= 200) continue;
-        const int count = (spawned < 2) ? (1 + static_cast<int>(rng_() % 2)) : 1;
-        for (int k = 0; k < count && active_creatures_.size() < 10; ++k) {
-            TownCreature tc;
-            tc.species = sp;
-            tc.attitude = 1;
-            tc.x = static_cast<uint8_t>(13 + (spawned % 6) * 1 + static_cast<int>(rng_() % 2));
-            tc.y = static_cast<uint8_t>(10 + (spawned / 5) * 2);
-            tc.mobile = 1;
-            tc.active = true;
-            active_creatures_.push_back(tc);
-            ++spawned;
-        }
-    }
-    init_creature_hp();
+    spawn_fight_group(oc, 10);
 
     encounter_.active = true;
     encounter_.group_idx = group_idx;
     encounter_.return_x = out_x_;
     encounter_.return_y = out_y_;
-    encounter_.title = "Ambush: " + monster_name(lead);
+    encounter_.title = title;
 
     mode_ = GameMode::Town;
     town_x_ = 16;
@@ -447,7 +472,7 @@ void Engine::enter_town(int town_id, int enter_dir, int at_x, int at_y) {
     town_items_.clear();
     for (const auto& pi : t->preset_items) {
         if (pi.item_code > 0 && static_cast<size_t>(pi.item_code) < tables_.master_items.size()) {
-            PcItem it = make_pc_item(tables_.master_items[static_cast<size_t>(pi.item_code)]);
+            PcItem it = make_pc_item(pi.item_code);
             it.x = pi.x;
             it.y = pi.y;
             it.contained = (pi.contained != 0);
@@ -605,9 +630,8 @@ void Engine::run_town_special(int tid, int sid) {
     run_ported_town_special(tid, sid);
 }
 
-void Engine::run_outdoor_special(int /*gx*/, int /*gy*/, int /*sid*/) {
-    // Scripted outdoor ids belong to the four per-sector handlers in EXILE3.EXE
-    // (Code21/Code22) that are not ported yet (see docs/specials.md).
+void Engine::run_outdoor_special(int gx, int gy, int sid) {
+    run_ported_outdoor_special(gy * OutdoorSector::kGridWidth + gx, sid);
 }
 
 bool Engine::show_special_text(const specials::Resolution& r, const std::string& title) {
@@ -933,7 +957,7 @@ void Engine::brew_recipe(size_t idx) {
     pot.short_name = "Potion";
     pot.identified = true;
     pot.raw.fill(0);
-    pot.raw[0] = 7; pot.raw[2] = pot.item_level; pot.raw[6] = 1; pot.raw[9] = pot.graphic_num; pot.raw[17] = 1;
+    pot.raw[0] = 7; pot.raw[2] = pot.item_level; pot.raw[7] = 1; pot.raw[9] = pot.graphic_num; pot.raw[15] = 1; pot.raw[17] = 1; // charges, identified, magic
     std::strncpy(reinterpret_cast<char*>(pot.raw.data() + 23), pot.full_name.c_str(), 24);
     std::strncpy(reinterpret_cast<char*>(pot.raw.data() + 48), pot.short_name.c_str(), 14);
     pc.items.push_back(std::move(pot));
@@ -1007,7 +1031,12 @@ void Engine::enchant_item(size_t item_idx) {
     party_gold_ -= cost;
     it.bonus = static_cast<int8_t>(it.bonus + 1);
     it.identified = true;
-    it.cursed = false;
+    if (it.cursed) {
+        it.cursed = false;
+        it.ability = 0;
+        it.raw[10] = 0;
+    }
+    it.raw[17] = 1; // magic
     if (sfx_enabled_) assets_.play_sound(kSfxMage);
     log("Enchanted " + it.display_name() + " to +" + std::to_string(it.bonus) + " (-" + std::to_string(cost) + "g)!");
 }
@@ -1144,8 +1173,12 @@ bool Engine::check_and_disarm_trap(int x, int y) {
 }
 
 void Engine::advance_turn() {
+    const int old_day = current_day();
     if (mode_ == GameMode::Outdoors) {
-        party_age_ += (in_horse_ > 0) ? 5u : 10u;
+        { // FUN_1010_5889: outdoors the age moves to the next multiple of 10 (5 on horseback)
+            const uint32_t step = (in_horse_ > 0) ? 5u : 10u;
+            party_age_ = party_age_ - party_age_ % step + step;
+        }
         ++out_steps_;
         const int food_interval = (in_horse_ > 0) ? 30 : 15;
         if (out_steps_ % food_interval == 0) {
@@ -1163,10 +1196,14 @@ void Engine::advance_turn() {
         if (stealth_turns_ > 0) --stealth_turns_;
         if (firewalk_turns_ > 0) --firewalk_turns_;
         if (detect_life_turns_ > 0) --detect_life_turns_;
+        check_new_day(old_day);
+        check_merchant_restock();
         step_outdoor_creatures();
         return;
     }
     party_age_ += 1;
+    check_new_day(old_day);
+    check_merchant_restock();
     if (light_level_ > 0 && mode_ == GameMode::Town) --light_level_;
     if (bless_turns_ > 0) --bless_turns_;
     if (flying_turns_ > 0) --flying_turns_;
@@ -1255,6 +1292,7 @@ void Engine::move_player(int dx, int dy) {
             }
             try_board_vehicle(nx, ny);
         }
+        prev_out_pos_ = {out_x_, out_y_};
         out_x_ = nx;
         out_y_ = ny;
         if (sfx_enabled_) assets_.play_sound(kSfxStep);

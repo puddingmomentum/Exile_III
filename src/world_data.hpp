@@ -43,6 +43,7 @@ struct OutdoorSector {
     std::array<std::pair<uint8_t, uint8_t>, 8> sign_locs{};
     std::array<OutdoorWanderingGroup, 4> wandering{};
     std::array<std::pair<uint8_t, uint8_t>, 4> wandering_locs{};
+    std::array<OutdoorWanderingGroup, 4> special_groups{}; // @ 2836, 24 bytes each: fights started by specials (FUN_10c0_443a)
     std::array<std::string, 8> area_desc;
     std::string name;
 
@@ -183,6 +184,13 @@ struct PcItem {
     }
 };
 
+// Decodes a 63-byte item_record_type (PC inventories, town items, shop stock).
+PcItem decode_item_record(const uint8_t* ip);
+// Writes identified / property / contained and the ability byte back into a record.
+void write_item_flags(std::array<uint8_t, 63>& ir, const PcItem& it);
+// True for the ability codes that make an item cursed (14, 95).
+bool item_ability_cursed(int ability);
+
 struct PcRecord {
     int16_t main_status = 0; // 1 = alive
     std::string name;
@@ -300,6 +308,7 @@ public:
     const Town* town(int id) const;
 
     uint8_t world_outdoor_tile(int wx, int wy) const;
+    void set_world_outdoor_tile(int wx, int wy, uint8_t t); // for this session only (not saved)
     std::optional<int> find_outdoor_entrance(int wx, int wy) const;
     std::optional<std::pair<int, int>> find_entrance_for_town(int town_id) const;
     size_t total_outdoor_exits() const;

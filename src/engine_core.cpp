@@ -399,6 +399,16 @@ void Engine::open_jobs_popup() {
             << format_exile_text(ne_.get_string_or(static_cast<uint16_t>(17 * 300 + job))) << "\n\n";
     }
     if (shown == 0) oss << "No jobs recorded.\n\n";
+    // Job board jobs, as the EXE's "Your current jobs:" list draws them
+    // (FUN_10d0_2540 with the "by Day N" wording).
+    bool header = false;
+    for (int i = 0; i < 4; ++i) {
+        const int off = 0x832f + i * 0xc;
+        if (pword(off) <= 0) continue;
+        if (!header) oss << "Your current jobs:\n";
+        header = true;
+        oss << job_text(off, true) << "\n\n";
+    }
     // Not a window in the original: where each plague stands, from the same rule
     // town entry uses (plague_stage / plague_stopped).
     oss << "Plague towns:\n";
@@ -641,6 +651,7 @@ void Engine::load_save_slot(size_t idx) {
     flying_turns_ = 0;
     stealth_turns_ = 0;
     spec_panel_.active = false;
+    job_board_.active = false;
     base_save_raw_ = sg.raw_bytes;
     base_out_c_x_ = sg.out_c_x;
     base_out_c_y_ = sg.out_c_y;
@@ -770,7 +781,7 @@ void Engine::refresh_save_list() {
 
 void Engine::open_save_menu(bool saving) {
     refresh_save_list();
-    talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = spell_shop_.active = false;
+    talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = spell_shop_.active = job_board_.active = false;
     save_menu_.active = true;
     save_menu_.saving = saving;
 }
@@ -795,7 +806,7 @@ void Engine::start_new_party() {
     party_pcs_.fill(PcRecord{});
     auto give_master = [&](PcRecord& pc, int code, bool eq) {
         if (code > 0 && static_cast<size_t>(code) < tables_.master_items.size()) {
-            PcItem it = make_pc_item(tables_.master_items[static_cast<size_t>(code)]);
+            PcItem it = make_pc_item(code);
             it.equipped = eq;
             it.identified = true;
             pc.items.push_back(std::move(it));
@@ -861,9 +872,12 @@ void Engine::start_new_party() {
     light_level_ = 0;
     bless_turns_ = haste_turns_ = flying_turns_ = stealth_turns_ = 0;
     spec_panel_.active = false;
+    job_board_.active = false;
     stuff_done_.fill(0);
     party_rec_.fill(0);
     init_party_record_defaults();
+    restock_merchants(); // FUN_10b0_053c (Code23) stocks the wandering merchants for a new party
+    generate_job_offers(); // and fills the job boards (FUN_1008_3c91)
     pending_exit_pos_.reset();
     spec_items_.fill(0);
     spec_items_[0] = 1; // Map of Krizsan Province
@@ -1131,6 +1145,25 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             else if (key == SDLK_DOWN || key == SDLK_s) targeting_.y = std::min(dim - 1, targeting_.y + 1);
             else if (key == SDLK_LEFT || key == SDLK_a) targeting_.x = std::max(0, targeting_.x - 1);
             else if (key == SDLK_RIGHT || key == SDLK_d) targeting_.x = std::min(dim - 1, targeting_.x + 1);
+        }
+        return;
+    }
+
+    if (job_board_.active) { // FUN_1008_3e97: Take buttons 5/7/9/11, Done (item 1)
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_SPACE) job_board_.active = false;
+            else if (key >= SDLK_1 && key <= SDLK_4) take_job_offer(static_cast<int>(key - SDLK_1));
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { job_board_.active = false; return; }
+            for (int i = 0; i < 4; ++i) {
+                const auto& r = job_board_.take_rects[static_cast<size_t>(i)];
+                if (r.w > 0 && mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) {
+                    take_job_offer(i);
+                    return;
+                }
+            }
         }
         return;
     }

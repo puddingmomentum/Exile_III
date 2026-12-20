@@ -30,6 +30,7 @@ void Engine::start_talk(const TownCreature& npc) {
     talk_.facial_pic = npc.facial_pic;
     talk_.title = monster_name(npc.species);
     talk_.creature_idx = creature_index(&npc);
+    if (npc.personality > 0) complete_jobs_for(npc.personality); // FUN_1020_1484
 
     if (npc.personality > 0) {
         const uint32_t p = npc.personality;
@@ -99,6 +100,7 @@ void Engine::start_talk(const TownCreature& npc) {
                 else if (ntype == 19) label += " [ID]";
                 else if (ntype == 21) label += " [Boat]";
                 else if (ntype == 22) label += " [Map]";
+                else if (ntype == 25) label += " [Jobs]";
                 else if (ntype == 120 || ntype == 146) label += " [Horses]";
                 else if (ntype >= 100) label += " [Quest]";
 
@@ -133,23 +135,11 @@ void Engine::try_talk_nearby() {
     log("No friendly NPC adjacent.");
 }
 
-PcItem Engine::make_pc_item(const MasterItem& mi) const {
-    PcItem out;
-    out.variety = mi.variety;
-    out.item_level = mi.item_level;
-    out.bonus = mi.bonus;
-    out.protection = mi.protection;
-    out.charges = mi.charges;
-    out.graphic_num = mi.graphic_num;
-    out.ability = mi.ability;
-    out.value = mi.value;
-    out.full_name = mi.full_name;
-    out.short_name = mi.short_name;
-    out.raw.fill(0);
-    std::memcpy(out.raw.data(), mi.raw59.data(), 19);
-    out.raw[19] = 10; // default weight
-    std::memcpy(out.raw.data() + 23, mi.raw59.data() + 19, 40);
-    return out;
+// A master item as the EXE carries it: the 63-byte record FUN_1068_0045
+// builds (master_item_record), with the fields decoded from that record.
+PcItem Engine::make_pc_item(int id) const {
+    const ItemRecord rec = master_item_record(id);
+    return decode_item_record(rec.data());
 }
 
 void Engine::submit_talk_ask(const std::string& query) {
@@ -191,6 +181,16 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
     }
     if (tp.node_type >= 100 && tp.node_type <= 170) { // talk specials compiled into the EXE
         talk_special(tp.node_type, tp);
+        return;
+    }
+    if (tp.node_type == 25) { // Job board (FUN_1020_1d1d case 25): extra 1 is the board
+        const int board = tp.extra1;
+        if (board >= 0 && board < 6 && pbyte(0x847f + board) > 0) { // on probation: the reply
+            talk_.body = tp.response;
+            return;
+        }
+        open_job_board(board);
+        talk_.body = "You conclude your business.";
         return;
     }
     if (tp.node_type == 3) { // Inn
@@ -322,9 +322,30 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         log("Bought local map (-" + std::to_string(cost) + "g).");
         return;
     }
-    if (tp.node_type == 5 || tp.node_type == 6 || tp.node_type == 7 ||
-        tp.node_type == 8 || tp.node_type == 11 || tp.node_type == 12 ||
-        tp.node_type == 17 || tp.node_type == 20) {
+    if (tp.node_type == 5 || tp.node_type == 7 || tp.node_type == 11 || tp.node_type == 12 || tp.node_type == 17) {
+        // Talk nodes in FUN_1020_2283 (Code5): the shopkeeper's creature start
+        // bytes 6 and 7 give the first and last stock index; the node's first
+        // number is the price level. Node 17 sells list ex1 (types 5..9) at
+        // level ex2 + 1.
+        const std::string title = tp.response.empty() ? (talk_.title + "'s Shop") : tp.response.substr(0, 28);
+        int first = 0, last = -1;
+        if (talk_.creature_idx >= 0 && static_cast<size_t>(talk_.creature_idx) < active_creatures_.size()) {
+            const auto& npc = active_creatures_[static_cast<size_t>(talk_.creature_idx)];
+            first = npc.alt_species; // start byte 6
+            last = npc.facial_pic;   // start byte 7
+        }
+        int type = 0, level = tp.extra1;
+        switch (tp.node_type) {
+        case 5: type = 1; break;
+        case 7: type = 0; break;
+        case 11: type = 4; break;
+        case 12: type = 2; break;
+        default: type = tp.extra1 + 5; level = tp.extra2 + 1; break;
+        }
+        exe_shop(type, first, last, level, title);
+        return;
+    }
+    if (tp.node_type == 6 || tp.node_type == 8 || tp.node_type == 20) {
         const std::string title = tp.response.empty() ? (talk_.title + "'s Shop") : tp.response.substr(0, 28);
         open_shop(tp.node_type, title);
         return;
@@ -343,7 +364,8 @@ void Engine::open_shop(int node_type, const std::string& title) {
     shop_.title = title;
 
     if (!shop_.selling) {
-        for (const auto& mi : tables_.master_items) {
+        for (size_t mid = 0; mid < tables_.master_items.size(); ++mid) {
+            const auto& mi = tables_.master_items[mid];
             if (mi.full_name.empty() || mi.value == 0 || mi.value > 2500) continue;
             bool ok = false;
             if (node_type == 7) ok = (mi.variety == 1 || mi.variety == 2 || mi.variety == 5 || mi.variety == 6);
@@ -352,13 +374,13 @@ void Engine::open_shop(int node_type, const std::string& title) {
             else if (node_type == 12) ok = (mi.variety == 7 || mi.variety == 8 || mi.variety == 18 || mi.variety == 19 || mi.variety == 20);
             else if (node_type == 17 || node_type == 20) ok = (mi.variety == 7 || mi.bonus > 0 || mi.ability > 0 || mi.variety == 18 || mi.variety == 19);
             if (ok) {
-                shop_.stock.push_back(make_pc_item(mi));
+                shop_.stock.push_back(make_pc_item(static_cast<int>(mid)));
                 if (shop_.stock.size() >= 28) break;
             }
         }
         // Always include a ration option for provisioners
         if (node_type == 11 && !tables_.master_items.empty()) {
-            PcItem rations = make_pc_item(tables_.master_items[1]);
+            PcItem rations = make_pc_item(1);
             rations.full_name = "Rations (10 Food)";
             rations.value = 10;
             shop_.stock.insert(shop_.stock.begin(), rations);
@@ -372,11 +394,19 @@ void Engine::open_shop(int node_type, const std::string& title) {
 void Engine::buy_shop_item(size_t idx) {
     if (idx >= shop_.stock.size()) return;
     const auto& it = shop_.stock[idx];
-    if (party_gold_ < it.value) {
-        log("Need " + std::to_string(it.value) + "g.");
+    const uint32_t price = shop_buy_price(idx);
+    if (party_gold_ < price) {
+        log("Need " + std::to_string(price) + "g.");
         return;
     }
-    if (it.variety == 4 || it.variety == 11) {
+    if (idx < shop_.food.size() && shop_.food[idx] > 0) { // FUN_1020_06d9 case 6
+        party_gold_ -= price;
+        party_food_ += static_cast<uint32_t>(shop_.food[idx]);
+        if (sfx_enabled_) assets_.play_sound(1);
+        log("Bought food (+" + std::to_string(shop_.food[idx]) + ", -" + std::to_string(price) + "g).");
+        return;
+    }
+    if (shop_.prices.empty() && (it.variety == 4 || it.variety == 11)) {
         party_gold_ -= it.value;
         party_food_ += 10;
         if (sfx_enabled_) assets_.play_sound(1);
@@ -388,10 +418,25 @@ void Engine::buy_shop_item(size_t idx) {
         log(pc.name + "'s pack is full!");
         return;
     }
-    party_gold_ -= it.value;
-    pc.items.push_back(it);
+    party_gold_ -= price;
+    PcItem bought = it;
+    bought.identified = true; // FUN_1020_06d9 sets byte 15 before giving it
+    bought.raw[15] = 1;
+    pc.items.push_back(std::move(bought));
     if (sfx_enabled_) assets_.play_sound(1);
-    log("Bought " + it.full_name + " (-" + std::to_string(it.value) + "g).");
+    log("Bought " + it.full_name + " (-" + std::to_string(price) + "g).");
+    // FUN_1020_06d9: a merchant's item leaves its list (variety 0) and the
+    // stock is rebuilt (FUN_1020_0ebe), so it is gone from the shop.
+    if (idx < shop_.merchant_slot.size() && shop_.merchant_slot[idx] >= 0) {
+        const size_t off = static_cast<size_t>(shop_.merchant_slot[idx]);
+        party_rec_[off] = 0;
+        party_rec_[off + 1] = 0;
+        const auto at = static_cast<std::ptrdiff_t>(idx);
+        shop_.stock.erase(shop_.stock.begin() + at);
+        if (idx < shop_.prices.size()) shop_.prices.erase(shop_.prices.begin() + at);
+        if (idx < shop_.food.size()) shop_.food.erase(shop_.food.begin() + at);
+        shop_.merchant_slot.erase(shop_.merchant_slot.begin() + at);
+    }
 }
 
 void Engine::sell_pc_item(size_t idx) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assets.hpp"
+#include "exe_task.hpp"
 #include "ne_resources.hpp"
 #include "specials.hpp"
 #include "world_data.hpp"
@@ -90,6 +91,9 @@ struct ShopState {
     bool selling = false;
     std::string title;
     std::vector<PcItem> stock; // real items from Data38 (buy) or pointer indices (sell)
+    std::vector<uint32_t> prices; // EXE shops: price of each stock entry (else the item's value)
+    std::vector<int> food;        // EXE food shops: food each entry adds (0 = an item)
+    std::vector<int> merchant_slot; // types 5..9: party record offset of the entry's item (-1 otherwise)
     std::vector<SDL_Rect> hit_rects;
     int scroll = 0;
 };
@@ -222,6 +226,13 @@ struct SpecPanelState {
     int scroll = 0;
 };
 
+// The job board dialog (FUN_1008_40cb, dialog 0x3bf): the four offers of one board.
+struct JobBoardState {
+    bool active = false;
+    int board = 0;
+    std::array<SDL_Rect, 4> take_rects{};
+};
+
 struct ItemInfoState {
     bool active = false;
     size_t item_idx = 0;
@@ -327,6 +338,50 @@ public:
         }
     }
     void test_set_age(uint32_t age) { party_age_ = age; }
+    void test_go_outdoors(int wx, int wy) {
+        encounter_.active = false;
+        mode_ = GameMode::Outdoors;
+        out_x_ = wx;
+        out_y_ = wy;
+        prev_out_pos_ = {wx - 1, wy};
+    }
+    void test_run_outdoor_special(int sector, int sid) { run_ported_outdoor_special(sector, sid); }
+    bool test_in_encounter() const { return encounter_.active; }
+    std::pair<int, int> test_out_pos() const { return {out_x_, out_y_}; }
+    void test_end_encounter() { end_outdoor_encounter(false); }
+    size_t test_fight_size() const { return encounter_.active ? active_creatures_.size() : 0; }
+    void test_set_gold(uint32_t g) { party_gold_ = g; }
+    void test_exe_shop(int type, int first, int last, int level) { exe_shop(type, first, last, level, "Test"); }
+    std::array<uint8_t, 63> test_random_item(int level) { return random_item(level); }
+    std::array<uint8_t, 63> test_master_item_record(int id) const { return master_item_record(id); }
+    void test_restock_merchants() { restock_merchants(); }
+    void test_advance_turn() { advance_turn(); }
+    const uint8_t* test_party_rec(int off) const { return party_rec_.data() + off; }
+    void test_seed(uint32_t s) { rng_.seed(s); }
+    void test_start_new_party() { start_new_party(); }
+    uint32_t test_age() const { return party_age_; }
+    size_t test_shop_size() const { return shop_.active ? shop_.stock.size() : 0; }
+    std::string test_shop_name(size_t i) const { return i < shop_.stock.size() ? shop_.stock[i].full_name : std::string(); }
+    uint32_t test_shop_price(size_t i) const { return shop_buy_price(i); }
+    void test_buy(size_t i) { buy_shop_item(i); }
+    uint32_t test_food() const { return party_food_; }
+    // Talks to each creature in turn and opens its first shop node (types 5, 7, 11, 12, 17);
+    // calls f(creature index, node type) with the shop open.
+    template <typename F> void test_each_town_shop(F f) {
+        for (size_t c = 0; c < active_creatures_.size(); ++c) {
+            if (active_creatures_[c].personality == 0) continue;
+            start_talk(active_creatures_[c]);
+            const auto topics = talk_.all_topics;
+            for (const auto& tp : topics) {
+                if (tp.node_type != 5 && tp.node_type != 7 && tp.node_type != 11 && tp.node_type != 12 && tp.node_type != 17) continue;
+                talk_.creature_idx = static_cast<int>(c);
+                activate_talk_topic(tp);
+                f(c, tp.node_type);
+                shop_.active = false;
+            }
+            talk_.active = false;
+        }
+    }
     void test_set_day(int day) { party_age_ = static_cast<uint32_t>((day - 1) * 3700); }
     void test_set_pword(int off, int16_t v) { set_pword(off, v); }
     int16_t test_pword(int off) const { return pword(off); }
@@ -356,6 +411,22 @@ public:
         int n = 0;
         for (const auto& c : active_creatures_) n += (c.active && c.species != 0) ? 1 : 0;
         return n;
+    }
+    void test_start_talk(uint16_t personality) {
+        TownCreature c;
+        c.personality = personality;
+        start_talk(c);
+    }
+    void test_talk_node(int type, int ex1) { activate_talk_topic(TalkTopic{"t", "Probation.", type, ex1, {}, "jobs", "", "", 0}); }
+    bool test_job_board_open() const { return job_board_.active; }
+    void test_close_job_board() { job_board_.active = false; }
+    bool test_take_job(int slot) { return take_job_offer(slot); }
+    std::string test_job_text(int off, bool active, int* reward = nullptr) const { return job_text(off, active, reward); }
+    void test_new_day(int old_day) { check_new_day(old_day); }
+    void test_kill_species(uint8_t species) {
+        TownCreature c;
+        c.species = species;
+        on_monster_killed(c);
     }
     void test_kill_creature(int start_idx) {
         if (auto* c = creature_by_start(start_idx)) {
@@ -403,7 +474,7 @@ private:
     void open_shop(int node_type, const std::string& title);
     void buy_shop_item(size_t idx);
     void sell_pc_item(size_t idx);
-    PcItem make_pc_item(const MasterItem& mi) const;
+    PcItem make_pc_item(int id) const;                          // FUN_1068_0045
 
     void toggle_combat_mode();
     void consume_ap(int cost);
@@ -481,6 +552,48 @@ private:
     bool give_master_item(int item, int charges = 0);           // FUN_1070_0564 / 0464
     bool pay_gold(int amount);                                  // FUN_1070_0623
     void talk_special(int node, const TalkTopic& tp);           // FUN_1020_2eb0
+
+    // Coroutine awaitables for ported handlers (see exe_task.hpp).
+    CallbackAwait<int> dlg(uint16_t dialog);                     // FUN_1070_31cd: button id
+    CallbackAwait<bool> ask(uint16_t dialog);                    // FUN_10e0_0097
+    CallbackAwait<bool> treasure(int item, int flag_off, uint16_t dialog, int code); // FUN_10e0_00ec: true if taken
+    void treasure_impl(int item, int flag_off, uint16_t dialog, int code, std::function<void(bool)> on_done);
+
+    // Outdoor specials (Code21/Code22).
+    static constexpr int osdf_off(int sector, int col) { return 0x854 + sector * 10 + col; } // stuff_done[200 + sector][col]
+    void text2(int l1, int i1, int l2 = 0, int i2 = 0);         // FUN_1008_3b3f: shown when list and index > 0
+    void outdoor_ambush(int sector, int l1, int i1, int l2, int i2, int group, int flag_off, int code); // FUN_10c0_443a
+    void begin_fight(const OutdoorWanderingGroup& g, int group_idx, const std::string& title);
+    std::pair<int, int> outdoor_view_corner() const;
+    void move_in_outdoor_view(int x, int y);                    // FUN_10c0_4652
+    uint8_t outdoor_view_tile(int x, int y) const;              // party + 0x5e1b[96][96]
+    void set_outdoor_view_tile(int x, int y, uint8_t t);        // FUN_1080_1b76 outdoors
+    int count_pcs_with_trait(int trait) const;                  // FUN_10b0_a395 (5) / FUN_10b0_a3e3 (6)
+    void pc_add_status(int pc, int status, int amount);         // FUN_10b0_183a (7, disease) / FUN_10b0_16e6 (9, dumbfounded), without the resistance rolls
+    void spawn_fight_group(const OutdoorWanderingGroup& g, int row);
+    void block_outdoor_move();                                  // handler returned 0: step back
+    void spawn_wandering_group(int sector);                     // FUN_1090_03f3 (approximation)
+    void exe_shop(int type, int first, int last, int level, const std::string& title); // FUN_1020_0082 / FUN_1020_0ebe
+    using ItemRecord = std::array<uint8_t, 63>;
+    int get_ran(int times, int lo, int hi);                     // FUN_1048_004f
+    ItemRecord master_item_record(int id) const;                // FUN_1068_0045 + FUN_1068_0886
+    ItemRecord random_item(int level);
+    void generate_job_offers();                                 // FUN_1008_3c91                          // FUN_1070_4025 and the Code14 pickers
+    void restock_merchants();                                   // FUN_1070_41a4
+    void check_merchant_restock();                              // FUN_1010_5889: every 4000 turns of party age
+    void check_new_day(int old_day);                            // FUN_1010_5889: probation and job deadlines
+    std::string job_text(int off, bool active, int* reward = nullptr) const; // FUN_10d0_2540
+    void open_job_board(int board);                             // FUN_1008_40cb
+    bool take_job_offer(int slot);                              // FUN_1008_3e97, buttons 5/7/9/11
+    void complete_jobs_for(int personality);                    // FUN_1020_1484: jobs done on talking
+    uint32_t shop_buy_price(size_t idx) const;
+    bool run_ported_outdoor_special(int sector, int sid);
+    ExeTask shrine_task(std::function<void(bool)> done);         // FUN_10c0_482d
+    CallbackAwait<bool> shrine();
+    ExeTask outdoor_special_0_20(int sector, int sid);          // FUN_10a0_0062
+    ExeTask outdoor_special_21_44(int sector, int sid);         // FUN_10a0_1595
+    ExeTask outdoor_special_45_79(int sector, int sid);         // FUN_10a8_0100
+    ExeTask outdoor_special_80_89(int sector, int sid);         // FUN_10a8_2acc
     int pc_at_combat(int x, int y) const;
     int active_x() const;
     int active_y() const;
@@ -569,6 +682,7 @@ private:
     void render_charsheet_panel();
     void render_alchemy_panel();
     void render_spec_panel();
+    void render_job_board_panel();
     void render_settings_panel();
     void render_item_info_panel();
     void render_targeting_cursor();
@@ -633,6 +747,7 @@ private:
     TargetState targeting_;
     AlchemyState alchemy_;
     SpecPanelState spec_panel_;
+    JobBoardState job_board_;
     SettingsState settings_;
     ItemInfoState item_info_;
     SaveMenuState save_menu_;
@@ -645,6 +760,7 @@ private:
     std::array<CombatPc, 6> combat_pcs_{};
     std::array<uint8_t, 60> spec_items_{};
     std::array<uint8_t, 300 * 10> stuff_done_{};
+    std::pair<int, int> prev_out_pos_{-1, -1}; // outdoor square the party last stepped from
     std::optional<std::pair<int, int>> pending_exit_pos_; // FUN_1040_2c2d: where the next town exit lands
     std::array<uint8_t, 0x8525> party_rec_{}; // decoded party record; plot bytes outside stuff_done live here
     std::array<VehicleRecord, 30> boats_{};

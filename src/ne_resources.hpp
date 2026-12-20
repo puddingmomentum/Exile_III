@@ -42,7 +42,7 @@ struct MasterItem {
     uint8_t item_level = 0;
     int8_t bonus = 0;
     int8_t protection = 0;
-    uint8_t charges = 0;
+    uint8_t charges = 0;      // byte 7 (byte 6 is the metal tier)
     uint8_t graphic_num = 0;
     uint8_t ability = 0;
     uint16_t value = 0;
@@ -51,7 +51,32 @@ struct MasterItem {
     std::array<uint8_t, 59> raw59{};
 };
 
+// A food item sold by type 4 shops (63-byte item records in Data33).
+struct FoodOffer {
+    std::string name;
+    int food = 0;       // byte 2 (item level): food added
+    int value = 0;      // bytes 13..14
+    uint8_t graphic_num = 0;
+};
+
 struct GameTables {
+    std::vector<int16_t> shop_items;            // Data33 + 0x02a0: master items for shops of types 0..2 (FUN_1020_0ebe)
+    std::vector<FoodOffer> shop_food;           // Data33 + 0x1652: type 4 shops, 63 bytes each
+    std::array<int32_t, 7> shop_price_mult{};   // Data48 + 0x0a90: price = cost * mult[level] / 10
+    // Random item generator (FUN_1070_4025 and its pickers in Code14), all in Data48.
+    std::array<int16_t, 48> item_gen_kind{};     // + 0x1c02: picker (1..14) by get_ran(0..41) (+3 at level 3, +6 at level 4)
+    std::array<int16_t, 10> restock_level{};     // + 0x1c62: treasure level of each of a merchant list's 10 slots (FUN_1070_41a4)
+    std::array<int16_t, 16> item_gen_t5{};       // + 0x1852: picker 5 (FUN_1068_0258)
+    std::array<int16_t, 16> item_gen_t13{};      // + 0x1872: picker 13 (FUN_1068_02b9)
+    std::array<int16_t, 15> item_gen_t14{};      // + 0x1892: picker 14 (FUN_1068_0327)
+    std::array<int16_t, 17> item_gen_t7{};       // + 0x18b0: picker 7 (FUN_1068_03f7)
+    std::array<int16_t, 23> item_gen_t8{};       // + 0x18d2: picker 8 (FUN_1068_04d6)
+    std::array<int16_t, 15> item_gen_t10{};      // + 0x1900: picker 10 (FUN_1068_072c)
+    std::array<int16_t, 24> item_gen_t11{};      // + 0x191e: picker 11 (FUN_1068_0817)
+    std::array<int16_t, 40> job_dest_town{};     // Data33 + 0x0000: job destinations (town; < 0 = none) for FUN_1008_3c91
+    std::array<uint16_t, 40> job_dest_sector{};  // Data33 + 0x0050: their sectors (x low byte, y high byte)
+    std::array<uint16_t, 6> job_board_sector{};  // Data48 + 0x02ae: the six job boards' sectors
+    uint16_t item_loc_word = 0;                  // + 0x194e: bytes 21..22 of a converted master item (FUN_1068_0886)
     std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0
     std::array<uint8_t, 256> terrain_blocked{};  // Data48 (seg 48) + 0x1c7e
     std::array<int16_t, 6> light_thresholds{};   // Data48 (seg 48) + 0x1d88

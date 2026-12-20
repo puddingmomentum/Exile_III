@@ -84,6 +84,35 @@ int main(int argc, char** argv) {
               sg2.spec_items == sg.spec_items && sg2.stuff_done == sg.stuff_done &&
               sg2.out_explored == sg.out_explored,
           "Round-trip fields match identically");
+    {
+        // Item flag bytes: 15 identified, 16 property, 17 magic, 18 contained.
+        bool crystal = false, gauntlets_unid = false, items_same = true;
+        for (const auto& it : sg.town_items) {
+            if (it.full_name == "Crystal" && it.x == 38 && it.y == 6) crystal = it.property && it.contained;
+        }
+        for (const auto& it : sg.pcs[5].items) {
+            if (it.full_name == "Steel Gauntlets") gauntlets_unid = !it.identified && !it.cursed;
+        }
+        for (size_t p = 0; p < 6; ++p) {
+            for (size_t k = 0; k < sg.pcs[p].items.size() && k < sg2.pcs[p].items.size(); ++k) {
+                items_same = items_same && sg.pcs[p].items[k].raw == sg2.pcs[p].items[k].raw;
+            }
+        }
+        for (size_t k = 0; k < sg.town_items.size() && k < sg2.town_items.size(); ++k) {
+            items_same = items_same && sg.town_items[k].raw == sg2.town_items[k].raw;
+        }
+        check(crystal, "Ghikra's chest crystals are property and contained (item bytes 16, 18)");
+        check(gauntlets_unid, "Unidentified +1 Steel Gauntlets read from item byte 15");
+        check(items_same, "PC and town item records survive a save round trip byte for byte");
+        e3::SaveGame s3;
+        bool household = false;
+        if (world.load_save(data_dir / "EXILE3_3.SAV", s3, err)) {
+            for (const auto& it : s3.town_items) {
+                if (it.full_name == "Shirt" && it.x == 18 && it.y == 22) household = it.contained && !it.property;
+            }
+        }
+        check(household, "Household goods in EXILE3_3.SAV are contained, not property");
+    }
 
     e3::SaveGame fresh;
     fresh.in_town = true;
@@ -410,6 +439,307 @@ int main(int argc, char** argv) {
         eng.test_kill_creature(1);
         check(eng.test_pword(0x7922 + 44 * 2) == 1, "Each kill in a town adds to its kill count");
 
+        // Outdoor specials (coroutine handlers). Sector 2 (x 2, y 0).
+        eng.test_go_outdoors(2 * 48 + 10, 10);
+        eng.test_set_pbyte(0x854 + 2 * 10 + 1, 0);
+        eng.test_run_outdoor_special(2, 1);
+        check(eng.test_popup_is_choice(), "Outdoor sector 2 special 1 asks first (dialog 0x139c)");
+        eng.test_answer(false);
+        eng.test_close_all_popups();
+        check(!eng.test_in_encounter() && eng.test_out_pos() == std::make_pair(2 * 48 + 9, 10),
+              "Declining steps the party back off the square");
+        eng.test_go_outdoors(2 * 48 + 10, 10);
+        eng.test_run_outdoor_special(2, 1);
+        eng.test_answer(true);
+        eng.test_close_all_popups();
+        check(eng.test_in_encounter() && eng.test_pbyte(0x854 + 2 * 10 + 1) == 20,
+              "Accepting starts the sector's special fight once (flag set)");
+        eng.test_end_encounter();
+
+        // Sector 51 special 2: four waves that join one fight.
+        eng.test_go_outdoors(6 * 48 + 19, 5 * 48 + 35);
+        eng.test_set_pbyte(0x854 + 51 * 10 + 2, 0);
+        eng.test_run_outdoor_special(51, 2);
+        eng.test_close_all_popups();
+        check(eng.test_in_encounter() && eng.test_fight_size() > 4,
+              "Sector 51 special 2 starts one fight with all its waves");
+        eng.test_end_encounter();
+
+        // Sector 86 ferries (jump table at 10a8:3ac3): 10 gold, or stay put.
+        const auto dock = std::make_pair(5 * 48 + 15, 9 * 48 + 27);
+        eng.test_set_gold(100);
+        eng.test_go_outdoors(dock.first, dock.second);
+        eng.test_run_outdoor_special(86, 20);
+        check(eng.test_popup_is_choice(), "Sector 86 ferry asks first (dialog 0x16e4)");
+        eng.test_answer(true);
+        eng.test_close_all_popups();
+        check(eng.test_gold() == 90 && eng.test_out_pos() != dock &&
+                  eng.test_out_pos() != std::make_pair(dock.first - 1, dock.second),
+              "Paying the ferry takes 10 gold and moves the party");
+        eng.test_set_gold(5);
+        eng.test_go_outdoors(dock.first, dock.second);
+        eng.test_run_outdoor_special(86, 20);
+        eng.test_answer(true);
+        eng.test_close_all_popups();
+        check(eng.test_gold() == 5 && eng.test_out_pos() == std::make_pair(dock.first - 1, dock.second),
+              "Without the fare the party stays off the dock");
+
+        // Sector 78: every scripted square refuses the move.
+        eng.test_go_outdoors(6 * 48 + 33, 8 * 48 + 20);
+        eng.test_run_outdoor_special(78, 14);
+        eng.test_close_all_popups();
+        check(eng.test_out_pos() == std::make_pair(6 * 48 + 32, 8 * 48 + 20), "Sector 78 special 14 is never entered");
+
+        // Shop stock from EXILE3.EXE (FUN_1020_0ebe).
+        eng.test_go_outdoors(4 * 48 + 20, 8 * 48 + 20);
+        eng.test_exe_shop(0, 0x3f, 0x46, 3); // sector 76 "Steel Weaponry"
+        check(eng.test_shop_size() == 8 && eng.test_shop_name(0) == "Steel Knife" && eng.test_shop_price(0) == 91,
+              "Item shops sell Data33 + 0x2a0 entries at value * mult[level] / 10");
+        {
+            // Bought items carry the EXE's record (FUN_1068_0045), marked identified.
+            eng.test_set_gold(1000);
+            const size_t n = eng.test_pc(0).items.size();
+            eng.test_buy(0); // Steel Knife, master item 68
+            auto want = eng.test_master_item_record(68);
+            want[15] = 1;
+            const bool got = eng.test_pc(0).items.size() == n + 1;
+            const auto& it = eng.test_pc(0).items.back();
+            check(got && it.raw == want && it.identified && it.raw[19] != 10,
+                  "A bought item is the EXE's 63-byte record (real weight), identified");
+        }
+        eng.test_exe_shop(4, 0, 9, 0); // sector 39 "Farmer's Market"
+        const uint32_t food0 = eng.test_food();
+        eng.test_set_gold(1000);
+        eng.test_buy(0);
+        check(eng.test_shop_size() == 10 && eng.test_food() == food0 + 10 && eng.test_gold() == 1000 - 12,
+              "Food shops add the record's food (Crude Rations: 10 for 24 x 5 / 10 gold)");
+        {
+            eng.test_enter_town(8, 10, 10);
+            bool arrows = false;
+            eng.test_each_town_shop([&](size_t, int) {
+                for (size_t i = 0; i < eng.test_shop_size(); ++i) {
+                    if (eng.test_shop_name(i) != "Arrows") continue;
+                    arrows = eng.test_shop_price(i) == 12;
+                    eng.test_set_gold(1000);
+                    const size_t n = eng.test_pc(0).items.size();
+                    eng.test_buy(i);
+                    arrows = arrows && eng.test_pc(0).items.size() == n + 1 && eng.test_pc(0).items.back().charges == 12;
+                }
+            });
+            check(arrows, "Town shop stock comes from the shopkeeper's start bytes; a stack of 12 arrows costs 12 x value");
+        }
+        eng.test_enter_town(0, 10, 10);
+        {
+            std::string first;
+            eng.test_each_town_shop([&](size_t, int nt) {
+                if (nt == 7 && first.empty()) first = eng.test_shop_name(0);
+            });
+            check(first == "Stone Knife", "Krizsan's weaponsmith sells stone weapons");
+        }
+
+        // Random item generator (FUN_1070_4025) and merchant restocks (FUN_1070_41a4).
+        {
+            auto variety = [](const uint8_t* r) { return static_cast<int16_t>(r[0] | (r[1] << 8)); };
+            std::vector<std::array<uint8_t, 63>> masters;
+            for (int id = 0; id < 415; ++id) masters.push_back(eng.test_master_item_record(id));
+            // A record matches master item m apart from the bytes the pickers adjust
+            // (2..3 food amount, 7 charges, 9 graphic) and 15 (identified). The
+            // names are compared as strings: the EXE strcpy()s them over stack
+            // garbage, so the bytes after the terminator differ in its saves.
+            auto cstr = [](const uint8_t* p, size_t n) {
+                size_t len = 0;
+                while (len < n && p[len] != 0) ++len;
+                return std::string(reinterpret_cast<const char*>(p), len);
+            };
+            auto matches_master = [&](const uint8_t* r) {
+                for (const auto& m : masters) {
+                    bool same = true;
+                    for (size_t k = 0; k < 23 && same; ++k) {
+                        if (k == 2 || k == 3 || k == 7 || k == 9 || k == 15) continue;
+                        same = r[k] == m[k];
+                    }
+                    if (same && cstr(r + 23, 25) == cstr(m.data() + 23, 25) && cstr(r + 48, 15) == cstr(m.data() + 48, 15)) return true;
+                }
+                return false;
+            };
+            // The stock the EXE generated in the shipped saves converts master items the same way.
+            int seen = 0, matched = 0;
+            for (const char* f : {"EXILE3_1.SAV", "EXILE3_2.SAV", "EXILE3_3.SAV", "exile3.sav"}) {
+                e3::SaveGame sv;
+                if (!world.load_save(data_dir / f, sv, err)) continue;
+                for (int k = 0; k < 50; ++k) {
+                    const uint8_t* r = sv.party_record.data() + 0x6ccc + (k / 10) * 0x276 + (k % 10) * 63;
+                    if (variety(r) == 0) continue;
+                    ++seen;
+                    if (matches_master(r) && r[15] == 1) ++matched;
+                }
+            }
+            check(seen > 100 && matched == seen, "Merchant stock in the shipped saves is master items converted by FUN_1068_0886");
+
+            eng.test_seed(1234);
+            int empty = 0, bad = 0;
+            for (int i = 0; i < 4000; ++i) {
+                const auto r = eng.test_random_item(1 + i % 4);
+                if (variety(r.data()) == 0) {
+                    ++empty;
+                    if (r[13] != 0 || r[14] != 0) ++bad;
+                } else if (!matches_master(r.data())) {
+                    ++bad;
+                }
+            }
+            check(bad == 0 && empty > 100 && empty < 2000, "Random items are master items (or empty with no value)");
+
+            eng.test_restock_merchants();
+            int stocked = 0, ok = 1;
+            for (int k = 0; k < 50; ++k) {
+                const uint8_t* r = eng.test_party_rec(0x6ccc + (k / 10) * 0x276 + (k % 10) * 63);
+                if (r[15] != 1 || variety(r) == 3 || variety(r) == 11) ok = 0;
+                if (variety(r) != 0) ++stocked;
+            }
+            check(ok && stocked > 25, "Restock fills the five merchant lists, identified, without gold or food");
+
+            const uint8_t* list2 = eng.test_party_rec(0x6ccc + 2 * 0x276);
+            size_t in_list = 0;
+            for (int i = 0; i < 10; ++i) in_list += variety(list2 + i * 63) != 0;
+            eng.test_exe_shop(7, 0, 0, 3);
+            const size_t shown = eng.test_shop_size();
+            const std::string first = eng.test_shop_name(0);
+            eng.test_set_gold(100000);
+            eng.test_buy(0);
+            size_t left = 0;
+            for (int i = 0; i < 10; ++i) left += variety(list2 + i * 63) != 0;
+            check(shown == in_list && shown > 0 && eng.test_shop_size() == shown - 1 && left == in_list - 1 &&
+                      eng.test_pc(0).items.back().full_name == first,
+                  "Type 7 merchants sell list 2; a bought item leaves the list");
+
+            // Every 4000 turns of party age (FUN_1010_5889) the lists refill and 0xc50..0xc59 clear.
+            for (int i = 0; i < 10; ++i) eng.test_set_pbyte(0x6ccc + i * 63, 0), eng.test_set_pbyte(0x6ccc + i * 63 + 1, 0);
+            eng.test_set_pbyte(0xc50, 1);
+            eng.test_set_age(3998);
+            eng.test_advance_turn();
+            bool none = true;
+            for (int i = 0; i < 10; ++i) none = none && variety(eng.test_party_rec(0x6ccc + i * 63)) == 0;
+            check(none && eng.test_pbyte(0xc50) == 1, "No restock before the 4000th turn");
+            eng.test_advance_turn();
+            bool some = false;
+            for (int i = 0; i < 10; ++i) some = some || variety(eng.test_party_rec(0x6ccc + i * 63)) != 0;
+            check(eng.test_age() == 4000 && some && eng.test_pbyte(0xc50) == 0, "Turn 4000 in town restocks the merchants");
+            eng.test_go_outdoors(4 * 48 + 20, 8 * 48 + 20);
+            eng.test_set_pbyte(0xc50, 1);
+            eng.test_set_age(7993);
+            eng.test_advance_turn();
+            check(eng.test_age() == 8000 && eng.test_pbyte(0xc50) == 0,
+                  "Outdoors the age steps to the next multiple of 10 and restocks at 8000");
+
+            // Job board offers (FUN_1008_3c91) are regenerated with each restock.
+            auto offers_ok = [&] {
+                bool ok = true;
+                for (int b = 0; b < 6; ++b) {
+                    for (int k = 0; k < 4; ++k) {
+                        const int o = 0x835f + b * 0x30 + k * 0xc;
+                        const int type = eng.test_pword(o), dest = eng.test_pword(o + 8);
+                        ok = ok && eng.test_pword(o + 10) == b && dest >= 0 && dest < 40 && type >= 0 && type <= 5;
+                        if (dest >= 37) ok = ok && type == 0; // Data33 lists no town for 37..39
+                        if (type == 4 || type == 5) ok = ok && eng.test_pword(o + 4) >= 10 && eng.test_pword(o + 4) <= 15;
+                    }
+                }
+                return ok;
+            };
+            for (int b = 0; b < 6; ++b) eng.test_set_pword(0x835f + b * 0x30 + 10, -1);
+            eng.test_set_age(11999);
+            eng.test_advance_turn();
+            check(eng.test_age() == 12000 && offers_ok(), "Each restock posts new job board offers");
+
+            // The job board (FUN_1008_40cb / FUN_1008_3e97 / FUN_10d0_2540) and finishing jobs.
+            eng.test_close_all_popups();
+            for (int b = 0; b < 0x30 + 6; ++b) eng.test_set_pbyte(0x832f + b, 0); // active jobs
+            for (int b = 0; b < 6; ++b) eng.test_set_pbyte(0x847f + b, 0);       // probation
+            auto put_offer = [&](int slot, int type, int value, int time, int dest) {
+                const int o = 0x835f + slot * 0xc; // board 0
+                eng.test_set_pword(o, static_cast<int16_t>(type));
+                eng.test_set_pword(o + 4, static_cast<int16_t>(value));
+                eng.test_set_pword(o + 6, static_cast<int16_t>(time));
+                eng.test_set_pword(o + 8, static_cast<int16_t>(dest));
+                eng.test_set_pword(o + 10, 0);
+            };
+            // Dest 9 is Johanna (personality 191, sector 0x502), 4 sectors from board 0 (0x902).
+            put_offer(0, 1, 0, 7, 9);
+            put_offer(1, 3, 58, 20, 9);
+            put_offer(2, 0, 0, 0, 0);
+            put_offer(3, 2, 3, 9, 9);
+            eng.test_set_day(30);
+            int pay = 0;
+            const std::string offer = eng.test_job_text(0x835f, false, &pay);
+            check(pay == 300 && offer == "Message: We need someone to convey an important message to Johanna, in Fenris "
+                                         "Port at the north end of the Isle of Bigail within 7 days. Pay is 300 gold.",
+                  "Offer text and pay (type 1: 60 per sector + 60) follow FUN_10d0_2540");
+            eng.test_job_text(0x835f + 0xc, false, &pay);
+            const std::string slay = eng.test_job_text(0x835f + 0xc, false);
+            check(pay == 1000 && slay.find("slay a Skeleton and take its body to Johanna") != std::string::npos,
+                  "Type 3 offers name the monster (string list 2) and pay 150 per sector + 400");
+            check(eng.test_job_text(0x835f + 0x24, false).rfind("Delivery: We need someone to deliver a bolt of silk", 0) == 0,
+                  "Type 2 offers name the cargo (string list 19, 40 + value)");
+
+            eng.test_talk_node(25, 0);
+            check(eng.test_job_board_open() && eng.test_talk_body() == "You conclude your business.",
+                  "Talk node 25 opens job board extra 1");
+            check(!eng.test_take_job(2), "An empty offer can't be taken");
+            check(eng.test_take_job(0) && eng.test_pword(0x832f) == 1 && eng.test_pword(0x832f + 6) == 37 &&
+                      eng.test_pword(0x832f + 8) == 9 && eng.test_pword(0x835f) == 0,
+                  "Taking an offer copies it to the first job slot with deadline day + time and clears it");
+            check(eng.test_job_text(0x832f, true).rfind("Message: You must convey", 0) == 0 &&
+                      eng.test_job_text(0x832f, true).find("by Day 37. Pay is 300 gold.") != std::string::npos,
+                  "A job taken reads 'You must ... by Day N'");
+            check(eng.test_take_job(1) && eng.test_pword(0x832f + 0xc) == 3, "A second offer goes to job slot 2");
+            eng.test_close_job_board();
+
+            // Talking to the destination finishes the message job; the slay job waits for its monster.
+            eng.test_close_all_popups();
+            const uint32_t gold0 = eng.test_gold();
+            eng.test_start_talk(191);
+            check(eng.test_gold() == gold0 + 300 && eng.test_pword(0x832f) == 0 && eng.test_pword(0x832f + 0xc) == 3 &&
+                      eng.test_popup_open() && eng.test_popup_body().rfind("You deliver your message.", 0) == 0,
+                  "Talking to the destination pays a finished job with text 19:61 and frees its slot");
+            eng.test_close_all_popups();
+            eng.test_kill_species(58);
+            check(eng.test_pword(0x832f + 0xc + 4) == -1 &&
+                      eng.test_job_text(0x832f + 0xc, true).find("deliver monster parts to Johanna") != std::string::npos,
+                  "Killing the job's monster marks the parts collected (+4 = -1, text 19:72)");
+            eng.test_close_all_popups();
+            const uint32_t gold1 = eng.test_gold();
+            eng.test_start_talk(191);
+            check(eng.test_gold() == gold1 + 1000 && eng.test_pword(0x832f + 0xc) == 0,
+                  "The monster parts are delivered for 1000 gold");
+            eng.test_close_all_popups();
+
+            // Missing a deadline fails the job and puts the board on probation.
+            eng.test_talk_node(25, 0);
+            check(eng.test_take_job(3) && eng.test_pword(0x832f + 6) == 39, "Delivery job taken, due Day 39");
+            eng.test_close_job_board();
+            eng.test_set_day(39);
+            eng.test_new_day(38);
+            check(eng.test_pword(0x832f) == 2, "A job is not late on its deadline day");
+            eng.test_set_day(40);
+            eng.test_new_day(39);
+            check(eng.test_pword(0x832f) == 0 && eng.test_pbyte(0x847f) == 1 && eng.test_popup_open() &&
+                      eng.test_popup_body().rfind("The deadline for one of your missions has expired.", 0) == 0,
+                  "A late job is dropped with text 19:70 and its board goes on probation");
+            eng.test_close_all_popups();
+            put_offer(0, 1, 0, 7, 9);
+            eng.test_talk_node(25, 0);
+            check(!eng.test_job_board_open() && eng.test_talk_body() == "Probation.",
+                  "A board on probation gives the node's reply instead of opening");
+
+            // Four jobs in hand: nothing more can be taken.
+            eng.test_set_pbyte(0x847f, 0);
+            for (int i = 0; i < 4; ++i) eng.test_set_pword(0x832f + i * 0xc, 2);
+            eng.test_talk_node(25, 0);
+            check(eng.test_job_board_open() && !eng.test_take_job(0) && eng.test_pword(0x835f) == 1,
+                  "With four jobs the board's offers can't be taken");
+            eng.test_close_job_board();
+            for (int b = 0; b < 0x30; ++b) eng.test_set_pbyte(0x832f + b, 0);
+        }
+
         // Talk special 100: Levy's per diem, once a day.
         eng.test_set_pbyte(0x15d, 0);
         const uint32_t g0 = eng.test_gold();
@@ -429,6 +759,19 @@ int main(int argc, char** argv) {
                   rt.party_record[0x0c + 14] == 1,
               "Plot byte 0xc90 and special item 7 (16-bit at 0x1a) round-trip");
         std::filesystem::remove(out);
+
+        // A new party starts with generated merchant stock (FUN_10b0_053c calls FUN_1070_41a4).
+        eng.test_start_new_party();
+        {
+            int stocked = 0, identified = 0;
+            for (int k = 0; k < 50; ++k) {
+                const uint8_t* r = eng.test_party_rec(0x6ccc + (k / 10) * 0x276 + (k % 10) * 63);
+                stocked += (r[0] | r[1]) != 0;
+                identified += r[15] == 1;
+            }
+            eng.test_exe_shop(5, 0, 0, 3);
+            check(stocked > 25 && identified == 50 && eng.test_shop_size() > 0, "A new party's merchants have generated stock");
+        }
         eng.shutdown();
     }
 

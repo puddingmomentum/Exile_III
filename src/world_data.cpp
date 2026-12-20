@@ -151,6 +151,11 @@ bool WorldData::load_outdoors(const std::filesystem::path& path, std::string& er
                 std::memcpy(s.wandering[i].friendly.data(), wp + 7, 3);
                 s.wandering_locs[i] = {rec[2494 + i * 2], rec[2494 + i * 2 + 1]};
             }
+            for (size_t i = 0; i < 4; ++i) {
+                const uint8_t* gp = rec + 2836 + i * 24;
+                std::memcpy(s.special_groups[i].monst.data(), gp, 7);
+                std::memcpy(s.special_groups[i].friendly.data(), gp + 7, 3);
+            }
 
             for (size_t i = 0; i < 8; ++i) {
                 s.area_desc[i] = read_cstr(rec + 2566 + i * 30, 30);
@@ -426,7 +431,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 item.item_level = ip[2];
                 item.bonus = static_cast<int8_t>(ip[4]);
                 item.protection = static_cast<int8_t>(ip[5]);
-                item.charges = ip[6];
+                item.charges = ip[7];
                 item.graphic_num = ip[9];
                 item.ability = ip[10];
                 item.value = read_le16(ip + 13);
@@ -436,9 +441,9 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 item.full_name = read_cstr(ip + 23, 25);
                 item.short_name = read_cstr(ip + 48, 15);
                 const bool needs_id = (item.variety == 7 || item.bonus != 0 || item.ability != 0);
-                item.identified = !needs_id || ((ip[17] & 1) != 0);
-                item.property = (ip[17] & 2) != 0;
-                item.cursed = (ip[17] & 16) != 0;
+                item.identified = !needs_id || ip[15] != 0;
+                item.property = ip[16] != 0;
+                item.cursed = item_ability_cursed(item.ability);
                 item.equipped = (pc[0x666 + k] != 0);
                 std::memcpy(item.raw.data(), ip, 63);
                 dst.items.push_back(std::move(item));
@@ -499,7 +504,7 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 item.item_level = ip[2];
                 item.bonus = static_cast<int8_t>(ip[4]);
                 item.protection = static_cast<int8_t>(ip[5]);
-                item.charges = ip[6];
+                item.charges = ip[7];
                 item.graphic_num = ip[9];
                 item.ability = ip[10];
                 item.value = read_le16(ip + 13);
@@ -509,10 +514,10 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
                 item.full_name = read_cstr(ip + 23, 25);
                 item.short_name = read_cstr(ip + 48, 15);
                 const bool needs_id = (item.variety == 7 || item.bonus != 0 || item.ability != 0);
-                item.identified = !needs_id || ((ip[17] & 1) != 0);
-                item.property = (ip[17] & 2) != 0;
-                item.contained = (ip[17] & 8) != 0;
-                item.cursed = (ip[17] & 16) != 0;
+                item.identified = !needs_id || ip[15] != 0;
+                item.property = ip[16] != 0;
+                item.contained = ip[18] != 0;
+                item.cursed = item_ability_cursed(item.ability);
                 std::memcpy(item.raw.data(), ip, 63);
                 out.town_items.push_back(std::move(item));
             }
@@ -644,9 +649,8 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
             std::array<uint8_t, 63> ir = src.items[k].raw;
             write_le16(ir.data() + 0, static_cast<uint16_t>(src.items[k].variety));
             ir[4] = static_cast<uint8_t>(src.items[k].bonus);
-            ir[6] = src.items[k].charges;
-            if (src.items[k].identified) ir[17] |= 1; else ir[17] &= static_cast<uint8_t>(~1);
-            if (src.items[k].cursed) ir[17] |= 16; else ir[17] &= static_cast<uint8_t>(~16);
+            ir[7] = src.items[k].charges;
+            write_item_flags(ir, src.items[k]);
             std::memcpy(pc.data() + 126 + k * 63, ir.data(), 63);
             pc[0x666 + k] = src.items[k].equipped ? 1 : 0;
         }
@@ -691,10 +695,7 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
                 write_le16(ir.data() + 0, static_cast<uint16_t>(sg.town_items[k].variety));
                 ir[21] = sg.town_items[k].x;
                 ir[22] = sg.town_items[k].y;
-                if (sg.town_items[k].identified) ir[17] |= 1; else ir[17] &= static_cast<uint8_t>(~1);
-                if (sg.town_items[k].property) ir[17] |= 2; else ir[17] &= static_cast<uint8_t>(~2);
-                if (sg.town_items[k].cursed) ir[17] |= 16; else ir[17] &= static_cast<uint8_t>(~16);
-                if (sg.town_items[k].contained) ir[17] |= 8; else ir[17] &= static_cast<uint8_t>(~8);
+                write_item_flags(ir, sg.town_items[k]);
                 std::memcpy(raw.data() + kCtBase + kTownItemsRel + k * 63, ir.data(), 63);
             }
         }
@@ -734,6 +735,53 @@ uint8_t WorldData::world_outdoor_tile(int wx, int wy) const {
     const auto* s = sector(gx, gy);
     if (!s) return 50;
     return s->tile_at(wx % OutdoorSector::kSize, wy % OutdoorSector::kSize);
+}
+
+// Item record flag bytes (checked against the shipped saves, TOWN.DAT preset
+// items and the EXE): 15 identified, 16 property (preset byte 8), 17 magic
+// (an enchanted weapon can't be enchanted again), 18 contained (preset byte 9).
+// There is no cursed flag: an item is cursed while its ability (byte 10) is
+// 14 or 95, and removing the curse sets the ability to 0.
+bool item_ability_cursed(int ability) { return ability == 14 || ability == 95; }
+
+void write_item_flags(std::array<uint8_t, 63>& ir, const PcItem& it) {
+    const bool needs_id = (it.variety == 7 || it.bonus != 0 || it.ability != 0);
+    if (!it.identified) ir[15] = 0;
+    else if (needs_id) ir[15] = 1; // plain items keep whatever the record had
+    ir[16] = it.property ? 1 : 0;
+    ir[18] = it.contained ? 1 : 0;
+    ir[10] = it.ability;
+}
+
+PcItem decode_item_record(const uint8_t* ip) {
+    PcItem item;
+    item.variety = read_le_i16(ip + 0);
+    item.item_level = ip[2];
+    item.bonus = static_cast<int8_t>(ip[4]);
+    item.protection = static_cast<int8_t>(ip[5]);
+    item.charges = ip[7];
+    item.graphic_num = ip[9];
+    item.ability = ip[10];
+    item.value = read_le16(ip + 13);
+    item.full_name = read_cstr(ip + 23, 25);
+    item.short_name = read_cstr(ip + 48, 15);
+    const bool needs_id = (item.variety == 7 || item.bonus != 0 || item.ability != 0);
+    item.identified = !needs_id || ip[15] != 0;
+    item.property = ip[16] != 0;
+    item.contained = ip[18] != 0;
+    item.cursed = item_ability_cursed(item.ability);
+    std::memcpy(item.raw.data(), ip, 63);
+    return item;
+}
+
+void WorldData::set_world_outdoor_tile(int wx, int wy, uint8_t t) {
+    if (wx < 0 || wy < 0) return;
+    const int gx = wx / OutdoorSector::kSize;
+    const int gy = wy / OutdoorSector::kSize;
+    const size_t idx = static_cast<size_t>(gy * OutdoorSector::kGridWidth + gx);
+    if (gx >= OutdoorSector::kGridWidth || idx >= sectors_.size()) return;
+    auto& s = sectors_[idx];
+    s.terrain[static_cast<size_t>((wx % OutdoorSector::kSize) * OutdoorSector::kSize + wy % OutdoorSector::kSize)] = t;
 }
 
 std::optional<int> WorldData::find_outdoor_entrance(int wx, int wy) const {

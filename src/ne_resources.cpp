@@ -213,7 +213,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         mi.item_level = ip[2];
         mi.bonus = static_cast<int8_t>(ip[4]);
         mi.protection = static_cast<int8_t>(ip[5]);
-        mi.charges = ip[6];
+        mi.charges = ip[7];
         mi.graphic_num = ip[9];
         mi.ability = ip[10];
         mi.value = read_u16(ip + 13);
@@ -234,6 +234,56 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     for (size_t i = 0; i < 6; ++i) {
         tables.light_thresholds[i] = read_i16(d48.data() + 0x1d88 + i * 2);
     }
+
+    // Shop stock (FUN_1020_0ebe). Item shops list master items from Data33 +
+    // 0x2a0 (249 words); food shops use 63-byte item records at Data33 +
+    // 0x1652; prices are scaled by Data48 + 0xa90 (longs, tenths) by level.
+    tables.shop_items.clear();
+    tables.shop_food.clear();
+    if (d33.size() >= 0x2a0 + 249 * 2) {
+        for (size_t i = 0; i < 249; ++i) tables.shop_items.push_back(read_i16(d33.data() + 0x2a0 + i * 2));
+    }
+    for (size_t i = 0; i < 30 && 0x1652 + (i + 1) * 63 <= d33.size(); ++i) {
+        const uint8_t* ip = d33.data() + 0x1652 + i * 63;
+        if (read_i16(ip) != 11) break; // food
+        FoodOffer f;
+        size_t nl = 0;
+        while (nl < 25 && ip[23 + nl] != 0) ++nl;
+        f.name.assign(reinterpret_cast<const char*>(ip + 23), nl);
+        f.food = ip[2];
+        f.value = read_u16(ip + 13);
+        f.graphic_num = ip[9];
+        tables.shop_food.push_back(std::move(f));
+    }
+    if (d48.size() >= 0xa90 + 7 * 4) {
+        for (size_t i = 0; i < 7; ++i) {
+            const uint8_t* p = d48.data() + 0xa90 + i * 4;
+            tables.shop_price_mult[i] = static_cast<int32_t>(p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24));
+        }
+    }
+
+    // Random item generator tables (FUN_1070_4025, FUN_1070_41a4, Code14 pickers).
+    auto read_words = [&d48](size_t off, auto& arr) {
+        if (d48.size() < off + arr.size() * 2) return;
+        for (size_t i = 0; i < arr.size(); ++i) arr[i] = read_i16(d48.data() + off + i * 2);
+    };
+    read_words(0x1c02, tables.item_gen_kind);
+    read_words(0x1c62, tables.restock_level);
+    read_words(0x1852, tables.item_gen_t5);
+    read_words(0x1872, tables.item_gen_t13);
+    read_words(0x1892, tables.item_gen_t14);
+    read_words(0x18b0, tables.item_gen_t7);
+    read_words(0x18d2, tables.item_gen_t8);
+    read_words(0x1900, tables.item_gen_t10);
+    read_words(0x191e, tables.item_gen_t11);
+    read_words(0x02ae, tables.job_board_sector);
+    if (d33.size() >= 0xa0) {
+        for (size_t i = 0; i < 40; ++i) {
+            tables.job_dest_town[i] = read_i16(d33.data() + i * 2);
+            tables.job_dest_sector[i] = read_u16(d33.data() + 0x50 + i * 2);
+        }
+    }
+    if (d48.size() >= 0x1950) tables.item_loc_word = static_cast<uint16_t>(read_i16(d48.data() + 0x194e));
 
     return true;
 }

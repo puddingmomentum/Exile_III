@@ -340,7 +340,10 @@ void Engine::next_combat_pc() {
         }
     }
     // Round complete -> monsters act and refill AP
+    const int old_day = current_day();
     party_age_ += 1;
+    check_new_day(old_day);
+    check_merchant_restock();
     if (light_level_ > 0) --light_level_;
     if (bless_turns_ > 0) --bless_turns_;
     if (haste_turns_ > 0) --haste_turns_;
@@ -1341,7 +1344,12 @@ void Engine::cast_spell(const SpellDef& sp) {
             int cured = 0;
             for (auto& m : party_pcs_) {
                 for (auto& it : m.items) {
-                    if (it.cursed) { it.cursed = false; ++cured; }
+                    if (it.cursed) { // as in the EXE: the curse is the ability code
+                        it.cursed = false;
+                        it.ability = 0;
+                        it.raw[10] = 0;
+                        ++cured;
+                    }
                 }
             }
             if (sfx_enabled_) assets_.play_sound(kSfxHeal);

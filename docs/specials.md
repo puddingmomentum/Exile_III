@@ -18,7 +18,7 @@ from your own `EXILE3.EXE`.
 | EXE dialog templates + button captions | `NeResources::read_dialog`, `load_button_labels` | Done (624/624 parse) |
 | Running an EXE dialog (`FUN_1070_31cd`) | `Engine::run_exe_dialog` | Done for 1-, 2- and 3-button dialogs (3 buttons as two chained choices) |
 | Per-town scripted handlers | `src/engine_specials.cpp` | 16 handlers ported (towns 0–3, 21, 23–25, 27, 29, 31, 38, 41, 44, 45, 60, 63, 64, 103); 85 to go |
-| Per-sector outdoor handlers | (none yet) | Not started |
+| Per-sector outdoor handlers | `src/engine_outdoor.cpp` | All four ported (sectors 0–89), as coroutines (`src/exe_task.hpp`) |
 
 Scripted ids with no ported handler do nothing. Every bespoke town special that
 was written for this project has now been replaced by its EXE handler.
@@ -178,6 +178,8 @@ Confidence: **high** = body read and matches its uses; **likely** = inferred fro
 | `FUN_10d0_4c8d(str)` | 69 | Add a line to the message log | likely |
 | `FUN_1008_386f(i1, i2)` | 34 | Anaximander's briefing: text `(14, i1)` then `(14, i2)` if `i2 > 0` | high |
 | `FUN_1008_3780(job)` | – | Add a job: first free byte of party + 0x7bb2[120], day at + 0x7c2a + 2i | high |
+| `FUN_1008_40cb(board)` / `FUN_1008_3e97(item)` | – | Job board dialog 0x3bf / its button handler (take an offer); see Shops → The job boards | high |
+| `FUN_10d0_2540(job, buf, &pay, active)` | – | Text and pay of a 12-byte job board record | high |
 | `FUN_10e0_09e5(loc)` | 6 | Lever dialog 1020; flips terrain 243 ↔ 244 at loc; returns 0 (left alone), 1 (now 243) or 2 | high |
 | `FUN_1090_4053(group, attitude)` | 10 | Creatures with start byte 8 == group appear (group cleared, attitude set) | high |
 | `FUN_1080_1b1f(x, y, a, b)` | 10 | Swap terrain a ↔ b at (x, y) | high |
@@ -204,6 +206,27 @@ Confidence: **high** = body read and matches its uses; **likely** = inferred fro
 | 80–89 | `FUN_10a8_2acc` | Code22 |
 
 Each one switches on sector, then on special id.
+
+Each returns 1 to let the party onto the square and 0 to refuse it; the engine
+has already moved the party, so refusing steps it back (`block_outdoor_move`),
+or sets where it returns to if a fight has started. A ferry or other move
+(`FUN_10c0_4652`) followed by a 0 keeps the new position.
+
+Notes from porting them:
+
+* `FUN_10c0_443a` called several times by one special (sectors 10, 51, 66, 67,
+  88) adds each group to the same fight.
+* Sector 86's handler is a jump table at `10a8:3ac3` that Ghidra doesn't
+  decompile (ids 1, 2, 14, 15, 20, 21); it was read from the disassembly.
+* `FUN_10b0_a3e3` / `FUN_10b0_a395` count living PCs with trait byte 6 / 5.
+  `FUN_10b0_183a` raises disease (status 7) and `FUN_10b0_16e6` dumbfounding
+  (status 9), each capped at 8; the engine leaves out their resistance rolls.
+* Terrain changes and moves use coordinates in the EXE's 96×96 view (two by two
+  sectors, corner at party `+ 0x12e2`). The EXE shifts the view when the party
+  comes within 6 squares of its edge; the engine keeps the loaded save's corner
+  until the party leaves it, so in some places a ferry can land in the wrong
+  sector. Outdoor terrain changes last until the game closes (they aren't saved).
+* Shops (`FUN_1020_0082`) use the EXE's stock; see "Shops" below.
 
 ## Town handlers
 
@@ -378,3 +401,187 @@ current town's `misc_i` is at byte 183609, after the stored items and the
 `0x9100 + 0x6540` and DS:5cb1 blocks. The engine reads both in
 `WorldData::load_save` and turns them into `spent_specials_`
 (`specials::erased_from_misc`); saving writes them back.
+
+## Shops (`FUN_1020_0082`, stock built by `FUN_1020_0ebe`, Code5)
+
+`FUN_1020_0082(type, first, last, level, title)`. There is no list per shop: the
+stock is a range of a shared table, picked by type.
+
+| Type | Stock | Item code |
+|---|---|---|
+| 0, 1, 2 | Master items `Data33 + 0x2a0` (249 words), entries `first..last` | master item |
+| 3 | Healer: services by the PC's state, prices at `Data48 + 0xa7e` | 700..708 |
+| 4 | Food records `Data33 + 0x1652` (63 bytes each; byte 2 = food added) | 600 + i |
+| 5..9 | The party's lists at party `+ 0x6ccc + (type − 5) × 0x276`, ten 63-byte items each, filled at random by `FUN_1070_41a4` / `FUN_1070_4025` (the loot generator) | 1000 × (type − 4) + i |
+| 10, 11 | Mage / priest spells `first..last` | 800 / 900 + i |
+| 12 | Alchemy recipes `first..last` | 500 + i |
+
+* Cost: an item's value, times its charges (item byte 7) if it has any; food uses
+  its value. Price = cost × `Data48 + 0xa90`[level] / 10 (5, 7, 10, 13, 16, 20,
+  25 for levels 0..6).
+* In a town numbered below 20 (the plague towns) the level rises by `town % 4`,
+  except for types 5..9; the level is then capped at 6.
+* Town shops are talk nodes (`%d^%4s^%4s^%d^%d^%d^%d^%d^%d`: personality, two
+  keys, type, then numbers a, b, …). `first` and `last` are the shopkeeper's
+  creature start bytes 6 and 7. Node 5 → type 1, 7 → 0, 11 → 4, 12 → 2, 14..16 →
+  10..12 (all at level a), 17 → type a + 5 at level b + 1, 18 → healer.
+* Item byte 6 is the metal tier (1 bronze, 2 iron, 3 steel), not charges.
+* Item flag bytes (63-byte item records): 15 identified, 16 property (TOWN.DAT
+  preset byte 8), 17 magic (the enchanter skips weapons that have it), 18
+  contained (preset byte 9). There is no cursed flag: an item is cursed while its
+  ability (byte 10) is 14 or 95, and Remove Curse sets the ability to 0. Saves
+  written by the engine before this was fixed have byte 17 set on most items.
+* Every item the engine creates from a master item (`Engine::make_pc_item`) is
+  the record `FUN_1068_0045` builds, so weight (byte 19) and the flag bytes come
+  from the master item. Shop purchases are then marked identified (byte 15 = 1,
+  as `FUN_1020_06d9` does); items given by specials or found in towns are not,
+  so 224 master items, all body armour among them, start unidentified.
+
+The engine (`Engine::exe_shop`) does types 0..2, 4 and 5..9. Spells, alchemy and
+the healer still use the engine's own screens and prices.
+
+### Merchant lists and the random item generator
+
+The five lists for types 5..9 are refilled by `FUN_1070_41a4`
+(`Engine::restock_merchants`). Slot `i` of every list gets
+`FUN_1070_4025(level)` (`Engine::random_item`) with level `Data48 + 0x1c62`[i]
+= 1, 1, 1, 1, 2, 2, 2, 3, 3, 4. Gold (variety 3) and food (variety 11) become the
+blank record, and byte 15 (identified) is set to 1 in every slot.
+
+`FUN_1070_4025` takes a roll `get_ran(1, 0, 41)`, adds 3 at level ≥ 3 and 3 more
+at level 4, and looks up the picker in `Data48 + 0x1c02` (48 words). If the
+result has variety 0 its value (bytes 13..14) is cleared. `get_ran(n, lo, hi)`
+(`FUN_1048_004f`) adds up `n` rolls of `lo + rand() % (hi − lo + 1)`. `l` is the
+level:
+
+| Picker | Code14 | Master item | Adjustments |
+|---|---|---|---|
+| 1 | `00cb` | 1 (food) | graphic + 0..2, bytes 2..3 = 5..10, variety 0 unless `get_ran(0..2)` = 1 |
+| 2 | `014a` | 1 in 51: `0x18a + 0..7`; otherwise `(l − 1) × 16 + 35 .. 98`. Blank at level 0 | |
+| 3 | `01e3` | `(l − 1) × 5 + 0x7c .. 0x8e`. Blank at level 0 | |
+| 4 | `0395` | `0x8f..0x9d` if `get_ran(0..100) < (4 − l) × 20`, else `0xf7..0xff` | |
+| 5 | `0258` | `Data48 + 0x1852`[2l .. 15] | |
+| 6 | `055f` | `100..0x79` if the roll above passes, else `0x11e..0x127` | charges + `get_ran(0..l)` − 1, except variety 4 or 0x17, or ability 0x41 |
+| 7 | `03f7` | `Data48 + 0x18b0`[0..16] if `get_ran(0..80) < (4 − l) × 20`, else `0x100..0x11d` | charges +1 if `get_ran(0..6) ≤ l`, +1 if `get_ran(0..10) ≤ l`; graphic + 0..2 |
+| 8 | `04d6` | `0xb4..0xd8`, or `Data48 + 0x18d2`[0..22] if `get_ran(0..80) < (4 − l) × 20` | |
+| 9 | `069c` | 1 in 13: `0x176 + 0..1`; otherwise `0x128..0x132` | charges + `get_ran(−1..l)` |
+| 10 | `072c` | `Data48 + 0x1900`[0..14] if `get_ran(0..85) < (4 − l) × 20`, else `0x141..0x14c`. Below `0x147` it drops by 7 if `get_ran(0..7) ≤ l`, and again if `get_ran(0..8) ≤ l` | graphic + 0..2 |
+| 11 | `0817` | `Data48 + 0x191e`[0..23] | |
+| 12 | `0600` | `0xb0 + get_ran(0..3)`, +1 if below 3 at level ≥ 3, and +1 again if still below 3 at level 4 | charges as picker 7 |
+| 13 | `02b9` | `Data48 + 0x1872`[2l .. 11 + l] | |
+| 14 | `0327` | `Data48 + 0x1892`[2l .. 10 + l] | |
+
+Item byte 7 is charges, byte 9 is the graphic and byte 2 is the item level.
+`FUN_1068_0045(id)` turns master item `id` (Data38, 59 bytes) into a 63-byte
+record with `FUN_1068_0886`. Ids outside 0..414 give the all-zero record at
+DS:0x1812. Bytes 0..15 are copied. Bytes 16 and 18 are 0. Bytes 17, 19 and 20
+come from master bytes 16, 17 and 18. Bytes 21..22 are the word at DS:0x194e
+(0). The names move from master bytes 19 and 44 to 23 and 48. The EXE copies the
+names with `strcpy` over stack memory, so in its saves the bytes after each
+name's terminator are garbage. (`Engine::make_pc_item` still uses its own,
+older layout.)
+
+When the lists are refilled (the engine does all of these):
+
+* New party: `FUN_10b0_053c` (Code23) clears the lists, then calls `FUN_1070_41a4`
+  and `FUN_1008_3c91`.
+* Every 4000 turns: in `FUN_1010_5889` (the per-turn step), when the party's age
+  is a multiple of 4000 it calls `FUN_1070_41a4` and `FUN_1008_3c91`, then clears
+  party bytes `0xc50..0xc59` (once-per-restock treasure flags; sector 88 uses
+  `0xc50`). The same routine also moves the age outdoors to the next multiple of
+  10, or 5 on horseback, which keeps the check in step.
+* Debug keys in `FUN_1010_4890`: `=` (with debug mode on) and `W`. The engine has
+  no debug keys.
+
+`FUN_1008_3c91` (`Engine::generate_job_offers`) posts new job board offers with
+every restock. Six boards (sectors at `Data48 + 0x2ae`) have four 12-byte slots
+each at party `+ 0x835f + board × 0x30 + slot × 0xc`:
+
+| Offset | Value |
+|---|---|
+| +0 | Job type, `get_ran(0..5)`; 0 (no job) if the destination has no town or is in the board's own sector |
+| +4 | Type 2: 0..9. Type 3: 58..88 or 115..137. Types 4, 5: 10..15 |
+| +6 | Days allowed. With d = whole-number distance in sectors: type 1 `0..3 + 3(d+1)`, 2 `0..4 + 3(d+1)`, 3 `2d6 + 5(d+1) + 10`, 4–5 `0..1 + d` |
+| +8 | Destination 0..39: town at `Data33 + 0x0` (−1 = none), sector at `Data33 + 0x50` |
+| +10 | The board |
+
+All 120 offers in the shipped saves fit these rules.
+
+#### The job boards
+
+**Opening a board.** Talk node type 25 (case 25 of the talk-node switch in
+`FUN_1020_1d1d`, Code5 `0x2c0a`) opens board `extra 1`. If the board's
+probation byte (party `+ 0x847f + board`) is set, the node's own reply is shown
+instead ("You're on probation..."). Otherwise the reply is cleared, sound 0x33
+plays, `FUN_1008_40cb(board)` runs, and the reply becomes "You conclude your
+business." Five nodes use type 25:
+
+| Board | Sector | Person (personality) | Towns |
+|---|---|---|---|
+| 0 | 0x902 | Valoda (94) | Krizsan (towns 0..3) |
+| 1 | 0x600 | Grunders (147) | Shayder (4..7) |
+| 2 | 0x603 | Levin (235) | Sharimik (8..11) |
+| 3 | 0x403 | Lyle (280) | Lorelei (12..15) |
+| 4 | 0x206 | Alzon (351) | none: no creature in TOWN.DAT has personality 351 |
+| 5 | 0x000 | no node | |
+
+So boards 4 and 5 get offers but nobody in the shipped scenario shows them.
+
+**The dialog** (`FUN_1008_40cb`, resource 0x3bf; the engine draws it with
+`Engine::render_job_board_panel`). Item 13 is today's day. Items 4, 6, 8, 10 are
+the offers' text (`FUN_10d0_2540`); an empty offer (type ≤ 0) gets blank text
+and its Take button (5, 7, 9, 11) is hidden. If all four of the party's job
+slots are in use, all four Take buttons are hidden and item 14 says "You have
+four jobs." Item 1 closes the dialog.
+
+**Taking a job** (`FUN_1008_3e97`, buttons 5/7/9/11 = offer `(button − 5) / 2`):
+the 12-byte offer is copied into the first free job slot at party `+ 0x832f +
+i × 0xc` (free = type 0), `FUN_10d0_548b()` (today) is added to `+6`, turning
+the days allowed into a deadline, and the offer's type is set to 0.
+(`Engine::take_job_offer`.)
+
+**Text and pay** (`FUN_10d0_2540(record, buf, &pay, active)`, Code27;
+`Engine::job_text`). The person is string list 19, index `dest + 1`; d is the
+distance from the board's sector (`Data48 + 0x2ae`) to the destination's
+(`Data33 + 0x50`). The time reads "within N days" on an offer and "by Day N" on
+a job taken; the lead-in is "We need someone to" / "You must". Pay depends only
+on the type and d:
+
+| Type | Pay | Text |
+|---|---|---|
+| 1 | 60d + 60 | Message: ... convey an important message to *person* *time*. |
+| 2 | 70d + 75 | Delivery: ... deliver *cargo* (list 19, `40 + value`) to ... |
+| 3 | 150d + 400 | Magical Supplies: ... slay a *monster* (list 2, `value`) and take its body to ...; once slain (`value` < 0): ... deliver monster parts to ... |
+| 4 | 140d + 200 | Rush Delivery: ... deliver *cargo* to ... Time is of the essence. |
+| 5 | 120d + 150 | Rush Message: ... an incredibly urgent message to ... Time is of the essence. |
+
+Each ends "Pay is N gold." The status area's "Your current jobs:" list
+(Code27 `0x1081`) shows the party's jobs with the "by Day" wording; the engine
+adds them to its Jobs window.
+
+**Slaying the monster.** When a creature dies (`FUN_10c0_5051`, for creatures
+that aren't summoned), every type 3 job whose `+4` equals the creature's
+species shows text 19:72 and gets `+4 = −1`. (`Engine::on_monster_killed`; the
+engine doesn't track summons, so it doesn't make that exception.)
+
+**Finishing a job.** When a conversation starts (`FUN_1020_1484`, Code5
+`0x16a8`), with `p` the personality (20 counts as 19 if any of plot bytes
+0xc85, 0xc87, 0xc8a is set), every job with type > 0 whose destination person
+`Data33 + dest × 2` is `p` is finished: a type 3 job with `+4 > 0` (monster not
+yet slain) only shows text 19:71; any other shows text 19:(60 + type), pays the
+job's reward (`FUN_1070_05e6(pay, 1)`, computed as above with the board in
+`+10`) and clears the slot. (`Engine::complete_jobs_for`, from `start_talk`.)
+
+**Deadlines.** In `FUN_1010_5889`, when the day has changed during the turn
+(before the restock check): for each of the six boards, `get_ran(1, 0, 50) ==
+25` clears its probation byte; then every job with `+6 <` today shows text
+19:70, sets the probation byte of its board (`+10`) and is cleared. The engine
+runs this (`Engine::check_new_day`) after each turn's time step in town,
+outdoors and in combat.
+Buying from a list (`FUN_1020_06d9`, item code `(list + 1) × 1000 + slot`)
+zeroes that slot's variety, so the item stays gone until the next restock.
+`Engine::buy_shop_item` does the same.
+
+`FUN_1070_4025` is also the monster treasure roll: `FUN_1070_3afb` calls it to
+place loot after a fight. The engine has no item drops yet, so a victory pays
+only gold. That roll can be ported on top of `Engine::random_item`.
