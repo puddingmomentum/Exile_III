@@ -356,6 +356,7 @@ public:
     const uint8_t* test_party_rec(int off) const { return party_rec_.data() + off; }
     void test_seed(uint32_t s) { rng_.seed(s); }
     void test_start_new_party() { start_new_party(); }
+    void test_open_party_create() { open_party_create(); }
     uint32_t test_age() const { return party_age_; }
     size_t test_shop_size() const { return shop_.active ? shop_.stock.size() : 0; }
     std::string test_shop_name(size_t i) const { return i < shop_.stock.size() ? shop_.stock[i].full_name : std::string(); }

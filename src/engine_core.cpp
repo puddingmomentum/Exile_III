@@ -812,12 +812,16 @@ void Engine::start_new_party() {
         pc.skill_pts = 5;
         pc.skills.fill(0);
         pc.traits.fill(0);
-        if (cfg.trait == 1) pc.traits[0] = 1;       // Toughness
-        else if (cfg.trait == 2) pc.traits[1] = 1;  // Ambidextrous
+        // The EXE's trait bytes (PC + 0x70c) are numbered from 1: 1 Toughness
+        // (FUN_10b0_9676), 2 Magically Apt, 3 Ambidextrous (FUN_1018_0edd),
+        // 4 Nimble Fingers, 5 Cave Lore, 6 Woodsman, 10 Recuperation, 13 Frail,
+        // 14 Chronic Disease; byte 0 is unused.
+        if (cfg.trait == 1) pc.traits[1] = 1;       // Toughness
+        else if (cfg.trait == 2) pc.traits[3] = 1;  // Ambidextrous
         else if (cfg.trait == 3) pc.traits[2] = 1;  // Magically Apt
-        else if (cfg.trait == 4) pc.traits[3] = 1;  // Nimble Fingers
-        else if (cfg.trait == 5) pc.traits[4] = 1;  // Cave Lore
-        else if (cfg.trait == 6) pc.traits[9] = 1;  // Recuperation
+        else if (cfg.trait == 4) pc.traits[4] = 1;  // Nimble Fingers
+        else if (cfg.trait == 5) pc.traits[5] = 1;  // Cave Lore
+        else if (cfg.trait == 6) pc.traits[10] = 1; // Recuperation
         pc.skills[0] = 4; pc.skills[1] = 4; pc.skills[2] = 4; // Str/Dex/Int
         if (cfg.race == 1) { pc.skills[1] += 2; pc.skills[7] += 2; } // Nephilim
         if (cfg.race == 2) { pc.skills[0] += 2; pc.skills[4] += 2; } // Slith

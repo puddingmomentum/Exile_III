@@ -909,7 +909,14 @@ int main(int argc, char** argv) {
         std::filesystem::remove(out);
 
         // A new party starts with generated merchant stock (FUN_10b0_053c calls FUN_1070_41a4).
+        // Its traits use the EXE's numbering (PC + 0x70c, from 1): the default six pick
+        // Toughness, Ambidextrous, Cave Lore, Nimble Fingers, Magically Apt, Recuperation.
+        eng.test_open_party_create();
         eng.test_start_new_party();
+        check(eng.test_pc(0).traits[1] == 1 && eng.test_pc(1).traits[3] == 1 && eng.test_pc(2).traits[5] == 1 &&
+                  eng.test_pc(3).traits[4] == 1 && eng.test_pc(4).traits[2] == 1 && eng.test_pc(5).traits[10] == 1 &&
+                  eng.test_pc(1).traits[1] == 0 && eng.test_pc(0).traits[0] == 0,
+              "New PCs' traits use the EXE numbering (1 Toughness, 2 Magically Apt, 3 Ambidextrous, 4 Nimble Fingers, 5 Cave Lore, 10 Recuperation)");
         {
             int stocked = 0, identified = 0;
             for (int k = 0; k < 50; ++k) {

@@ -229,7 +229,7 @@ struct PcRecord {
     int16_t weap_poisoned = 24; // @ 0x6fc: inventory slot whose blade is poisoned (status 0)
     std::array<uint8_t, 62> mage_spells{};
     std::array<uint8_t, 62> priest_spells{};
-    std::array<uint8_t, 16> traits{}; // @ 0x70c..0x71b (15=Frail)
+    std::array<uint8_t, 16> traits{}; // @ 0x70c..0x71b, numbered from 1 (1 Toughness, 2 Magically Apt, 3 Ambidextrous, 4 Nimble Fingers, 5 Cave Lore, 6 Woodsman, 10 Recuperation, 13 Frail, 14 Chronic Disease)
     std::vector<PcItem> items;
 };
 

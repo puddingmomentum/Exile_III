@@ -70,7 +70,7 @@ void Engine::tick_fields() {
 void Engine::check_level_up(PcRecord& pc) {
     while (pc.level < 50 && pc.experience >= pc.level * 100) {
         ++pc.level;
-        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4 + (pc.traits[0] ? 4 : 0);
+        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4 + (pc.traits[1] ? 4 : 0); // Toughness
         pc.max_health = static_cast<int16_t>(pc.max_health + hp_gain);
         pc.cur_health = pc.max_health;
         if (pc.skills[9] > 0 || pc.skills[10] > 0) {
@@ -97,7 +97,7 @@ void Engine::tick_statuses() {
         if (pc.status[3] > 0) --pc.status[3];
         else if (pc.status[3] < 0) ++pc.status[3];
         if (pc.status[11] > 0) --pc.status[11];
-        if (pc.traits[9] && (party_age_ % 5 == 0) && pc.cur_health < pc.max_health) {
+        if (pc.traits[10] && (party_age_ % 5 == 0) && pc.cur_health < pc.max_health) { // Recuperation
             pc.cur_health = static_cast<int16_t>(pc.cur_health + 1);
         }
     }
@@ -721,13 +721,13 @@ int Engine::pc_weapon_damage(const PcRecord& pc) const {
             if (w > best) best = w;
         }
     }
-    if (pc.traits[1]) best += 3; // Ambidextrous
+    if (pc.traits[3]) best += 3; // Ambidextrous
     if (bless_turns_ > 0 || pc.status[1] > 0) best += 3;
     return best;
 }
 
 int Engine::pc_armor_defense(const PcRecord& pc) const {
-    int def = pc.skills[1] / 3 + pc.skills[8] / 2 + (pc.traits[0] ? 4 : 0); // Dex + Defense + Toughness
+    int def = pc.skills[1] / 3 + pc.skills[8] / 2 + (pc.traits[1] ? 4 : 0); // Dex + Defense + Toughness
     for (const auto& it : pc.items) {
         if (it.equipped && it.variety >= 12 && it.variety <= 19) {
             def += it.item_level + it.bonus + it.protection;

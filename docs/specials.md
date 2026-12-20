@@ -751,9 +751,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
 
   Not ported: experience for a kill is still the engine's (level × 6, at least
   5); the EXE's comes from `FUN_10c0_5051`. PC missiles are still the
-  engine's own. The engine's character creation stores Ambidextrous as trait
-  1, but the EXE reads trait 3 (and trait 1 is toughness in
-  `FUN_10b0_9676`).
+  engine's own. Trait bytes (PC `+ 0x70c`) are numbered from 1: 1
+  Toughness, 2 Magically Apt, 3 Ambidextrous, 4 Nimble Fingers, 5 Cave Lore,
+  6 Woodsman, 10 Recuperation, 13 Frail, 14 Chronic Disease; character
+  creation and the engine's own checks use the same numbers.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

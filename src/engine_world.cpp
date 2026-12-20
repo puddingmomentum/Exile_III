@@ -111,7 +111,7 @@ bool Engine::try_pick_lock(uint8_t& tile) {
             pick_bonus = std::max(pick_bonus, 3 + it.bonus * 2);
         }
     }
-    const int skill = pc.skills[15] * 2 + pc.skills[1] / 2 + pick_bonus + (pc.traits[3] ? 4 : 0);
+    const int skill = pc.skills[15] * 2 + pc.skills[1] / 2 + pick_bonus + (pc.traits[4] ? 4 : 0); // Nimble Fingers
     const int roll = static_cast<int>(rng_() % 20) + 1 + skill;
     if (noclip_ || roll >= 16) {
         tile = open_door_variant(tile);
@@ -622,7 +622,7 @@ void Engine::rest_and_camp() {
         log("Cannot camp with enemies nearby!");
         return;
     }
-    const uint32_t food_cost = (party_pcs_[0].traits[4] || party_pcs_[1].traits[4] || party_pcs_[2].traits[4]) ? 4u : 6u;
+    const uint32_t food_cost = (party_pcs_[0].traits[5] || party_pcs_[1].traits[5] || party_pcs_[2].traits[5]) ? 4u : 6u; // Cave Lore
     if (party_food_ < food_cost) {
         log("Need " + std::to_string(food_cost) + " food to camp.");
         return;
@@ -1435,7 +1435,7 @@ bool Engine::check_and_disarm_trap(int x, int y) {
     if (((town_id_ * 31 + x * 17 + y * 13) % 5) != 0) return false;
     disarmed_traps_.insert(key);
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.skills[14] * 2 + pc.skills[1] / 2 + (pc.traits[3] ? 4 : 0);
+    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.skills[14] * 2 + pc.skills[1] / 2 + (pc.traits[4] ? 4 : 0); // Nimble Fingers
     if (noclip_ || roll >= 15) {
         if (sfx_enabled_) assets_.play_sound(kSfxClick);
         log(pc.name + " spots and disarms a trap!");
