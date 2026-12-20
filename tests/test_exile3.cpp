@@ -71,7 +71,8 @@ int main(int argc, char** argv) {
     check(sg.in_town && sg.town_num == 41, "exile3.sav in Ghikra (#41)");
     check(sg.spec_items[0] == 1 && sg.spec_items[1] == 1 && sg.spec_items[2] == 0,
           "exile3.sav special items 0 and 1 (16-bit counts) set");
-    check(sg.pcs[3].mage_spells[26] != 0, "Ariadne knows Weak Summoning (26) in exile3.sav");
+    check(sg.pcs[3].priest_spells[26] != 0 && sg.pcs[3].mage_spells[26] == 0,
+          "Ariadne knows priest spell 26 (PC + 0x67e) in exile3.sav");
     check(sg.pcs[3].traits[2] == 1, "Ariadne has Magically Apt trait (traits[2]) in exile3.sav");
 
     const std::filesystem::path rt_path = "/tmp/e3_ctest_rt.sav";
@@ -527,6 +528,138 @@ int main(int argc, char** argv) {
                 }
             });
             check(arrows, "Town shop stock comes from the shopkeeper's start bytes; a stack of 12 arrows costs 12 x value");
+        }
+        {
+            // Spell and alchemy shops (FUN_1020_0ebe types 10..12, buying in FUN_1020_06d9).
+            eng.test_enter_town(4, 10, 10);
+            bool mage = false, again = false, anama = false;
+            eng.test_each_town_shop([&](size_t, int nt) {
+                if (nt != 14 || eng.test_spell_shop_size() != 4) return;
+                const int id = eng.test_spell_shop_id(0), price = eng.test_spell_shop_price(0);
+                eng.test_select_pc(0);
+                eng.test_set_gold(1000);
+                const bool had = eng.test_pc(0).mage_spells[static_cast<size_t>(id)] != 0;
+                eng.test_buy_spell(0);
+                mage = !had && id == 30 && price == 150 && eng.test_gold() == 850 &&
+                       eng.test_pc(0).mage_spells[30] == 1 && eng.test_pc(0).priest_spells[30] == 0;
+                eng.test_buy_spell(0);
+                again = eng.test_gold() == 850;
+                // An Anama member must leave the order to buy a mage spell.
+                eng.test_set_pbyte(0xac, 3);
+                const int pskill = eng.test_pc(1).skills[10];
+                eng.test_select_pc(1);
+                eng.test_buy_spell(1);
+                const bool asked = eng.test_popup_is_choice();
+                eng.test_answer(true);
+                eng.test_close_all_popups();
+                anama = asked && eng.test_pbyte(0xac) == 1 && eng.test_pc(1).skills[10] == std::max(0, pskill - 2) &&
+                        eng.test_pc(1).mage_spells[static_cast<size_t>(eng.test_spell_shop_id(1))] == 1;
+            });
+            check(mage, "Mage shops sell the Data48 list at cost * mult / 10; the spell goes to PC + 0x6bc");
+            check(again, "A known spell isn't sold twice");
+            check(anama, "Buying a mage spell asks an Anama member to leave the order (0xac 3 -> 1, -2 Priest Spells)");
+            eng.test_enter_town(8, 10, 10);
+            bool recipe = false;
+            eng.test_each_town_shop([&](size_t, int nt) {
+                if (nt != 16) return;
+                eng.test_set_gold(1000);
+                eng.test_set_pbyte(0x831e + 5, 0);
+                const bool named = eng.test_shop_name(0) == "Recipe: Medium Healing Potion" && eng.test_shop_price(0) == 150;
+                eng.test_buy(0);
+                eng.test_buy(0);
+                recipe = named && eng.test_alchemy_known(5) && eng.test_gold() == 850;
+            });
+            check(recipe, "Alchemy shops sell recipes (party + 0x831e) at the Data48 price, once");
+            eng.test_select_pc(0);
+            eng.test_set_pbyte(0xac, 0);
+        }
+        {
+            // Brewing (FUN_10b0_88f4, recipe dialog FUN_10b0_8d45).
+            const auto& t = eng.test_tables();
+            check(t.alchemy_ingredient1[0] == 52 && t.alchemy_ingredient2[3] == 55 && t.alchemy_skill[16] == 19 &&
+                      t.alchemy_fail[0] == 50 && t.alchemy_fail[9] == 0 && t.alchemy_product[0] == 272 && t.alchemy_product[16] == 217,
+                  "Alchemy tables come from Data48 + 0x30ba..0x3148");
+            auto herb = [&](int id, int charges) {
+                e3::PcItem it = e3::decode_item_record(eng.test_master_item_record(id).data());
+                if (charges >= 0) { it.raw[7] = static_cast<uint8_t>(charges); it.charges = it.raw[7]; }
+                return it;
+            };
+            auto& items = eng.test_pc_mut(0).items;
+            const auto saved = items;
+            eng.test_select_pc(0);
+            eng.test_set_skill(0, 12, 20);
+            for (int r = 0; r < 17; ++r) eng.test_set_pbyte(0x831e + r, 0);
+
+            eng.test_go_outdoors(eng.test_out_pos().first, eng.test_out_pos().second);
+            eng.test_open_alchemy();
+            const bool closed_out = !eng.test_alchemy_open();
+            eng.test_enter_town(4, 10, 10);
+            eng.test_open_alchemy();
+            check(closed_out && eng.test_alchemy_open(), "Alchemy opens in town only");
+            eng.test_close_all_popups();
+
+            items.clear();
+            items.push_back(herb(384, -1)); // Holly, 3 charges
+            eng.test_brew(0);
+            check(!eng.test_alchemy_can_brew(0) && items.size() == 1 && items[0].charges == 3, "An unknown recipe can't be brewed");
+            eng.test_set_pbyte(0x831e + 0, 1);
+            eng.test_set_pbyte(0x831e + 16, 1);
+            eng.test_set_skill(0, 12, 18);
+            const bool too_hard = !eng.test_alchemy_can_brew(16) && eng.test_alchemy_can_brew(0);
+            eng.test_set_skill(0, 12, 19);
+            check(too_hard && eng.test_alchemy_can_brew(16), "A known recipe needs Alchemy >= Data48 + 0x316a[r]");
+
+            eng.test_set_skill(0, 12, 20); // 19 over: never fails, +2 charges
+            eng.test_brew(0);
+            const bool brewed = items.size() == 2 && items[0].charges == 2 && items[0].raw[7] == 2 &&
+                                items[1].variety == 7 && items[1].full_name == "Weak Curing P." && items[1].raw[15] == 1 &&
+                                items[1].identified && items[1].charges == 3 && items[1].raw[9] >= 30 && items[1].raw[9] <= 32;
+            check(brewed, "Weak Curing Potion uses a charge of Holly and makes master item 272, identified, +1 charge per 5 and 11 over");
+
+            items.clear();
+            eng.test_brew(0);
+            check(items.empty(), "No herb, no potion");
+
+            // Two herbs: Weak Speed Potion = Comfrey Root (53) + Wormgrass (55).
+            eng.test_set_pbyte(0x831e + 3, 1);
+            items.push_back(herb(385, -1));
+            items.push_back(herb(387, -1));
+            eng.test_brew(3);
+            check(items.size() == 3 && items[0].charges == 2 && items[1].charges == 2 && items[2].full_name == "Weak Speed P.",
+                  "Two-herb recipes take a charge of each herb");
+            // A spent first herb shifts the slots; the EXE then takes the charge
+            // from whatever moved into the second herb's old slot.
+            items.clear();
+            items.push_back(herb(385, 1));
+            items.push_back(herb(387, 3));
+            items.push_back(herb(384, 3));
+            eng.test_brew(3);
+            check(items.size() == 3 && items[0].full_name == "Wormgrass" && items[0].charges == 3 && items[1].charges == 2,
+                  "The second herb is taken by its old slot number, as in the EXE");
+
+            // Full pack: nothing used.
+            items.clear();
+            items.push_back(herb(384, -1));
+            while (items.size() < 24) items.push_back(herb(1, -1));
+            eng.test_brew(0);
+            check(items.size() == 24 && items[0].charges == 3, "A full pack stops brewing before the herbs are used");
+
+            // At the skill needed the roll fails 50 times in 100, and the potion has one charge.
+            eng.test_set_skill(0, 12, 1);
+            eng.test_seed(1234);
+            int ok = 0, fail = 0;
+            bool one_charge = true;
+            for (int k = 0; k < 200; ++k) {
+                items.clear();
+                items.push_back(herb(384, 1));
+                eng.test_brew(0);
+                if (!items.empty() && items[0].variety == 7) { ++ok; one_charge = one_charge && items[0].charges == 1; }
+                else if (items.empty()) ++fail;
+            }
+            check(ok > 60 && fail > 60 && ok + fail == 200 && one_charge, "At skill = needed, Data48 + 0x3120[0] = 50% fails; the herb is used either way");
+            items = saved;
+            eng.test_set_skill(0, 12, 0);
+            eng.test_close_all_popups();
         }
         eng.test_enter_town(0, 10, 10);
         {

@@ -148,17 +148,6 @@ void Engine::init_spellbook() {
         {60, true, 10, 7, TargetMode::None,  pname(60, "Word of Recall"),   "Return to Emergence", {}},
         {61, true, 9,  7, TargetMode::None,  pname(61, "Major Cleansing"),  "Cure all party ills", {}},
     };
-
-    alchemy_.recipes = {
-        {"Weak Curing P.",   1, 15, 0, 30},
-        {"Weak Healing P.",  1, 15, 1, 31},
-        {"Weak Speed P.",    2, 25, 3, 32},
-        {"Medium Curing P.", 3, 35, 4, 30},
-        {"Medium Healing P.",4, 40, 5, 31},
-        {"Strength Potion",  4, 45, 6, 33},
-        {"Graymold Salve",   5, 60, 7, 34},
-        {"Invulnerability",  6, 80, 6, 35},
-    };
 }
 
 bool Engine::init(const Config& cfg, std::string& error) {
@@ -1201,14 +1190,14 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         if (ev.type == SDL_KEYDOWN) {
             const SDL_Keycode key = ev.key.keysym.sym;
             if (key == SDLK_ESCAPE || key == SDLK_y) alchemy_.active = false;
-            else if (key >= SDLK_1 && key <= SDLK_8) brew_recipe(static_cast<size_t>(key - SDLK_1));
+            else if (key >= SDLK_a && key < SDLK_a + 17) brew_recipe(static_cast<int>(key - SDLK_a));
         } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
             const int mx = ev.button.x, my = ev.button.y;
             if (mx >= 210 && mx <= 290 && my >= 352 && my <= 376) { alchemy_.active = false; return; }
             for (size_t i = 0; i < alchemy_.hit_rects.size(); ++i) {
                 const auto& r = alchemy_.hit_rects[i];
                 if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h) {
-                    brew_recipe(i);
+                    brew_recipe(static_cast<int>(i));
                     return;
                 }
             }

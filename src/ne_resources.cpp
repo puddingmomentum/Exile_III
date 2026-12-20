@@ -277,6 +277,32 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x1900, tables.item_gen_t10);
     read_words(0x191e, tables.item_gen_t11);
     read_words(0x02ae, tables.job_board_sector);
+    // Spell and alchemy shop tables (FUN_1098_9084 / 92f9 / 94de copy these
+    // into the shop's item records: byte 2 the spell or recipe, 13..14 the cost).
+    if (d48.size() >= 0x2308) {
+        std::memcpy(tables.mage_shop_spell.data(), d48.data() + 0x2049, 38);
+        std::memcpy(tables.priest_shop_spell.data(), d48.data() + 0x21e2, 39);
+    }
+    read_words(0x2070, tables.mage_shop_cost);
+    read_words(0x2194, tables.priest_shop_cost);
+    read_words(0x22e6, tables.alchemy_cost);
+    read_words(0x30ba, tables.alchemy_ingredient1);
+    read_words(0x30dc, tables.alchemy_ingredient2);
+    read_words(0x30fe, tables.alchemy_skill);
+    read_words(0x3120, tables.alchemy_fail);
+    read_words(0x3148, tables.alchemy_product);
+    tables.alchemy_names.clear();
+    {
+        const auto c20 = read_segment(20);
+        size_t p = 0x93b0;
+        for (int i = 0; i < 17 && p < c20.size(); ++i) {
+            size_t e = p;
+            while (e < c20.size() && c20[e] != 0) ++e;
+            tables.alchemy_names.emplace_back(reinterpret_cast<const char*>(c20.data() + p), e - p);
+            p = e + 1;
+        }
+        if (tables.alchemy_names.empty() || tables.alchemy_names[0] != "Weak Curing Potion") tables.alchemy_names.clear();
+    }
     if (d33.size() >= 0xa0) {
         for (size_t i = 0; i < 40; ++i) {
             tables.job_dest_town[i] = read_i16(d33.data() + i * 2);

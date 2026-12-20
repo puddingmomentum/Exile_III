@@ -184,7 +184,7 @@ Confidence: **high** = body read and matches its uses; **likely** = inferred fro
 | `FUN_1090_4053(group, attitude)` | 10 | Creatures with start byte 8 == group appear (group cleared, attitude set) | high |
 | `FUN_1080_1b1f(x, y, a, b)` | 10 | Swap terrain a ↔ b at (x, y) | high |
 | `FUN_10b0_302f()` | 5 | Party total of skill 11 (Mage Lore) | high |
-| `FUN_10b0_366a(code)` | 6 | Whole party learns a spell: 0..61 priest, 100..161 mage | high |
+| `FUN_10b0_366a(code)` | 6 | Whole party learns a spell: 0..61 mage (PC + 0x6bc), 100..161 priest (PC + 0x67e) | high |
 | `FUN_10b0_1509(n)` / `FUN_10b0_1fb3(n)` | – | Heal / restore SP of each living PC, capped at max | high |
 | `FUN_10b0_1ff2(n)` | – | Award experience to each living PC (`FUN_10b0_20b5`) | likely |
 | `FUN_10b0_95db(status)` | – | Set every living PC's main status (2 = dead) | high |
@@ -413,8 +413,8 @@ stock is a range of a shared table, picked by type.
 | 3 | Healer: services by the PC's state, prices at `Data48 + 0xa7e` | 700..708 |
 | 4 | Food records `Data33 + 0x1652` (63 bytes each; byte 2 = food added) | 600 + i |
 | 5..9 | The party's lists at party `+ 0x6ccc + (type − 5) × 0x276`, ten 63-byte items each, filled at random by `FUN_1070_41a4` / `FUN_1070_4025` (the loot generator) | 1000 × (type − 4) + i |
-| 10, 11 | Mage / priest spells `first..last` | 800 / 900 + i |
-| 12 | Alchemy recipes `first..last` | 500 + i |
+| 10, 11 | Mage / priest spells: shop index i sells spell `Data48 + 0x2049`[i] / `0x21e2`[i] at cost `0x2070`[i] / `0x2194`[i] (38 / 39 entries) | 800 / 900 + i |
+| 12 | Alchemy recipe i at cost `Data48 + 0x22e6`[i] (17 recipes, names at Code20 `0x93b0`) | 500 + i |
 
 * Cost: an item's value, times its charges (item byte 7) if it has any; food uses
   its value. Price = cost × `Data48 + 0xa90`[level] / 10 (5, 7, 10, 13, 16, 20,
@@ -437,8 +437,76 @@ stock is a range of a shared table, picked by type.
   as `FUN_1020_06d9` does); items given by specials or found in towns are not,
   so 224 master items, all body armour among them, start unidentified.
 
-The engine (`Engine::exe_shop`) does types 0..2, 4 and 5..9. Spells, alchemy and
-the healer still use the engine's own screens and prices.
+The engine (`Engine::exe_shop`) does types 0..2, 4, 5..9 and 10..12; only the
+healer (type 3) is still its own. Talk nodes 14..16 open types 10..12.
+
+* Spells (`FUN_1020_06d9` cases 8, 9): no skill check; the selected PC learns
+  the spell unless it knows it ("You already have this spell."). Mage spells are
+  PC `+ 0x6bc`, priest spells `+ 0x67e` (`FUN_10b0_7259` checks skill 9 against
+  `0x6bc` and skill 10 against `0x67e`). An Anama member (party byte `0xac` == 3)
+  buying a mage spell is asked to leave (dialogs `0xbe9`, `0xbea`): `0xac` = 1,
+  special item 39 = 0, and each PC loses 6 maximum SP, 2 Priest Spells and each
+  priest spell 30..61 with chance 2 in 3.
+* Recipes (case 5): party `+ 0x831e`[17] marks the recipes known; a known one
+  isn't sold again. The brewing screen (below) offers only known recipes.
+
+### Alchemy (`FUN_10b0_88f4`, dialog `FUN_10b0_8d45`, Code23)
+
+Menu command 1000 in `FUN_1010_10b7` calls `FUN_10b0_88f4` only in town mode
+(mode 1); otherwise "Alchemy: Only in town." (so not outdoors and not in
+combat). The engine: `Engine::open_alchemy`, `alchemy_can_brew`, `brew_recipe`;
+its screen (`Y`) shows the same 17 rows, picked with a..q or the mouse, for
+the selected PC.
+
+1. Pick a PC (`FUN_1070_3479`), then a recipe. The dialog lists all 17 recipes
+   as "name (skill n)" (names at Code20 `0x93b0`); a recipe's button is disabled
+   unless party `+ 0x831e`[r] is set and the PC's Alchemy (skill 12) is at
+   least the skill needed.
+2. No free slot (`FUN_1070_0a5f`): "Alchemy: Can't carry another item."
+3. Each herb is the first item whose byte 10 (ability) equals the recipe's
+   ingredient (`FUN_1070_06f4`). Either missing: "Alchemy: Don't have
+   ingredients." Herbs: 52 Holly, 53 Comfrey Root, 54 Glowing Nettle, 55
+   Wormgrass (and Asp Fangs), 56 Mandrake Root, 57 Ember Flowers, 58 Graymold.
+4. Sound 8, then one charge comes off each herb (`FUN_1070_0ceb`; at 0 charges
+   the item is removed). Both slots are found before either is used, so if the
+   first herb is used up and sat before the second, the charge comes off the
+   item that moved into the second herb's old slot. The engine does the same.
+5. Roll `get_ran(1, 0, 100)`. If `fail[skill − needed]` is greater:
+   "Alchemy: Failed.", a thrown-away `get_ran(1, 0, 1)`, sound 41. The herbs
+   are gone either way.
+6. Otherwise the product is `FUN_1068_0045(product)` with byte 15
+   (identified) = 1, one more charge (byte 7) at 5 or more over the skill needed
+   and another at 11 or more, and for a potion (variety 7) the graphic (byte 9)
+   + `get_ran(1, 0, 2)`. `FUN_1070_01d1` gives it to the PC ("No room in
+   inventory." if refused, else "Alchemy: Successful."). `FUN_1070_01d1` also
+   checks the weight the PC can carry; the engine has no weights, so it only
+   checks that the PC is alive and has a slot.
+
+Data48 tables, one word per recipe (`fail` is indexed by skill − needed):
+
+| r | Recipe | Herbs | Skill | Product (master item) |
+|---|---|---|---|---|
+| 0 | Weak Curing Potion | 52 | 1 | 272 Weak Curing P. |
+| 1 | Weak Healing Potion | 53 | 1 | 273 Weak Healing P. |
+| 2 | Weak Poison | 52 | 1 | 176 Weak Poison |
+| 3 | Weak Speed Potion | 53 + 55 | 3 | 276 Weak Speed P. |
+| 4 | Medium Poison | 55 | 3 | 177 Medium Poison |
+| 5 | Medium Healing Potion | 54 | 4 | 265 Medium Healing P. |
+| 6 | Strong Curing Potion | 54 | 5 | 256 Strong Curing P. |
+| 7 | Medium Speed Potion | 55 + 54 | 5 | 268 Medium Speed P. |
+| 8 | Graymold Salve | 58 | 7 | 350 Graymold Salve |
+| 9 | Weak Energy Potion | 55 + 54 | 9 | 274 Weak Energy P. |
+| 10 | Potion of Clarity | 58 + 52 | 9 | 285 Potion of Clarity |
+| 11 | Strong Poison | 52 + 55 | 10 | 178 Strong Poison |
+| 12 | Strong Healing Potion | 58 + 53 | 12 | 257 Strong Healing P. |
+| 13 | Killer Poison | 56 | 12 | 179 Killer Poison |
+| 14 | Resurrection Balm | 57 | 9 | 351 Ressurection Balm |
+| 15 | Medium Energy Potion | 56 + 55 | 14 | 266 Medium Energy P. |
+| 16 | Knowledge Brew | 56 + 57 | 19 | 217 Brew of Knowledge |
+
+Offsets: first herb `0x30ba`, second herb `0x30dc` (0 = none), skill needed
+`0x30fe` (the dialog reads its copy at `0x316a`), failure chance `0x3120` (20
+words: 50, 40, 30, 20, 10, 8, 6, 4, 2, then 0), product `0x3148`.
 
 ### Merchant lists and the random item generator
 

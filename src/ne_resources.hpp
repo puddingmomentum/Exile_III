@@ -76,6 +76,18 @@ struct GameTables {
     std::array<int16_t, 40> job_dest_town{};     // Data33 + 0x0000: job destinations (town; < 0 = none) for FUN_1008_3c91
     std::array<uint16_t, 40> job_dest_sector{};  // Data33 + 0x0050: their sectors (x low byte, y high byte)
     std::array<uint16_t, 6> job_board_sector{};  // Data48 + 0x02ae: the six job boards' sectors
+    std::array<uint8_t, 38> mage_shop_spell{};   // Data48 + 0x2049: spell sold at mage shop index i (FUN_1098_9084)
+    std::array<int16_t, 38> mage_shop_cost{};    // Data48 + 0x2070
+    std::array<uint8_t, 39> priest_shop_spell{}; // Data48 + 0x21e2 (FUN_1098_92f9)
+    std::array<int16_t, 39> priest_shop_cost{};  // Data48 + 0x2194
+    std::array<int16_t, 17> alchemy_cost{};      // Data48 + 0x22e6: recipe i (FUN_1098_94de)
+    std::vector<std::string> alchemy_names;      // Code20 + 0x93b0: the 17 recipe names, one after another
+    // Brewing (FUN_10b0_88f4 / FUN_10b0_8d45): Data48 words per recipe.
+    std::array<int16_t, 17> alchemy_ingredient1{}; // + 0x30ba: item ability (byte 10) of the first herb
+    std::array<int16_t, 17> alchemy_ingredient2{}; // + 0x30dc: second herb, 0 = none
+    std::array<int16_t, 17> alchemy_skill{};       // + 0x30fe: Alchemy needed (copy at + 0x316a for the dialog)
+    std::array<int16_t, 20> alchemy_fail{};        // + 0x3120: failure chance (of 0..100) by skill - needed
+    std::array<int16_t, 17> alchemy_product{};     // + 0x3148: master item made
     uint16_t item_loc_word = 0;                  // + 0x194e: bytes 21..22 of a converted master item (FUN_1068_0886)
     std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0
     std::array<uint8_t, 256> terrain_blocked{};  // Data48 (seg 48) + 0x1c7e

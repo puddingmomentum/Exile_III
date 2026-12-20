@@ -415,8 +415,10 @@ bool WorldData::load_save(const std::filesystem::path& path, SaveGame& out, std:
         for (size_t s = 0; s < 15; ++s) {
             dst.status[s] = read_le_i16(pc.data() + 96 + s * 2);
         }
-        std::memcpy(dst.mage_spells.data(), pc.data() + 0x67e, 62);
-        std::memcpy(dst.priest_spells.data(), pc.data() + 0x6bc, 62);
+        // 0x67e priest, 0x6bc mage: FUN_10b0_7259 checks skill 9 (Mage Spells)
+        // against 0x6bc and skill 10 against 0x67e.
+        std::memcpy(dst.priest_spells.data(), pc.data() + 0x67e, 62);
+        std::memcpy(dst.mage_spells.data(), pc.data() + 0x6bc, 62);
         dst.which_graphic = read_le_i16(pc.data() + 0x6fa);
         std::memcpy(dst.traits.data(), pc.data() + 0x70c, 15);
         dst.race = read_le_i16(pc.data() + 0x71c);
@@ -637,8 +639,8 @@ bool WorldData::write_save(const SaveGame& sg, const std::filesystem::path& dest
         for (size_t s = 0; s < 15; ++s) {
             write_le16(pc.data() + 96 + s * 2, static_cast<uint16_t>(src.status[s]));
         }
-        std::memcpy(pc.data() + 0x67e, src.mage_spells.data(), 62);
-        std::memcpy(pc.data() + 0x6bc, src.priest_spells.data(), 62);
+        std::memcpy(pc.data() + 0x67e, src.priest_spells.data(), 62);
+        std::memcpy(pc.data() + 0x6bc, src.mage_spells.data(), 62);
         write_le16(pc.data() + 0x6fa, static_cast<uint16_t>(src.which_graphic));
         std::memcpy(pc.data() + 0x70c, src.traits.data(), 15);
         write_le16(pc.data() + 0x71c, static_cast<uint16_t>(src.race));

@@ -916,53 +916,92 @@ void Engine::pickup_nearby_item() {
     log("No items here to pick up.");
 }
 
+// FUN_1010_10b7, menu command 1000 (1010:35b1): Alchemy needs town mode (1),
+// so neither outdoors nor in combat.
 void Engine::open_alchemy() {
+    if (mode_ != GameMode::Town || combat_mode_) {
+        log("Alchemy: Only in town.");
+        return;
+    }
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = item_info_.active = false;
     alchemy_.active = true;
 }
 
-void Engine::brew_recipe(size_t idx) {
-    if (idx >= alchemy_.recipes.size()) return;
+// FUN_10b0_8d45: a recipe's button is enabled when the party knows it (party
+// + 0x831e) and the PC's Alchemy (skill 12) is at least Data48 + 0x316a[r].
+bool Engine::alchemy_can_brew(int recipe) const {
+    if (recipe < 0 || recipe >= 17) return false;
+    const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+    return alchemy_known(recipe) && pc.skills[12] >= tables_.alchemy_skill[static_cast<size_t>(recipe)];
+}
+
+// FUN_10b0_88f4: brew recipe `recipe` with the selected PC.
+void Engine::brew_recipe(int recipe) {
+    if (recipe < 0 || recipe >= 17) return;
+    if (!alchemy_can_brew(recipe) && !noclip_) return; // the dialog's button is disabled
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    const auto& r = alchemy_.recipes[idx];
-    if (pc.skills[12] < r.min_skill && !noclip_) {
-        log(pc.name + " needs Alchemy " + std::to_string(r.min_skill) + ".");
-        return;
-    }
+    if (pc.main_status != 1) return; // FUN_1070_3479 only offers living PCs
+    const size_t r = static_cast<size_t>(recipe);
+    const int ing1 = tables_.alchemy_ingredient1[r], ing2 = tables_.alchemy_ingredient2[r];
+
+    // FUN_1070_0a5f: a free slot is needed before anything is used up.
     if (pc.items.size() >= 24) {
-        log(pc.name + "'s pack is full!");
+        log("Alchemy: Can't carry another item.");
         return;
     }
-    // Consume an alchemy herb (variety == 22) if carried, otherwise pay gold for herbs
-    int herb_idx = -1;
-    for (size_t i = 0; i < pc.items.size(); ++i) {
-        if (pc.items[i].variety == 22) { herb_idx = static_cast<int>(i); break; }
+    // FUN_1070_06f4: the first slot holding an item whose byte 10 is the herb.
+    auto find = [&pc](int cls) {
+        for (size_t i = 0; i < pc.items.size(); ++i)
+            if (pc.items[i].variety != 0 && pc.items[i].raw[10] == cls) return static_cast<int>(i);
+        return 24;
+    };
+    const int s1 = find(ing1);
+    const int s2 = ing2 > 0 ? find(ing2) : 24;
+    if (s1 == 24 || (ing2 > 0 && s2 == 24)) {
+        log("Alchemy: Don't have ingredients.");
+        return;
     }
-    if (herb_idx >= 0) {
-        pc.items.erase(pc.items.begin() + herb_idx);
-    } else {
-        if (party_gold_ < static_cast<uint32_t>(r.gold_cost)) {
-            log("Need an herb or " + std::to_string(r.gold_cost) + " gold for ingredients.");
-            return;
-        }
-        party_gold_ -= static_cast<uint32_t>(r.gold_cost);
+    if (sfx_enabled_) assets_.play_sound(8);
+    // FUN_1070_0ceb: one charge off the slot, removing the item at 0 charges.
+    // The second herb is taken by the slot number found before the first was
+    // used, so when the first herb goes away and sat before the second, the
+    // charge comes off whatever moved into that slot (as in the EXE).
+    auto use_charge = [&pc](int slot) {
+        if (slot < 0 || static_cast<size_t>(slot) >= pc.items.size()) return;
+        auto& it = pc.items[static_cast<size_t>(slot)];
+        if (it.raw[7] == 0) return;
+        it.raw[7] = static_cast<uint8_t>(it.raw[7] - 1);
+        it.charges = it.raw[7];
+        if (it.raw[7] == 0) pc.items.erase(pc.items.begin() + slot);
+    };
+    use_charge(s1);
+    if (ing2 > 0) use_charge(s2);
+
+    const int over = pc.skills[12] - tables_.alchemy_skill[r];
+    const int fail = tables_.alchemy_fail[static_cast<size_t>(std::clamp(over, 0, 19))];
+    const int roll = get_ran(1, 0, 100);
+    if (fail > roll) {
+        log("Alchemy: Failed.");
+        get_ran(1, 0, 1); // rolled and thrown away
+        if (sfx_enabled_) assets_.play_sound(0x29);
+        return;
     }
-    PcItem pot;
-    pot.variety = 7;
-    pot.item_level = static_cast<uint8_t>(r.min_skill + 1);
-    pot.charges = 1;
-    pot.graphic_num = r.graphic_num;
-    pot.value = static_cast<uint16_t>(r.gold_cost * 2);
-    pot.full_name = r.name;
-    pot.short_name = "Potion";
-    pot.identified = true;
-    pot.raw.fill(0);
-    pot.raw[0] = 7; pot.raw[2] = pot.item_level; pot.raw[7] = 1; pot.raw[9] = pot.graphic_num; pot.raw[15] = 1; pot.raw[17] = 1; // charges, identified, magic
-    std::strncpy(reinterpret_cast<char*>(pot.raw.data() + 23), pot.full_name.c_str(), 24);
-    std::strncpy(reinterpret_cast<char*>(pot.raw.data() + 48), pot.short_name.c_str(), 14);
-    pc.items.push_back(std::move(pot));
-    if (sfx_enabled_) assets_.play_sound(kSfxPotion);
-    log(pc.name + " brews " + r.name + "!");
+    // FUN_1068_0045 builds the product; it is marked identified, gets one more
+    // charge at 5 over the skill needed and another at 11, and a potion's
+    // graphic moves up by 0..2.
+    ItemRecord rec = master_item_record(tables_.alchemy_product[r]);
+    rec[15] = 1;
+    if (over >= 5) ++rec[7];
+    if (over >= 11) ++rec[7];
+    if (static_cast<int16_t>(rec[0] | (rec[1] << 8)) == 7) rec[9] = static_cast<uint8_t>(rec[9] + get_ran(1, 0, 2));
+    // FUN_1070_01d1 (no message): the PC takes it if alive with a free slot.
+    // The EXE also checks the weight the PC can carry; the engine has no weights.
+    if (pc.main_status != 1 || pc.items.size() >= 24) {
+        log("No room in inventory.");
+        return;
+    }
+    pc.items.push_back(decode_item_record(rec.data()));
+    log("Alchemy: Successful.");
 }
 
 void Engine::open_item_info(size_t item_idx) {

@@ -711,28 +711,30 @@ void Engine::render_alchemy_panel() {
 
     const SDL_Color ink{25, 20, 15, 255};
     const auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    assets_.draw_text(renderer_, assets_.font_ui(), "Alchemy — " + pc.name, 24, 46, {95, 35, 115, 255});
+    assets_.draw_text(renderer_, assets_.font_ui(), "Select Alchemy", 24, 46, {95, 35, 115, 255});
     assets_.draw_text(renderer_, assets_.font_tiny(),
-                      "Alchemy Skill: " + std::to_string(pc.skills[12]) + "  |  Gold: " + std::to_string(party_gold_),
+                      pc.name + " (skill " + std::to_string(pc.skills[12]) + ")",
                       24, 68, {70, 55, 35, 255});
 
+    // FUN_10b0_8d45: every recipe is listed as "name (skill n)"; the button
+    // is disabled unless the party knows it and the PC has the skill.
     alchemy_.hit_rects.clear();
-    int y = 90;
-    for (size_t i = 0; i < alchemy_.recipes.size(); ++i) {
-        const auto& r = alchemy_.recipes[i];
-        SDL_Rect hr{22, y, 264, 28};
-        const bool ok = (pc.skills[12] >= r.min_skill || noclip_);
+    int y = 86;
+    for (int i = 0; i < 17; ++i) {
+        const size_t r = static_cast<size_t>(i);
+        SDL_Rect hr{22, y, 264, 15};
+        const bool ok = alchemy_can_brew(i) || noclip_;
         SDL_SetRenderDrawColor(renderer_, ok ? 218 : 200, ok ? 205 : 195, ok ? 170 : 180, 255);
         SDL_RenderFillRect(renderer_, &hr);
         SDL_SetRenderDrawColor(renderer_, 105, 85, 50, 255);
         SDL_RenderDrawRect(renderer_, &hr);
-        assets_.draw_tiny_obj(renderer_, r.graphic_num, 26, y + 5);
+        const std::string name = r < tables_.alchemy_names.size() ? tables_.alchemy_names[r] : "Recipe " + std::to_string(i);
         assets_.draw_text(renderer_, assets_.font_tiny(),
-                          std::to_string(i + 1) + ". " + r.name + " (Sk " + std::to_string(r.min_skill) + ", " +
-                              std::to_string(r.gold_cost) + "g)",
-                          48, y + 7, ok ? ink : SDL_Color{120, 115, 110, 255});
+                          std::string(1, static_cast<char>('a' + i)) + ". " + name + " (skill " +
+                              std::to_string(tables_.alchemy_skill[r]) + ")" + (alchemy_known(i) ? "" : " - unknown"),
+                          28, y + 1, ok ? ink : SDL_Color{120, 115, 110, 255});
         alchemy_.hit_rects.push_back(hr);
-        y += 31;
+        y += 15;
     }
 
     SDL_Rect done{210, 352, 78, 22};

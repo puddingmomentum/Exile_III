@@ -354,8 +354,8 @@ void Engine::party_award_xp(int amount) {
 // FUN_10b0_366a: codes 0..61 are priest spells, 100..161 mage spells.
 void Engine::party_learn_spell(int code) {
     for (auto& pc : party_pcs_) {
-        if (code >= 0 && code < 62) pc.priest_spells[static_cast<size_t>(code)] = 1;
-        else if (code >= 100 && code < 162) pc.mage_spells[static_cast<size_t>(code - 100)] = 1;
+        if (code >= 0 && code < 62) pc.mage_spells[static_cast<size_t>(code)] = 1;           // PC + 0x6bc
+        else if (code >= 100 && code < 162) pc.priest_spells[static_cast<size_t>(code - 100)] = 1; // PC + 0x67e
     }
     if (sfx_enabled_) assets_.play_sound(kSfxMage);
     log("Your party learns a new spell.");
@@ -648,21 +648,34 @@ void Engine::spawn_wandering_group(int sector) {
 // one of those lists empties the slot (FUN_1020_06d9 zeroes its variety).
 // An item's cost is its value, times its charges if it has any; the price is
 // cost * mult[level] / 10. In towns 0..19 the level rises by town % 4 (the
-// plague stages), except for types 5..9. Types 10..12 (spells, alchemy) and 3
-// (healer) open the engine's own screens.
+// plague stages), except for types 5..9. Types 10 and 11 sell mage and
+// priest spells (Data48 tables, FUN_1098_9084 / 92f9) in the spell shop
+// screen; type 12 sells alchemy recipes (FUN_1098_94de). Type 3 (healer) is
+// still the engine's own.
 void Engine::exe_shop(int type, int first, int last, int level, const std::string& title) {
-    if (type == 10 || type == 11) {
-        open_spell_shop(type == 11, title);
-        return;
-    }
-    if (type == 12) {
-        open_alchemy();
-        return;
-    }
     const bool in_town = mode_ == GameMode::Town && !encounter_.active;
     if (in_town && town_id_ < 20 && (type < 5 || type > 9)) level += town_id_ % 4;
     level = std::clamp(level, 0, 6);
     const int64_t mult = tables_.shop_price_mult[static_cast<size_t>(level)];
+
+    if (type == 10 || type == 11) {
+        const bool priest = type == 11;
+        open_spell_shop(priest, title);
+        spell_shop_.offers.clear();
+        spell_shop_.prices.clear();
+        spell_shop_.exe = true;
+        const auto& cat = priest ? spells_.priest_spells : spells_.mage_spells;
+        const int n = priest ? 39 : 38;
+        for (int i = std::max(0, first); i <= last && i < n; ++i) {
+            const int id = priest ? tables_.priest_shop_spell[static_cast<size_t>(i)] : tables_.mage_shop_spell[static_cast<size_t>(i)];
+            const int cost = priest ? tables_.priest_shop_cost[static_cast<size_t>(i)] : tables_.mage_shop_cost[static_cast<size_t>(i)];
+            const auto it = std::find_if(cat.begin(), cat.end(), [id](const SpellDef& s) { return s.id == id; });
+            if (it == cat.end()) continue;
+            spell_shop_.offers.push_back(*it);
+            spell_shop_.prices.push_back(static_cast<int>(std::max<int64_t>(0, cost * mult / 10)));
+        }
+        return;
+    }
 
     open_shop(-1, title);
     shop_.stock.clear();
@@ -670,6 +683,7 @@ void Engine::exe_shop(int type, int first, int last, int level, const std::strin
         if (shop_.stock.size() >= 30) return;
         shop_.prices.push_back(static_cast<uint32_t>(std::max<int64_t>(0, cost * mult / 10)));
         shop_.food.push_back(food);
+        shop_.recipe.push_back(-1);
         shop_.merchant_slot.push_back(-1);
         shop_.stock.push_back(std::move(it));
     };
@@ -681,6 +695,16 @@ void Engine::exe_shop(int type, int first, int last, int level, const std::strin
             if (id <= 0 || static_cast<size_t>(id) >= tables_.master_items.size()) continue;
             PcItem it = make_pc_item(id);
             add(it, item_cost(it), 0);
+        }
+    } else if (type == 12) {
+        for (int i = std::max(0, first); i <= last && i < 17; ++i) {
+            PcItem it;
+            it.variety = 21;
+            it.full_name = "Recipe: " + (static_cast<size_t>(i) < tables_.alchemy_names.size() ? tables_.alchemy_names[static_cast<size_t>(i)] : std::to_string(i));
+            it.value = static_cast<uint16_t>(tables_.alchemy_cost[static_cast<size_t>(i)]);
+            it.graphic_num = 20;
+            add(it, tables_.alchemy_cost[static_cast<size_t>(i)], 0);
+            shop_.recipe.back() = i;
         }
     } else if (type == 4) {
         for (int i = std::max(0, first); i <= last && static_cast<size_t>(i) < tables_.shop_food.size(); ++i) {

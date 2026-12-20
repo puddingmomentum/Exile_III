@@ -234,18 +234,7 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         open_shop(6, "Sell Supplies");
         return;
     }
-    if (tp.node_type == 14) { // Mage Spell Trainer
-        open_spell_shop(false, talk_.title + " — Mage Spells");
-        return;
-    }
-    if (tp.node_type == 15) { // Priest Spell Trainer
-        open_spell_shop(true, talk_.title + " — Priest Spells");
-        return;
-    }
-    if (tp.node_type == 16) { // Alchemy
-        open_alchemy();
-        return;
-    }
+
     if (tp.node_type == 18) { // Temple Healer
         const uint32_t cost = static_cast<uint32_t>(std::max(25, tp.extra1));
         if (party_gold_ < cost) {
@@ -322,7 +311,8 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         log("Bought local map (-" + std::to_string(cost) + "g).");
         return;
     }
-    if (tp.node_type == 5 || tp.node_type == 7 || tp.node_type == 11 || tp.node_type == 12 || tp.node_type == 17) {
+    if (tp.node_type == 5 || tp.node_type == 7 || tp.node_type == 11 || tp.node_type == 12 ||
+        (tp.node_type >= 14 && tp.node_type <= 17)) {
         // Talk nodes in FUN_1020_2283 (Code5): the shopkeeper's creature start
         // bytes 6 and 7 give the first and last stock index; the node's first
         // number is the price level. Node 17 sells list ex1 (types 5..9) at
@@ -340,6 +330,7 @@ void Engine::activate_talk_topic(const TalkTopic& tp) {
         case 7: type = 0; break;
         case 11: type = 4; break;
         case 12: type = 2; break;
+        case 14: case 15: case 16: type = tp.node_type - 4; break; // spells, alchemy recipes
         default: type = tp.extra1 + 5; level = tp.extra2 + 1; break;
         }
         exe_shop(type, first, last, level, title);
@@ -395,6 +386,19 @@ void Engine::buy_shop_item(size_t idx) {
     if (idx >= shop_.stock.size()) return;
     const auto& it = shop_.stock[idx];
     const uint32_t price = shop_buy_price(idx);
+    if (idx < shop_.recipe.size() && shop_.recipe[idx] >= 0) { // FUN_1020_06d9 case 5
+        const int r = shop_.recipe[idx];
+        if (alchemy_known(r)) {
+            log("You already know that recipe.");
+        } else if (!pay_gold(static_cast<int>(price))) {
+            log("Not enough gold.");
+        } else {
+            if (sfx_enabled_) assets_.play_sound(0x3e);
+            log("You buy an alchemical recipe.");
+            set_pbyte(0x831e + r, 1); // party + 0x831e[17]: recipes known
+        }
+        return;
+    }
     if (party_gold_ < price) {
         log("Need " + std::to_string(price) + "g.");
         return;
@@ -435,6 +439,7 @@ void Engine::buy_shop_item(size_t idx) {
         shop_.stock.erase(shop_.stock.begin() + at);
         if (idx < shop_.prices.size()) shop_.prices.erase(shop_.prices.begin() + at);
         if (idx < shop_.food.size()) shop_.food.erase(shop_.food.begin() + at);
+        if (idx < shop_.recipe.size()) shop_.recipe.erase(shop_.recipe.begin() + at);
         shop_.merchant_slot.erase(shop_.merchant_slot.begin() + at);
     }
 }
@@ -481,25 +486,71 @@ void Engine::open_spell_shop(bool priest, const std::string& title) {
 }
 
 void Engine::buy_spell(size_t idx) {
-    if (idx >= spell_shop_.offers.size()) return;
-    auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
-    const auto& sp = spell_shop_.offers[idx];
-    const bool knows = spell_shop_.priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
-                                          : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0);
-    if (knows) {
-        log(pc.name + " already knows " + sp.name + ".");
+    if (!spell_shop_.exe) { // the engine's own spell list (no EXE range)
+        if (idx >= spell_shop_.offers.size()) return;
+        auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
+        const auto& sp = spell_shop_.offers[idx];
+        const bool knows = spell_shop_.priest ? (pc.priest_spells[static_cast<size_t>(sp.id)] != 0)
+                                              : (pc.mage_spells[static_cast<size_t>(sp.id)] != 0);
+        if (knows) {
+            log(pc.name + " already knows " + sp.name + ".");
+            return;
+        }
+        const uint32_t price = static_cast<uint32_t>(spell_shop_.prices[idx]);
+        if (party_gold_ < price) {
+            log("Need " + std::to_string(price) + " gold to learn " + sp.name + ".");
+            return;
+        }
+        party_gold_ -= price;
+        if (spell_shop_.priest) pc.priest_spells[static_cast<size_t>(sp.id)] = 1;
+        else pc.mage_spells[static_cast<size_t>(sp.id)] = 1;
+        if (sfx_enabled_) assets_.play_sound(spell_shop_.priest ? kSfxPriest : kSfxMage);
+        log(pc.name + " learned " + sp.name + " (-" + std::to_string(price) + "g)!");
         return;
     }
-    const uint32_t price = static_cast<uint32_t>(spell_shop_.prices[idx]);
-    if (party_gold_ < price) {
-        log("Need " + std::to_string(price) + " gold to learn " + sp.name + ".");
-        return;
+    buy_spell_task(idx);
+}
+
+// FUN_1020_06d9 cases 8 (mage, PC + 0x6bc) and 9 (priest, PC + 0x67e). No
+// skill check: the selected PC learns the spell if it doesn't know it and the
+// party can pay. A member of Anama (party byte 0xac == 3) buying a mage spell
+// is asked to leave the order first (dialogs 0xbe9, 0xbea): byte 0xac becomes
+// 1, special item 39 is taken, and every PC loses 6 maximum spell points, 2
+// Priest Spells skill, and each priest spell 30..61 with chance 2 in 3.
+ExeTask Engine::buy_spell_task(size_t idx) {
+    if (idx >= spell_shop_.offers.size()) co_return;
+    const bool priest = spell_shop_.priest;
+    const SpellDef sp = spell_shop_.offers[idx];
+    const int price = spell_shop_.prices[idx];
+    const int who = std::clamp(selected_pc_, 0, 5);
+    if (!priest && pbyte(0xac) == 3) {
+        if (!co_await ask(0xbe9)) co_return;
+        co_await dlg(0xbea);
+        set_pbyte(0xac, 1);
+        set_pword(0x5a, 0);
+        for (auto& pc : party_pcs_) {
+            pc.max_sp = static_cast<int16_t>(std::max(0, pc.max_sp - 6));
+            pc.cur_sp = std::min(pc.cur_sp, pc.max_sp);
+            pc.skills[10] = static_cast<int16_t>(std::max(0, pc.skills[10] - 2));
+            for (int s = 30; s < 62; ++s) {
+                if (get_ran(1, 0, 2) < 2) pc.priest_spells[static_cast<size_t>(s)] = 0;
+            }
+        }
     }
-    party_gold_ -= price;
-    if (spell_shop_.priest) pc.priest_spells[static_cast<size_t>(sp.id)] = 1;
-    else pc.mage_spells[static_cast<size_t>(sp.id)] = 1;
-    if (sfx_enabled_) assets_.play_sound(spell_shop_.priest ? kSfxPriest : kSfxMage);
-    log(pc.name + " learned " + sp.name + " (-" + std::to_string(price) + "g)!");
+    auto& pc = party_pcs_[static_cast<size_t>(who)];
+    auto& known = priest ? pc.priest_spells : pc.mage_spells;
+    if (sp.id < 0 || sp.id >= 62) co_return;
+    if (known[static_cast<size_t>(sp.id)] == 1) {
+        log("You already have this spell.");
+        co_return;
+    }
+    if (!pay_gold(price)) {
+        log("Not enough gold.");
+        co_return;
+    }
+    if (sfx_enabled_) assets_.play_sound(0x3e);
+    log("You buy a spell.");
+    known[static_cast<size_t>(sp.id)] = 1;
 }
 
 } // namespace e3

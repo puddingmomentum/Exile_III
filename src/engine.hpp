@@ -93,6 +93,7 @@ struct ShopState {
     std::vector<PcItem> stock; // real items from Data38 (buy) or pointer indices (sell)
     std::vector<uint32_t> prices; // EXE shops: price of each stock entry (else the item's value)
     std::vector<int> food;        // EXE food shops: food each entry adds (0 = an item)
+    std::vector<int> recipe;      // EXE alchemy shops: recipe each entry teaches (-1 = none)
     std::vector<int> merchant_slot; // types 5..9: party record offset of the entry's item (-1 otherwise)
     std::vector<SDL_Rect> hit_rects;
     int scroll = 0;
@@ -156,18 +157,10 @@ struct TargetState {
     SpellDef pending_spell;
 };
 
-struct AlchemyRecipe {
-    std::string name;
-    int min_skill = 1;
-    int gold_cost = 15;
-    int power = 1; // 0=cure, 1=heal, 2=poison_weap, 3=speed, 4=med_cure, 5=med_heal, 6=strength, 7=graymold
-    uint8_t graphic_num = 30;
-};
-
+// The "Known Alchemy" dialog (FUN_10b0_8d45): all 17 recipes, one row each.
 struct AlchemyState {
     bool active = false;
-    std::vector<AlchemyRecipe> recipes;
-    std::vector<SDL_Rect> hit_rects;
+    std::vector<SDL_Rect> hit_rects; // row i = recipe i
 };
 
 struct SaveMenuState {
@@ -182,6 +175,7 @@ struct SpellShopState {
     std::string title;
     std::vector<SpellDef> offers;
     std::vector<int> prices;
+    bool exe = false;             // stocked by FUN_1020_0ebe (types 10, 11)
     std::vector<SDL_Rect> hit_rects;
     int scroll = 0;
 };
@@ -365,6 +359,20 @@ public:
     uint32_t test_shop_price(size_t i) const { return shop_buy_price(i); }
     void test_buy(size_t i) { buy_shop_item(i); }
     uint32_t test_food() const { return party_food_; }
+    size_t test_spell_shop_size() const { return spell_shop_.active ? spell_shop_.offers.size() : 0; }
+    std::string test_spell_shop_name(size_t i) const { return i < spell_shop_.offers.size() ? spell_shop_.offers[i].name : std::string(); }
+    int test_spell_shop_id(size_t i) const { return i < spell_shop_.offers.size() ? spell_shop_.offers[i].id : -1; }
+    int test_spell_shop_price(size_t i) const { return i < spell_shop_.prices.size() ? spell_shop_.prices[i] : -1; }
+    void test_buy_spell(size_t i) { buy_spell(i); }
+    void test_select_pc(int i) { selected_pc_ = i; }
+    bool test_alchemy_known(int r) const { return alchemy_known(r); }
+    const GameTables& test_tables() const { return tables_; }
+    bool test_alchemy_open() const { return alchemy_.active; }
+    bool test_alchemy_can_brew(int r) const { return alchemy_can_brew(r); }
+    void test_open_alchemy() { open_alchemy(); }
+    void test_brew(int r) { brew_recipe(r); }
+    void test_set_skill(int pc, int skill, int v) { party_pcs_[static_cast<size_t>(pc)].skills[static_cast<size_t>(skill)] = static_cast<int16_t>(v); }
+    PcRecord& test_pc_mut(int i) { return party_pcs_[static_cast<size_t>(i)]; }
     // Talks to each creature in turn and opens its first shop node (types 5, 7, 11, 12, 17);
     // calls f(creature index, node type) with the shop open.
     template <typename F> void test_each_town_shop(F f) {
@@ -373,11 +381,13 @@ public:
             start_talk(active_creatures_[c]);
             const auto topics = talk_.all_topics;
             for (const auto& tp : topics) {
-                if (tp.node_type != 5 && tp.node_type != 7 && tp.node_type != 11 && tp.node_type != 12 && tp.node_type != 17) continue;
+                if (tp.node_type != 5 && tp.node_type != 7 && tp.node_type != 11 && tp.node_type != 12 &&
+                    (tp.node_type < 14 || tp.node_type > 17)) continue;
                 talk_.creature_idx = static_cast<int>(c);
                 activate_talk_topic(tp);
                 f(c, tp.node_type);
                 shop_.active = false;
+                spell_shop_.active = false;
             }
             talk_.active = false;
         }
@@ -578,7 +588,9 @@ private:
     int get_ran(int times, int lo, int hi);                     // FUN_1048_004f
     ItemRecord master_item_record(int id) const;                // FUN_1068_0045 + FUN_1068_0886
     ItemRecord random_item(int level);
-    void generate_job_offers();                                 // FUN_1008_3c91                          // FUN_1070_4025 and the Code14 pickers
+    void generate_job_offers();                                 // FUN_1008_3c91
+    ExeTask buy_spell_task(size_t idx);                         // FUN_1020_06d9 cases 8, 9
+    bool alchemy_known(int recipe) const { return recipe >= 0 && recipe < 17 && pbyte(0x831e + recipe) == 1; }                          // FUN_1070_4025 and the Code14 pickers
     void restock_merchants();                                   // FUN_1070_41a4
     void check_merchant_restock();                              // FUN_1010_5889: every 4000 turns of party age
     void check_new_day(int old_day);                            // FUN_1010_5889: probation and job deadlines
@@ -610,7 +622,8 @@ private:
     void execute_targeted_spell(const SpellDef& sp, int tx, int ty);
     void check_party_wipe();
     void open_alchemy();
-    void brew_recipe(size_t idx);
+    bool alchemy_can_brew(int recipe) const;                    // FUN_10b0_8d45: known and skill high enough
+    void brew_recipe(int recipe);                               // FUN_10b0_88f4
     void open_item_info(size_t item_idx);
     void give_item_to_pc(size_t item_idx, int dest_pc);
     void identify_item(size_t item_idx, int cost_gold);
