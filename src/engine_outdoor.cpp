@@ -1341,7 +1341,7 @@ ExeTask Engine::outdoor_special_45_79(int sector, int sid) {
             block();
             if (count_pcs_with_trait(6) == 0) {
                 text(0x41);
-                damage_party(20, "A trap!");
+                damage_party(20, 0, "A trap!"); // 10a8:212c
             } else {
                 text(0x42);
             }

@@ -96,6 +96,7 @@ struct GameTables {
     std::array<int16_t, 50> treasure_val_base{};   // Data48 + 0x1b9e: FUN_1070_3afb [5][10] value base
     std::array<int16_t, 21> stat_bonus{};          // Data48 + 0x24c8: FUN_10b0_87af stat bonus table (0..20)
     std::array<std::pair<uint8_t, uint8_t>, 5> slime_craters{}; // Data48 + 0x089c: town 23 blast targets
+    std::array<int16_t, 21> skill_chance{};        // Data32 + 0: chance by skill 0..20 (Defence, Luck rolls in FUN_10b0_9676/9e2d)
     std::array<uint8_t, 81> blast_pattern{};       // Data32 + 0x0736: 9x9 explosion pattern for FUN_1018_99f2
     uint16_t item_loc_word = 0;                  // + 0x194e: bytes 21..22 of a converted master item (FUN_1068_0886)
     std::array<uint16_t, 256> terrain_pic{};     // Data33 (seg 33) + 0x00a0

@@ -385,6 +385,7 @@ public:
         }
     }
     void test_dumbfound(int pc, int amount) { dumbfound_pc(pc, amount); }
+    bool test_damage_pc(int pc, int amount, int type) { return damage_pc(pc, amount, type); }
     size_t test_restore_creatures(int tid) const {
         std::vector<TownCreature> tmp;
         bool hostile = false;
@@ -565,7 +566,7 @@ private:
     // Ported per-map special handlers from EXILE3.EXE (engine_specials.cpp).
     bool run_exe_dialog(uint16_t dialog_id, std::function<void(int)> on_button = nullptr);
     std::string special_text(int list, int idx) const;
-    void damage_party(int amount, const std::string& cause);
+    void damage_party(int amount, int type, const std::string& cause); // FUN_10b0_958e
     bool run_ported_town_special(int tid, int sid);
     bool town_special_krizsan(int sid);
     bool town_special_fort_emergence(int sid);
@@ -608,7 +609,8 @@ private:
     void party_learn_spell(int code);                           // FUN_10b0_366a
     int party_mage_lore() const;                                // FUN_10b0_302f
     void party_set_status(int status);                          // FUN_10b0_95db
-    void damage_pc(int pc, int amount);                         // FUN_10b0_9676
+    bool damage_pc(int pc, int amount, int type);               // FUN_10b0_9676
+    void kill_pc(int pc, int how);                              // FUN_10b0_9e2d
     void set_town_tile(int x, int y, uint8_t t);                // FUN_1080_1b76
     void swap_town_tile(int x, int y, uint8_t a, uint8_t b);    // FUN_1080_1b1f
     void move_party_in_town(int x, int y);                      // FUN_10c0_46a4

@@ -77,7 +77,7 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
 *Bring the core RPG math to 1:1 EXE fidelity.*
 
 1. **Item special abilities (`ability` byte 10):** Audit and port all active/passive item abilities (usable wands/scrolls/potions, weapon procs, armor resistances).
-2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, breath/caster AI, morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), typed PC damage (`FUN_10b0_9676`).
+2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, breath/caster AI, morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), and routing monster attacks and hazards through the ported typed PC damage (`FUN_10b0_9676`, `Engine::damage_pc`).
 3. **Spell targeting & shapes:** Add per-PC targeting for single-target buffs/heals, exact wall/ring AoE patterns, and remaining spell edge cases.
 4. **Optional polish:** EXE debug keys (`FUN_1010_4890`) behind a flag.
 - **Exit Gate:** Regression test suite covering combat math, item abilities, status resistances, and cross-loading saves between original `EXILE3.EXE` and the C++ port.

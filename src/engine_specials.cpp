@@ -68,14 +68,12 @@ bool Engine::run_exe_dialog(uint16_t dialog_id, std::function<void(int)> on_butt
     return true;
 }
 
-// FUN_10b0_958e: damages every living PC.
-void Engine::damage_party(int amount, const std::string& cause) {
-    for (auto& pc : party_pcs_) {
-        if (pc.main_status != 1 || pc.cur_health <= 0) continue;
-        pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - amount));
+// FUN_10b0_958e(amount, type): FUN_10b0_9676 on every living PC.
+void Engine::damage_party(int amount, int type, const std::string& cause) {
+    if (!cause.empty()) log(cause);
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status == 1) damage_pc(i, amount, type);
     }
-    if (sfx_enabled_) assets_.play_sound(kSfxFire);
-    log(cause + " (-" + std::to_string(amount) + " HP to each PC)");
     check_party_wipe();
 }
 
@@ -283,7 +281,7 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
         log(pc.name + " sets off the trap!");
         switch (t) {
         case 1: // blade: (level / 14 + 2) d10 to the PC
-            for (int i = 0; i < strength; ++i) damage_pc(who, roll(lvl / 14 + 2, 10));
+            for (int i = 0; i < strength; ++i) damage_pc(who, roll(lvl / 14 + 2, 10), 0); // 10e0:05ab
             break;
         case 2: // poison needle
             pc.status[2] = static_cast<int16_t>(pc.status[2] + lvl / 14 + 3 + (big ? 3 : 0));
@@ -296,7 +294,7 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
             log("Poison gas fills the room!");
             break;
         case 4: // explosion: (level / 13 + 3) d8 to everyone
-            for (int i = 0; i < strength; ++i) damage_party(roll(lvl / 13 + 3, 8), "The trap explodes!");
+            for (int i = 0; i < strength; ++i) damage_party(roll(lvl / 13 + 3, 8), 1, "The trap explodes!"); // 10e0:066f
             break;
         case 7: // drains experience
             pc.experience = static_cast<int16_t>(std::max(0, pc.experience - (big ? 80 : 40)));
@@ -307,7 +305,7 @@ void Engine::exe_trap(int flag_off, uint16_t dialog, int type) {
             trigger_town_hostility("An alarm sounds!");
             break;
         case 9: // big explosion: 15d8 to everyone
-            damage_party(roll(15, 8), "A huge explosion!");
+            damage_party(roll(15, 8), 1, "A huge explosion!"); // 10e0:074f
             break;
         case 10: // dumbfounding cloud: FUN_10b0_16e6(pc, 2) on every PC
             log("A cloud of dumbfounding gas bursts out!");
@@ -380,14 +378,150 @@ void Engine::party_set_status(int status) {
     check_party_wipe();
 }
 
-void Engine::damage_pc(int idx, int amount) {
+// FUN_10b0_9676(pc, amount, type): damage to a PC. type % 100 is the kind
+// (30 and up: the same kind, without the "takes" message):
+//   0 weapon, 1 fire, 2 poison, 3 magic, 4 (none), 5 cold, 6 undead, 7 demon,
+//   10 unblockable.
+// Kinds 0, 6, 7: minus status 1 (clamped to -5..5); for each equipped armour
+// piece (variety 12..17) minus get_ran(1, 1, word at item bytes 2..3), minus
+// get_ran(1, 1, p) + p / 2 for protection p = byte 5 > 0 (plus |p| if p < 0),
+// and minus 1 if get_ran(1, 0, 100) < chance[Defence] - 20; for every equipped
+// item, minus get_ran(1, 1, byte 6) (plus get_ran(1, 1, -byte 6) if negative).
+// Every kind but 10: -3 with party byte 0xc7f, -1 with trait 1, -1 if
+// get_ran(1, 0, 100) < (chance[Luck] - 20) * 2. Then halvings: undead with
+// an equipped ability-0x30 item, demon with 0x32; magic with status 5 or an
+// equipped ability-2 item; fire and cold with status 5; fire with 0x10; cold
+// with 0x42; fire, poison, magic and cold with 0x7f; fire x 3/4 while party
+// word 0x4c > 0. Status 4 (invulnerable) makes it 0. chance[] is Data32 + 0.
+// A hit takes 1 off status 11, adds to the party's damage total (long at
+// 0x8316) and lowers health; damage beyond it leaves the PC at 0, and damage
+// to a PC already at 0 kills (FUN_10b0_9e2d: "killed", or "obliterated" over
+// 25). Returns true if any damage was done.
+// Not ported: the combat parry word (DS 0x4972 + 2 * pc, kinds 0 and 1) and
+// the accumulate-only mode (DS 0x3d59) used while a spell's area is drawn.
+bool Engine::damage_pc(int idx, int amount, int type) {
+    if (idx < 0 || idx >= 6) return false;
+    auto& pc = party_pcs_[static_cast<size_t>(idx)];
+    if (pc.main_status != 1) return false;
+    int t = type % 100;
+    bool message = true;
+    if (t >= 30) {
+        message = false;
+        t -= 30;
+    }
+    int dam = amount;
+    auto chance = [this](int skill) {
+        return tables_.skill_chance[static_cast<size_t>(std::clamp(skill, 0, 20))];
+    };
+    if (t == 0 || t == 6 || t == 7) {
+        dam -= std::clamp<int>(pc.status[1], -5, 5);
+        for (const auto& it : pc.items) {
+            if (it.variety == 0 || !it.equipped) continue;
+            if (it.variety >= 12 && it.variety <= 17) {
+                dam -= get_ran(1, 1, static_cast<int16_t>(it.raw[2] | (it.raw[3] << 8)));
+                const int prot = static_cast<int8_t>(it.raw[5]);
+                if (prot > 0) dam -= get_ran(1, 1, prot) + prot / 2;
+                if (prot < 0) dam -= prot;
+                if (get_ran(1, 0, 100) < chance(pc.skills[8]) - 20) --dam;
+            }
+            const int b6 = static_cast<int8_t>(it.raw[6]);
+            if (b6 > 0) dam -= get_ran(1, 1, b6);
+            if (b6 < 0) dam += get_ran(1, 1, -b6);
+        }
+    }
+    if (t != 10) {
+        if (pbyte(0xc7f) != 0) dam -= 3;
+        if (pc.traits[1] == 1) --dam;
+        if (get_ran(1, 0, 100) < (chance(pc.skills[18]) - 20) * 2) --dam;
+    }
+    if (t == 6 && has_equipped_ability(idx, 0x30)) dam /= 2;
+    if (t == 7 && has_equipped_ability(idx, 0x32)) dam /= 2;
+    if (pc.status[4] > 0) dam = 0;
+    if (t == 3 && (pc.status[5] > 0 || has_equipped_ability(idx, 2))) dam /= 2;
+    if ((t == 1 || t == 5) && pc.status[5] > 0) dam /= 2;
+    if (t == 1 && has_equipped_ability(idx, 0x10)) dam /= 2;
+    if (t == 1 && pword(0x4c) > 0) dam = dam * 3 / 4;
+    if (t == 5 && has_equipped_ability(idx, 0x42)) dam /= 2;
+    if ((t == 1 || t == 2 || t == 3 || t == 5) && has_equipped_ability(idx, 0x7f)) dam /= 2;
+
+    if (dam <= 0) {
+        if ((t == 0 || t == 6 || t == 7) && sfx_enabled_) assets_.play_sound(2);
+        log("  No damage.");
+        return false;
+    }
+    if (pc.status[11] > 0) --pc.status[11];
+    if (message) log("  " + pc.name + " takes " + std::to_string(dam) + ". ");
+    if (sfx_enabled_) assets_.play_sound(kSfxHit);
+    uint32_t total = static_cast<uint32_t>(party_rec_[0x8316]) | (static_cast<uint32_t>(party_rec_[0x8317]) << 8) |
+                     (static_cast<uint32_t>(party_rec_[0x8318]) << 16) | (static_cast<uint32_t>(party_rec_[0x8319]) << 24);
+    total += static_cast<uint32_t>(dam);
+    for (int b = 0; b < 4; ++b) party_rec_[static_cast<size_t>(0x8316 + b)] = static_cast<uint8_t>(total >> (8 * b));
+    if (pc.cur_health >= dam) {
+        pc.cur_health = static_cast<int16_t>(pc.cur_health - dam);
+    } else if (pc.cur_health > 0) {
+        pc.cur_health = 0;
+    } else {
+        log("  " + pc.name + (dam > 25 ? " is obliterated.  " : " is killed."));
+        kill_pc(idx, dam > 25 ? 3 : 2);
+    }
+    if (pc.cur_health == 0 && pc.main_status == 1 && sfx_enabled_) assets_.play_sound(3);
+    check_party_wipe();
+    return true;
+}
+
+// FUN_10b0_9e2d(pc, how): how 2 killed, 3 dust, 4 stone (+10: no luck save).
+// Unless how >= 10 or 0, a PC with Luck rolls get_ran(1, 0, 100) <
+// chance[Luck] to survive at 0 health ("But you luck out!"). Otherwise an
+// equipped ability-9 item (not for stone) is used up instead ("Life saved!",
+// +200 health). Otherwise the PC's equipment is unequipped, in town and combat
+// everything the PC carries drops where it stands, and main_status = how.
+void Engine::kill_pc(int idx, int how) {
     if (idx < 0 || idx >= 6) return;
     auto& pc = party_pcs_[static_cast<size_t>(idx)];
-    if (pc.main_status != 1) return;
-    pc.cur_health = static_cast<int16_t>(std::max(0, pc.cur_health - amount));
-    if (sfx_enabled_) assets_.play_sound(kSfxHit);
-    log(pc.name + " takes " + std::to_string(amount) + " damage.");
-    check_party_wipe();
+    const bool no_luck = how > 9;
+    if (no_luck) how -= 10;
+    int saver = -1;
+    if (how != 4) {
+        for (size_t i = 0; i < pc.items.size(); ++i) {
+            if (pc.items[i].variety != 0 && pc.items[i].equipped && pc.items[i].ability == 9) {
+                saver = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    if (!no_luck && how != 0 && pc.skills[18] > 0 &&
+        get_ran(1, 0, 100) < tables_.skill_chance[static_cast<size_t>(std::clamp<int>(pc.skills[18], 0, 20))]) {
+        log("  But you luck out!");
+        pc.cur_health = 0;
+    } else if (saver < 0 || how == 0) {
+        for (auto& it : pc.items) it.equipped = false;
+        if (mode_ == GameMode::Town) {
+            const bool placed = combat_mode_ && combat_pcs_[static_cast<size_t>(idx)].placed;
+            const int x = placed ? combat_pcs_[static_cast<size_t>(idx)].x : town_x_;
+            const int y = placed ? combat_pcs_[static_cast<size_t>(idx)].y : town_y_;
+            if (how == 2 || how == 3) add_field(x, y, 3, 0, -1, 0);
+            for (auto& it : pc.items) {
+                if (town_items_.size() >= 115) break;
+                it.x = static_cast<uint8_t>(x);
+                it.y = static_cast<uint8_t>(y);
+                it.contained = false;
+                town_items_.push_back(it);
+            }
+            pc.items.clear();
+        }
+        if ((how == 2 || how == 3) && sfx_enabled_) assets_.play_sound(0x15);
+        pc.main_status = static_cast<int16_t>(how);
+    } else {
+        log("  Life saved!");
+        pc.items.erase(pc.items.begin() + saver);
+        if (pc.cur_health <= pc.max_health && pc.main_status == 1)
+            pc.cur_health = static_cast<int16_t>(std::min<int>(pc.max_health, pc.cur_health + 200));
+    }
+    if (party_pcs_[static_cast<size_t>(selected_pc_)].main_status != 1) {
+        for (int i = 0; i < 6; ++i) {
+            if (party_pcs_[static_cast<size_t>(i)].main_status == 1) { selected_pc_ = i; break; }
+        }
+    }
 }
 
 void Engine::set_town_tile(int x, int y, uint8_t t) {
@@ -805,11 +939,11 @@ void Engine::area_blast(std::pair<int, int> loc, int amount) {
         const int py = in_c ? combat_pcs_[static_cast<size_t>(i)].y : town_y_;
         const uint8_t b = cell_code(px, py);
         if (b >= 0x32 && b < 0x50) {
-            damage_pc(i, get_ran(b - 0x32, 1, 6));
+            damage_pc(i, get_ran(b - 0x32, 1, 6), 1); // 1018:a118 fire
         } else if (b >= 0x5a && b < 0x78) {
-            damage_pc(i, get_ran(b - 0x5a, 1, 6));
+            damage_pc(i, get_ran(b - 0x5a, 1, 6), 5); // 1018:a147 cold
         } else if (b >= 0x82 && b < 0xa0) {
-            damage_pc(i, get_ran(b - 0x82, 1, 6));
+            damage_pc(i, get_ran(b - 0x82, 1, 6), 3); // 1018:a176 magic
         }
     }
     for (auto& c : active_creatures_) {
@@ -1585,7 +1719,7 @@ bool Engine::town_special_krizsan(int sid) {
             if (button != 2) return;
             show_popup(town_name(town_id_), special_text(list, 1));
             set_sdf(0, 2, specials::kDisabledFlag);
-            damage_party(25, "The rune explodes!");
+            damage_party(25, 1, "The rune explodes!"); // 1078:00a1
         });
         return true;
     case 3:
@@ -1855,7 +1989,7 @@ bool Engine::town_special_slime_pit_l2(int sid) {
             } else if (n < 10) {
                 if (rng_() % 2 == 0) {
                     town_text(0x3e);
-                    damage_party(20, "The water burns!");
+                    damage_party(20, 4, "The water burns!"); // 1078:1c95
                 } else {
                     town_text(0x3d);
                     party_restore_sp(20);
@@ -2162,7 +2296,7 @@ bool Engine::town_special_filth_factory_l2(int sid) {
         {
             int dmg = 0;
             for (int i = 0; i < 10; ++i) dmg += 1 + static_cast<int>(rng_() % 10);
-            for (int i = 0; i < 6; ++i) damage_pc(i, dmg);
+            for (int i = 0; i < 6; ++i) damage_pc(i, dmg, 0); // 1078:2e18
         }
         return true;
     default:
@@ -2485,7 +2619,7 @@ bool Engine::town_special_ghikra(int sid) {
         town_text(0x28);
         int dmg = 0;
         for (int i = 0; i < 20; ++i) dmg += 1 + static_cast<int>(rng_() % 10);
-        for (int i = 0; i < 6; ++i) damage_pc(i, dmg);
+        for (int i = 0; i < 6; ++i) damage_pc(i, dmg, 3); // 1088:078f
         return true;
     }
     case 14: // one PC goes on alone (FUN_10e0_0806)
@@ -2714,7 +2848,7 @@ bool Engine::town_special_barrier_cavern(int sid) {
             set_pword(0x8501, static_cast<int16_t>(current_day())); // plague 2's stop day
             set_pbyte(0x48b, 1);
             run_exe_dialog(0xfc0);
-            damage_party(0x32, "The barrier explodes!");
+            damage_party(0x32, 3, "The barrier explodes!"); // 10b8:2ec7
             run_exe_dialog(0xfc1);
             party_award_xp(0x19);
             add_job(0xb);

@@ -1145,6 +1145,68 @@ int main(int argc, char** argv) {
                 check(saved && hit && capped, "Dumbfounding (FUN_10b0_16e6): a high level saves; status 9 rises by the amount, at most 8");
             }
 
+            // FUN_10b0_9676 typed PC damage and FUN_10b0_9e2d deaths. Luck 0 and Defence 0
+            // make the chance rolls (Data32 + 0: 20, 30, ...) never succeed.
+            {
+                const auto& sc = eng.test_tables().skill_chance;
+                check(sc[0] == 20 && sc[1] == 30 && sc[8] == 69 && sc[20] == 99, "Data32 + 0 skill chance table loaded");
+                eng.test_enter_town(21, 10, 10);
+                eng.test_close_all_popups();
+                auto& p0 = eng.test_pc_mut(0);
+                const auto saved = p0;
+                p0.skills[18] = 0;
+                p0.skills[8] = 0;
+                p0.traits[1] = 0;
+                p0.status.fill(0);
+                p0.items.clear();
+                p0.max_health = 100;
+                p0.cur_health = 100;
+                eng.test_set_pbyte(0xc7f, 0);
+                eng.test_damage_pc(0, 7, 10);
+                const bool exact = p0.cur_health == 93;
+                p0.status[5] = 2;
+                eng.test_damage_pc(0, 9, 3);
+                const bool halved = p0.cur_health == 89; // magic, status 5: 9 / 2
+                p0.status[5] = 0;
+                p0.status[4] = 3;
+                const bool none = !eng.test_damage_pc(0, 50, 0) && p0.cur_health == 89;
+                p0.status[4] = 0;
+                e3::PcItem armour;
+                armour.variety = 13;
+                armour.equipped = true;
+                armour.raw[2] = 1; // get_ran(1, 1, 1) = 1
+                p0.items.push_back(armour);
+                eng.test_damage_pc(0, 10, 0);
+                const bool armoured = p0.cur_health == 80;
+                eng.test_damage_pc(0, 10, 30); // kind 0 too, without the message
+                const bool quiet = p0.cur_health == 71;
+                check(exact && halved && none && armoured && quiet,
+                      "Typed PC damage: unblockable exact, magic halved by status 5, invulnerable, armour on weapon hits");
+
+                p0.cur_health = 5;
+                eng.test_damage_pc(0, 20, 10);
+                const bool at_zero = p0.cur_health == 0 && p0.main_status == 1;
+                e3::PcItem amulet;
+                amulet.variety = 13;
+                amulet.equipped = true;
+                amulet.ability = 9;
+                p0.items.push_back(amulet);
+                eng.test_damage_pc(0, 5, 10);
+                const bool saved_life = p0.main_status == 1 && p0.cur_health == 100 && p0.items.size() == 1;
+                p0.cur_health = 0;
+                const size_t ground = eng.test_town_items_count();
+                eng.test_damage_pc(0, 5, 10);
+                const bool killed = p0.main_status == 2 && p0.items.empty() && eng.test_town_items_count() == ground + 1;
+                p0.main_status = 1;
+                p0.cur_health = 0;
+                eng.test_damage_pc(0, 26, 10);
+                const bool dust = p0.main_status == 3;
+                check(at_zero && saved_life && killed && dust,
+                      "Damage past health leaves 0; at 0 it kills (life-saving item first; dust over 25; items drop in town)");
+                p0 = saved;
+                eng.test_close_all_popups();
+            }
+
             // FUN_10b0_87af: the ability-99 Int bonus needs the item equipped (FUN_1070_0681).
             {
                 auto& p0 = eng.test_pc_mut(0);

@@ -310,6 +310,9 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         if (d32.size() >= 0x0736 + 81) {
             std::memcpy(tables.blast_pattern.data(), d32.data() + 0x0736, 81);
         }
+        if (d32.size() >= 42) {
+            for (size_t i = 0; i < 21; ++i) tables.skill_chance[i] = read_i16(d32.data() + i * 2);
+        }
     }
     tables.alchemy_names.clear();
     {

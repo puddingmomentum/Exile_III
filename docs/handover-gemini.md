@@ -263,9 +263,9 @@ with `SDL_VIDEODRIVER=dummy`. `Engine::save_screenshot` renders a frame.
 
 ## 4. What's still open
 
-* **Typed PC damage** (`FUN_10b0_9676`, about 1,900 bytes): damage types,
-  armour and resistances. `damage_pc` is untyped, so `area_blast` and many
-  specials hit PCs untyped.
+* **Typed PC damage** (`FUN_10b0_9676`) and deaths (`FUN_10b0_9e2d`) are now
+  ported as `Engine::damage_pc` / `kill_pc`, and the ported specials use them.
+  The engine's own monster attacks and terrain hazards still don't.
 * **Fresh town load** (`FUN_10d8_0107`): it also drops creatures whose start
   square is outside the town rectangle (`FUN_1080_02e9`, for both fresh and
   restored loads), and runs `FUN_1080_0fee` for wide creatures and the

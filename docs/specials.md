@@ -355,6 +355,49 @@ From the switch in `FUN_10c0_0000`. Towns above 119 aren't in `TOWN.DAT`'s
 4. Delete any bespoke stand-in for that town in `Engine::run_town_special`.
 5. Note anything approximated (unrecovered arguments) in a code comment.
 
+## PC damage (`FUN_10b0_9676`) and death (`FUN_10b0_9e2d`)
+
+`FUN_10b0_9676(pc, amount, type)` (`Engine::damage_pc`); `FUN_10b0_958e(amount,
+type)` runs it on every living PC (`Engine::damage_party`). `type % 100` is the
+kind; 30 and up is the same kind without the "takes" message.
+
+| Kind | Meaning | Extra handling |
+|---|---|---|
+| 0 | weapon | armour (below) |
+| 1 | fire | halved by status 5, an ability-`0x10` item, an ability-`0x7f` item; × 3/4 while party word `0x4c` > 0 |
+| 2 | poison | halved by an ability-`0x7f` item |
+| 3 | magic | halved by status 5 or an ability-2 item, and by an ability-`0x7f` item |
+| 4 | (e.g. Slime Pit water) | none |
+| 5 | cold | halved by status 5, an ability-`0x42` item, an ability-`0x7f` item |
+| 6 / 7 | undead / demon | armour; halved by an ability-`0x30` / `0x32` item |
+| 10 | unblockable | skips the reductions below |
+
+Items count only when equipped (`FUN_1070_0681`). `chance[s]` is the table at
+Data32 `+ 0` (20, 30, 40, 45, 50, 55, 60, 65, 69, 73, 77, 81, 84, 87, 90, 92,
+94, 96, 97, 98, 99).
+
+* Kinds 0, 6, 7: minus status 1 (clamped to −5..5). For each equipped armour
+  piece (variety 12..17): minus `get_ran(1, 1, word at bytes 2..3)`; with
+  protection p = byte 5, minus `get_ran(1, 1, p) + p / 2` if p > 0, or plus |p|
+  if p < 0; minus 1 if `get_ran(1, 0, 100) < chance[Defence] − 20`. For every
+  equipped item, minus `get_ran(1, 1, byte 6)` (plus `get_ran(1, 1, −byte 6)`
+  when negative).
+* Every kind but 10: −3 with party byte `0xc7f`, −1 with trait 1, −1 if
+  `get_ran(1, 0, 100) < (chance[Luck] − 20) × 2`.
+* Status 4 makes it 0. Nothing left: "No damage." (a miss sound for kinds 0, 6,
+  7).
+* A hit takes 1 off status 11, adds to the long at party `0x8316`, and lowers
+  health. Damage beyond the PC's health leaves it at 0; damage to a PC already
+  at 0 kills: "%s is killed." (`FUN_10b0_9e2d(pc, 2)`) or, over 25, "%s is
+  obliterated." (3).
+
+`FUN_10b0_9e2d(pc, how)` (`Engine::kill_pc`): 2 dead, 3 dust, 4 stone; +10
+means no luck save. A PC with Luck survives at 0 if `get_ran(1, 0, 100) <
+chance[Luck]` ("But you luck out!"). Otherwise an equipped ability-9 item (not
+against stone) is used up: "Life saved!", +200 health. Otherwise the PC's items
+are unequipped and, in town or combat, all of them drop where the PC stands
+(with a blood or ash field), and `main_status = how`.
+
 ## Traps (`FUN_10e0_03ae`)
 
 Type ≥ 20 is type − 20 at triple strength; type 0 picks 1..4 at random; 5 and 6
@@ -375,8 +418,12 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
 * `FUN_1018_99f2` (`Engine::area_blast`): cells are masked when the obscurity
   summed along the line from the centre is exactly 5 (`FUN_1080_0459` mode 0)
   and effects land only on cells of obscurity < 5, but the line walk is the
-  engine's own, and PCs take the damage untyped (`FUN_10b0_9676`'s damage types
-  and armour aren't ported).
+  engine's own.
+* `FUN_10b0_9676` (`Engine::damage_pc`) leaves out the combat parry word
+  (DS `0x4972 + 2 × pc`) and the accumulate-only mode (DS `0x3d59`) used while
+  a spell's area is drawn. The engine's own monster attacks, breath, spells and
+  terrain hazards (`engine_combat.cpp`, `apply_tile_hazard`) still lower health
+  directly and never kill; only the ported specials go through `damage_pc`.
 * Keep of Rentar-Ihrno 26: the ending screen (`FUN_1098_0e09`) is a log line.
 * `FUN_1090_03f3`'s spot search loops until a wandering location is more than
   4 squares from the party or outside the town rectangle; the EXE would hang if
