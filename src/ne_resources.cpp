@@ -298,6 +298,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x086c, tables.breath_kind);
     read_words(0x0872, tables.breath_missile);
     read_words(0x0878, tables.breath_dice);
+    read_words(0x1dd0, tables.monster_sleep_chance);
     read_words(0x0642, tables.monster_mage_cost);
     read_words(0x0678, tables.monster_mage_area);
     read_words(0x06ae, tables.monster_priest_cost);
@@ -336,6 +337,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         if (d32.size() >= 0x7da + 81) {
             std::memcpy(tables.gorgon_pattern.data(), d32.data() + 0x7da, 81);
             std::memcpy(tables.single_pattern.data(), d32.data() + 0x640, 81);
+            std::memcpy(tables.ring_pattern.data(), d32.data() + 0x788, 81);
             auto words = [&](size_t off, auto& arr) {
                 for (size_t i = 0; i < arr.size(); ++i) arr[i] = read_i16(d32.data() + off + i * 2);
             };

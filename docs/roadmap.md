@@ -77,7 +77,7 @@ This roadmap tracks the remaining work to reach full 1:1 behavioral parity with
 *Bring the core RPG math to 1:1 EXE fidelity.*
 
 1. **Item special abilities (`ability` byte 10):** Audit and port all active/passive item abilities (usable wands/scrolls/potions, weapon procs, armor resistances).
-2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations, caster AI (monster spells `FUN_1018_7a51` / `888e`, missiles, rays and breath `FUN_1018_6e1a` / `78ca` are ported; monster haste/slow timing and attacks on monsters are not), morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), and routing monster attacks and hazards through the ported typed PC damage (`FUN_10b0_9676`, `Engine::damage_pc`).
+2. **Combat & Monster AI formulas:** Match EXE hit/damage/armor calculations (PC melee `FUN_1018_0edd` and creature damage `FUN_10c0_4af4` are ported; PC missiles and kill experience are not), caster AI (the monster turn `FUN_1018_4929` / `FUN_1090_0b24` with statuses `FUN_1018_5d0b`, spells `FUN_1018_7a51` / `888e`, missiles, rays and breath `FUN_1018_6e1a` / `78ca` are ported; the step rules of `FUN_1090_2e2b` are not), morale/fleeing, and status resistance rolls (`FUN_10b0_183a` disease), and routing monster attacks and hazards through the ported typed PC damage (`FUN_10b0_9676`, `Engine::damage_pc`).
 3. **Spell targeting & shapes:** Add per-PC targeting for single-target buffs/heals, exact wall/ring AoE patterns, and remaining spell edge cases.
 4. **Optional polish:** EXE debug keys (`FUN_1010_4890`) behind a flag.
 - **Exit Gate:** Regression test suite covering combat math, item abilities, status resistances, and cross-loading saves between original `EXILE3.EXE` and the C++ port.

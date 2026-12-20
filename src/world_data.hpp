@@ -91,6 +91,14 @@ struct TownCreature {
     int sp = -1;
     int max_sp = -1;
     std::array<int16_t, 15> status{};
+    // Record + 0x1c / + 0x1e: morale and its maximum (level x 10, plus
+    // (level - 20) x 10 from level 20); -1 until set.
+    int morale = 0;
+    int max_morale = -1;
+    uint8_t act = 1;      // creature + 0: 1 waiting, 2 roused (active == false is the EXE's 0)
+    int target = 6;       // DS 0x6e2c: 0..5 a PC, 6 none, 100 + i creature i
+    uint8_t wander_x = 0; // DS 0x6cb2: where it wanders to (x 0: nowhere)
+    uint8_t wander_y = 0;
     int save_slot = -1; // index 0..59 in current_town_type if loaded from .SAV
     // Creature-start bytes 8 and 9 (record + 0x56/0x57 in a save). Group 200..204
     // starts hidden until a special calls FUN_1090_4053; otherwise, if group or
@@ -218,6 +226,7 @@ struct PcRecord {
     std::array<int16_t, 15> status{}; // @ 96..125 (1=bless, 2=poison, 3=haste/slow, 11=asleep)
     int16_t which_graphic = 0;
     int16_t race = 0; // 0=Human, 1=Nephilim, 2=Slithzerikai
+    int16_t weap_poisoned = 24; // @ 0x6fc: inventory slot whose blade is poisoned (status 0)
     std::array<uint8_t, 62> mage_spells{};
     std::array<uint8_t, 62> priest_spells{};
     std::array<uint8_t, 16> traits{}; // @ 0x70c..0x71b (15=Frail)

@@ -23,6 +23,8 @@ add_library(exile3_lib STATIC
     src/engine_outdoor.cpp
     src/engine_combat.cpp
     src/engine_monster_spells.cpp
+    src/engine_monster_ai.cpp
+    src/engine_pc_melee.cpp
     src/engine_render.cpp
 )
 

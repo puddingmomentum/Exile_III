@@ -419,10 +419,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   through `FUN_1018_9a2b` (`Engine::pattern_effect`): cells are masked when the
   obscurity summed along the line from the centre is exactly 5
   (`FUN_1080_0459` mode 0) and effects land only on cells of obscurity < 5,
-  but the line walk is the engine's own. Creature damage there and in
-  Shockwave is an approximation of `FUN_10c0_4af4` (resistance 1 halves, 2
-  stops; no experience); creature web, curse and sleep use the engine's own
-  fields.
+  but the line walk is the engine's own. Creature damage there, in
+  Shockwave and everywhere else goes through `FUN_10c0_4af4` (see PC melee);
+  creature web, curse and sleep go through the EXE's status routines (see
+  the monster turn).
 * `FUN_10b0_9676` (`Engine::damage_pc`) leaves out the combat parry word
   (DS `0x4972 + 2 × pc`) and the accumulate-only mode (DS `0x3d59`) used while
   a spell's area is drawn.
@@ -479,10 +479,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   It hits if chance[n × 2] ≥ roll, as `FUN_10b0_9676` type 1300 (kind 0, with
   the "takes" line), else "Misses %s.". chance[] is Data32 + 0; its words
   21..40 are all 99. Bless is the monster's status 1. Not ported: the combat
-  parry word, and attacks on monsters (targets ≥ 100). The engine's fields from these
-  attacks are drawn but have no effect on later turns. The engine's monsters
-  still only act on a target within 8 squares (Chebyshev) that they can see,
-  and its own fleeing rule stops all attacks.
+  parry word, and breath, spells and missiles at creatures (targets ≥ 100;
+  creatures do fight each other in melee). The engine's fields from these
+  attacks are drawn but have no effect on later turns. When and in what order
+  these happen is the monster turn below.
 * Monster melee is `FUN_1018_60ff` (`Engine::monster_melee`): a PC with
   status 8 can't be found (nothing happens; "Can't find target!" unless
   `get_ran(1, 0, 100) ≤ chance[level / 2]`). Otherwise each of the monster's
@@ -607,11 +607,153 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   | 25 Avatar | "  %s is an avatar!": full health, bless 8, haste 8, Martyr's Shield 8, poison / webs / disease / dumbfounding 0 |
   | 26 Divine Thud | 5×5, `get_ran(min(29, level × 3 / 4 + 5), 1, 6)` magic |
 
-  Not ported: monster haste and slow (status 3) don't change how often a
-  monster acts, and its Martyr's Shield doesn't hurt attackers; summoned
+  A hostile caster's summons keep time + 100 and leave when it reaches 101.
+  Not ported: a monster's Martyr's Shield doesn't hurt attackers; summoned
   creatures go on the nearest free square within 3 (not `FUN_1090_2612`'s
-  search) and keep the plain time (the EXE adds 100 for a hostile caster);
-  only PCs are targets.
+  search); only PCs are targets.
+* The monster turn (`engine_monster_ai.cpp`). Outside combat in town,
+  `FUN_1090_0b24` moves creatures first, then `FUN_1018_4929` lets them act; in
+  combat `FUN_1018_4929` does both. `FUN_1018_5d0b` ticks statuses last.
+
+  Waking (creature `+ 0`: 1 waiting, 2 roused). Outside combat a waiting
+  hostile creature within 8 of the party is roused when
+  `get_ran(1, 1, 100)` (+ 46 while the party is hidden) + 10 × obscurity
+  between them < 50 ("Monster saw you!"), or when a roused creature is within
+  5. In combat the same roll (+ 45) against the nearest PC, or a roused
+  creature within 5 (Chebyshev). A waiting hostile creature is also roused by
+  a creature of even attitude within 6 in sight, and a waiting friendly one
+  (attitude 2) by a hostile one (and made mobile).
+
+  Action points (record `+ 0x16`): a roused creature gets its speed (Data39
+  `0xaf0`), max(1, speed / 3) outside combat; 0 on even turns while slowed;
+  less webs / 2 (if that leaves 0, webs − 2); doubled while hasted; 0 while
+  asleep or paralysed. A summoned creature whose time % 100 is 1 "disappears.";
+  the time steps toward 0 each turn.
+
+  Targets (DS `0x6e2c`: 0..5 PC, 6 none, 100 + i creature). `FUN_1090_11d9`
+  drops a creature target on its own side or gone, and a dead PC; in combat a
+  hostile creature keeps a PC it can see. Otherwise it weighs a PC
+  (`FUN_1090_175d`: `get_ran(1, 0, 5)` until a living PC in sight, then
+  rerolled for one within 4) against the nearest creature of the other side in
+  sight (`FUN_1090_15f5`): with only one, that; in combat the PC unless both
+  are equally far (then the creature 3 times in 7); outside combat the
+  creature if nearer than the party. `FUN_1090_1a10` then prefers something
+  next to it: the target, a PC whose equipment awkwardness (`FUN_1090_41c3`,
+  item byte 4 of the first 16 equipped slots, eased by skill 8) is under 2, a
+  creature of even attitude (2 in 3 each), or a random PC next to it.
+  Outside combat a target of 0 (the party) becomes a random living PC within
+  8, and only hostile creatures keep PC targets.
+
+  Each action, while points last and the creature has had fewer than 2 idle
+  tries (DS `0x48d0`):
+  1. Keeping away: a caster within 4 of the nearest PC but not next to it, or a
+     thrower (ability 1..3, `0x14`) within 5 of its target but not next to it,
+     or a creature out of morale (≤ 0; not ability `0xd` or m_type 8) gains
+     morale (+ 1 below 0, + 1 above 50 health, + 1 on `get_ran(1, 1, 6) == 3`)
+     and, if mobile, steps away (`FUN_1090_2244`, 1 point).
+  2. With the target in sight both ways and not docile: breath (4 points),
+     mage (5), priest (4), ranged ability (2 for `0xb`, 7, `0x14`; 1 for `0xa`;
+     else 3), then melee next to the target (4). A creature next to a creature
+     target fights it (`FUN_1018_67f7`, 4): rolls as `FUN_1018_60ff` with the
+     target's bless, damage by m_type, poison on the first hit, abilities
+     `0x12` slow, `0x1b` webs, `0x1c` sleep, `0x1d` paralysis, `0x1f` acid,
+     `0x0f`/`0x11` cold.
+  3. In combat, if it hasn't acted: mobile, it leaves a bad field
+     (`FUN_1090_107f` / `2612`), else steps toward its target or the nearest PC
+     (`FUN_1090_2005`: the diagonal toward it, then straight, else one random
+     step and an idle try); a docile creature wanders (`FUN_1090_1d48`: toward
+     a wander square, a random one within 12 in sight, or one of the town's 4
+     wandering spots). 1 point either way. Outside combat 1 point and an idle
+     try.
+  4. In sight of its target: `FUN_1018_5a9c`: ability `0x16` / `0x17` leave
+     fire / cold in the ring round it (Data32 `0x788`), `0x18` antimagic
+     (3×3); ability `0x23`, species `0x88`, `0xa8`, `0x62` / `0xb1` may summon
+     aid (time 130).
+
+  Outside combat (`FUN_1090_0b24`), a roused creature (or any of even
+  attitude) that is docile or has no target, the town calm and it mobile,
+  steps toward the party (hostile, 1 in 2) or wanders; then a hostile one with
+  a target steps away below 0 morale (+ 1 morale when
+  `get_ran(1, 0, 10) < 6`), leaves a bad field, stays put if a caster with the
+  target in sight (obscurity sum < 4), or steps toward the target.
+
+  Statuses (`FUN_1018_5d0b`): acid `get_ran(acid, 1, 6)` kind 3 and − 1;
+  asleep at 1 "wakes up."; sleep and paralysis step toward 0; on even turns
+  bless, haste/slow and webs step toward 0, poison does `get_ran(poison, 1, 6)`
+  kind 2 and − 1, disease (`get_ran(1, 1, 5)`: poison 2, slow 2, curse 2 or
+  scare 10; 1 off on `get_ran(1, 1, 6) < 4`); every 4th turn SP + 2 and
+  dumbfounding toward 0. The status routines (`FUN_1090_36f7` .. `39f6`,
+  `Engine::monster_affect`) halve an amount for magic resistance 1 and stop it
+  at 2 (poison: poison resistance), ability `0x1a` turns it into + 3 health;
+  sleep and paralysis (`FUN_1090_3a64`, `Engine::monster_sleep`) are resisted
+  when `get_ran(1, 0, 100)` (× 2 / 200 for magic resistance) + mod − 25
+  (sleep) or − 15 (paralysis) beats Data48 `0x1dd0`[level / 2].
+
+  Not ported: stepping (`FUN_1090_2e2b`) is simplified to no impassable
+  terrain, PCs, creatures, force or fire walls, quickfire or blades; the EXE
+  weighs fields against level and health, breaks barriers and opens doors.
+  In combat a PC a hostile creature steps away from (and not hidden, status
+  8) gets one free melee attack (`FUN_1018_0edd`). The free attack a parrying
+  PC (DS `0x4972` > 99) gets when a creature steps next to it isn't ported
+  (there is no parry action), and the two PCs the EXE remembers for
+  targeting (DS `0x6ea4` / `0x6ea6`) aren't kept. The engine's own spells still set
+  poison, slow, sleep and fear; each turn these are handed to the EXE
+  statuses (fear lowers morale).
+* PC melee is `FUN_1018_0edd` (`Engine::pc_melee`). Nothing happens if the
+  PC is asleep or paralysed. Its weapons are the first two equipped items of
+  variety 1 or 2 in inventory order. With bless b (status 1) and the
+  creature's bless mb, each kept to −8..8:
+
+  | | to hit (lower is better) | damage |
+  |---|---|---|
+  | base | −5 b + 5 mb − 5 × Dex bonus + 5 × awkwardness (`FUN_1090_41c3`) | b − mb + Str bonus (`FUN_10b0_87af`) |
+  | creature asleep or paralysed | − 80 | + 10 |
+  | ability-`0x65` item (word w) | + (w + 1) × 5 | + w |
+  | ability `0x60` / `0x61` | + 1 / + 5 | + 2 / + 3 |
+  | webs of the PC whose turn it is | + (webs / 3) × 5 | |
+
+  A hidden PC (status 8) becomes visible. With no weapon: "%s punches.",
+  `get_ran(1, 0, 100)` + base − 20 against chance[skill 1] for
+  `get_ran(1, 1, 4)` + base. Weapon 1: "%s swings.", skill = item type (byte
+  8) + 2, type 0 counting as edged (3); roll `get_ran(1, 0, 100)` + base − 5
+  − 5 × item bonus (byte 5), + 25 with a second weapon unless ambidextrous
+  (trait 3), − 10 for a Slithzerikai with a pole weapon; damage
+  `get_ran(1, 1, item word)` + base + bonus + 2. It hits if chance[skill] ≥
+  roll: plus the slayer bonus (`FUN_1018_1915`: ability `0x21` 8..13 unless
+  undead, `0x22` / `0x32` 25..35 to undead, `0x23` 5..15 to demons, `0x33`
+  20..31 to m_type 9, `0x80` acid 3, `0x83` 50 to m_type 1, `0x86` 30 to
+  species `0xa6` / `0xa7`), and the damage again ("  You assassinate.") when
+  the PC's level ≥ the creature's − 1, skill 16 ≥ its level / 2 (not ability
+  `0xc`) and chance[max(0, skill 16 − level)] > `get_ran(1, 0, 100)`. Edged
+  weapons hit as type 100 (200 from item word 8), bashing 400, pole 300; other
+  types do no damage. A poisoned blade (status 0, slot at PC `+ 0x6fc`)
+  poisons by status 0 (+ 2 with an ability-`0x31` item) and status 0 drops;
+  ability `0x20` "  Blade drips venom." 1 in 2 (poison 2). A miss: "  %s
+  misses." (sound `0x13` for pole weapons). Weapon 2, while the creature
+  stands, rolls the same without the − 5, + 25 unless ambidextrous, for
+  damage + bonus − 1, with no assassination or poisoned blade (an edged second
+  weapon takes its type from weapon 1's word). Status 0 then drops by 1. A
+  creature with Martyr's Shield (status 10) that lost health "  Shares
+  damage!": that much to the PC (kind 3). It costs 4 action points
+  (`FUN_10b0_a346`).
+
+  Damage to a creature is `FUN_10c0_4af4` (`Engine::monster_take_damage`):
+  kind = type % 100 (less 10 from 10); resistance halves or stops magic (3),
+  fire (1), cold (5) and poison (2); ability `0x1a` turns fire, magic and cold
+  into health ("  Magic absorbed."); fire and cold are halved when
+  `get_ran(1, 0, 20)` ≤ level, magic when `get_ran(1, 0, 24)` ≤ level; ability
+  `0x24` takes a tenth; `get_ran(1, 0, armour × 5 / 4)` is taken off kind 0.
+  A hit takes amount + extra, rouses the creature, splits a living ability-`0xc`
+  creature ("  %s splits!"), kills it below 0 health ("  %s dies.") and
+  otherwise costs morale (1, + 1 over 5, + 1 over 10, + 2 over 20). A PC
+  hurting a creature of even attitude: "Damaged an innocent.", it and the
+  town turn hostile. No damage: "  %s undamaged." in combat.
+
+  Not ported: experience for a kill is still the engine's (level × 6, at least
+  5); the EXE's comes from `FUN_10c0_5051`. PC missiles are still the
+  engine's own. The engine's character creation stores Ambidextrous as trait
+  1, but the EXE reads trait 3 (and trait 1 is toughness in
+  `FUN_10b0_9676`).
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

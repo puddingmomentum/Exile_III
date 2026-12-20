@@ -1439,7 +1439,7 @@ int main(int argc, char** argv) {
                     if (eng.test_creature_count() == before + 1) {
                         const auto& b = eng.test_creature(before);
                         beast = std::find(tb.summon_beast.begin(), tb.summon_beast.end(), b.species) != tb.summon_beast.end() &&
-                                b.attitude == 1 && b.summoned >= 3 && b.summoned <= 12;
+                                b.attitude == 1 && b.summoned >= 103 && b.summoned <= 112; // time + 100 for a hostile caster
                     }
                     // Priest: species 21, level 3, priest 2.
                     const size_t pr = eng.test_monster_cast(21, 0, true, 0);
@@ -1472,7 +1472,7 @@ int main(int argc, char** argv) {
                     mc.status[1] = 3;
                     const uint32_t age0 = eng.test_age();
                     eng.test_set_age(400);
-                    eng.test_tick_monster_spell_state();
+                    eng.test_tick_monster_statuses();
                     const bool ticked = mc.sp == 2 && mc.status[1] == 2;
                     eng.test_set_age(age0);
                     // FUN_1018_9a2b codes 4 / 5 on the party's square.
@@ -1509,6 +1509,194 @@ int main(int argc, char** argv) {
                           "Monster priest spells: Light Heal, Bless (3 after the first), Curse, Disease, Avatar, Wrack, Smite");
                     check(ticked && pattern_ok,
                           "Monster SP regain 2 every 4th turn; FUN_1018_9a2b codes 4 (2d6 kind 3) and 5 (1d6+1 fire) hit the party's square");
+                }
+                // FUN_1018_4929 / FUN_1090_0b24 / FUN_1018_5d0b: the monsters' turn, in town.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.max_health = pi.cur_health = 30000;
+                    }
+                    const size_t n0 = eng.test_creature_count();
+                    const auto [px, py] = eng.test_party_pos();
+                    const auto& tb = eng.test_tables();
+                    const bool tables_ok = tb.ring_pattern[3 * 9 + 3] == 1 && tb.ring_pattern[4 * 9 + 4] == 0 &&
+                                           tb.monster_sleep_chance[0] == 90 && tb.monster_sleep_chance[7] == 60;
+                    // Morale: level x 10, + (level - 20) x 10 from 20 (species 29: level 25).
+                    const size_t far = eng.test_add_creature(29, 0, 0, 1, 1);
+                    const bool morale_ok = eng.test_creature(far).max_morale == 300 && eng.test_creature(far).morale == 300;
+                    // FUN_1090_37dd / 36f7 with resistances: species 29 resists magic, 57 poison.
+                    const size_t plain = eng.test_add_creature(16, 0, 1, 1, 1);
+                    const size_t venomless = eng.test_add_creature(57, 1, 0, 1, 1);
+                    eng.test_monster_affect(plain, 3, 3);
+                    eng.test_monster_affect(far, 3, 3);
+                    eng.test_monster_affect(venomless, 2, 4);
+                    eng.test_monster_affect(plain, 2, 4);
+                    const bool affect_ok = eng.test_creature(plain).status[3] == -3 && eng.test_creature(far).status[3] == 0 &&
+                                           eng.test_creature(venomless).status[2] == 0 && eng.test_creature(plain).status[2] == 4;
+                    // FUN_1018_5d0b on an even turn: poison does get_ran(4, 1, 6) kind 2 and drops by 1.
+                    const uint32_t age0 = eng.test_age();
+                    eng.test_set_age(402);
+                    const int hp0 = eng.test_creature(plain).hp;
+                    eng.test_tick_monster_statuses();
+                    const int pl = hp0 - eng.test_creature(plain).hp;
+                    const bool poison_tick = eng.test_creature(plain).status[2] == 3 && pl >= 4 && pl <= 24;
+                    eng.test_set_age(age0);
+                    eng.test_truncate_creatures(n0);
+                    // FUN_1090_2005: from 2 away, one step toward the party.
+                    bool toward_ok = false, found_spot = false;
+                    for (int dx = -2; dx <= 2 && !found_spot; dx += 2) {
+                        for (int dy = -2; dy <= 2 && !found_spot; dy += 2) {
+                            if (dx == 0 && dy == 0) continue;
+                            const size_t ci = eng.test_add_creature(16, px + dx, py + dy, 1, 2);
+                            if (eng.test_monster_can_enter(ci, px + dx, py + dy) &&
+                                eng.test_monster_can_enter(ci, px + dx / 2, py + dy / 2)) {
+                                found_spot = true;
+                                eng.test_monster_toward(ci, px, py);
+                                toward_ok = eng.test_creature(ci).x == px + dx / 2 && eng.test_creature(ci).y == py + dy / 2;
+                            }
+                            eng.test_truncate_creatures(n0);
+                        }
+                    }
+                    // Summon times step toward 0; a creature leaves at 1 or 101.
+                    const size_t s1 = eng.test_add_creature(16, 0, 2, 0, 1);
+                    const size_t s101 = eng.test_add_creature(16, 0, 3, 0, 1);
+                    const size_t s105 = eng.test_add_creature(16, 0, 4, 0, 1);
+                    eng.test_creature(s1).summoned = 1;
+                    eng.test_creature(s101).summoned = 101;
+                    eng.test_creature(s105).summoned = 105;
+                    eng.test_creature(s1).mobile = eng.test_creature(s101).mobile = eng.test_creature(s105).mobile = 0;
+                    eng.test_step_monsters();
+                    const bool summon_ok = !eng.test_creature(s1).active && !eng.test_creature(s101).active &&
+                                           eng.test_creature(s105).active && eng.test_creature(s105).summoned == 104;
+                    eng.test_truncate_creatures(n0);
+                    // A roused hostile creature next to the party attacks it within a few turns.
+                    bool hit = false;
+                    int placed_x = -1, placed_y = -1;
+                    for (int dx = -1; dx <= 1 && placed_x < 0; ++dx) {
+                        for (int dy = -1; dy <= 1 && placed_x < 0; ++dy) {
+                            if (dx == 0 && dy == 0) continue;
+                            const size_t ci = eng.test_add_creature(16, px + dx, py + dy, 1, 2);
+                            if (eng.test_monster_can_enter(ci, px + dx, py + dy)) { placed_x = px + dx; placed_y = py + dy; }
+                            eng.test_truncate_creatures(n0);
+                        }
+                    }
+                    if (placed_x >= 0) {
+                        const size_t ci = eng.test_add_creature(16, placed_x, placed_y, 1, 2);
+                        for (int k = 0; k < 12 && !hit; ++k) {
+                            int before = 0;
+                            for (int i = 0; i < 6; ++i) before += eng.test_pc(i).cur_health;
+                            eng.test_creature(ci).x = static_cast<uint8_t>(placed_x);
+                            eng.test_creature(ci).y = static_cast<uint8_t>(placed_y);
+                            eng.test_step_monsters();
+                            int after = 0;
+                            for (int i = 0; i < 6; ++i) after += eng.test_pc(i).cur_health;
+                            hit = after < before;
+                        }
+                    }
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(tables_ok && morale_ok && affect_ok && poison_tick,
+                          "Monster statuses: morale from level, FUN_1090_37dd/36f7 resistances, FUN_1018_5d0b poison tick; Data32 0x788 ring, Data48 0x1dd0");
+                    check(found_spot && toward_ok && summon_ok && placed_x >= 0 && hit,
+                          "Monster turn: FUN_1090_2005 steps toward, summon times count down (gone at 1 / 101), a roused neighbour attacks the party");
+                }
+                // FUN_1018_0edd PC melee and FUN_10c0_4af4 damage to a creature.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.max_health = pi.cur_health = 30000;
+                    }
+                    const size_t n0 = eng.test_creature_count();
+                    // Kind 2 (poison) has no armour or level halving: species 16 takes it all.
+                    const size_t a = eng.test_add_creature(16, 0, 0, 1, 2);
+                    auto& ca = eng.test_creature(a);
+                    ca.hp = 100;
+                    const int mor = ca.morale;
+                    eng.test_monster_take_damage(a, 7, 10, 0, 2);
+                    const bool exact = ca.hp == 90 && ca.morale == mor - 2;
+                    ca.hp = 5;
+                    eng.test_monster_take_damage(a, 7, 5, 0, 2);
+                    const bool alive_at_0 = ca.active && ca.hp == 0;
+                    eng.test_monster_take_damage(a, 7, 1, 0, 2);
+                    const bool dead_below_0 = !eng.test_creature(a).active;
+                    // Fire against species 73 (fire resistance 2) does nothing.
+                    const size_t f = eng.test_add_creature(73, 0, 1, 1, 2);
+                    const int fhp = eng.test_creature(f).hp;
+                    const bool fire_none = !eng.test_monster_take_damage(f, 7, 20, 0, 1) && eng.test_creature(f).hp == fhp;
+                    // Ability 0xc splits (species 77).
+                    const size_t sl = eng.test_add_creature(77, eng.test_party_pos().first + 3, eng.test_party_pos().second, 1, 2);
+                    eng.test_creature(sl).hp = 100;
+                    const size_t before_split = eng.test_creature_count();
+                    eng.test_monster_take_damage(sl, 7, 5, 0, 0); // armour 0: nothing soaked
+                    const bool split = eng.test_creature_count() == before_split + 1;
+                    // FUN_1018_1915: 0x22 gives 25..35 against undead (species 84), nothing to species 16.
+                    const size_t und = eng.test_add_creature(84, 0, 2, 1, 2);
+                    const size_t liv = eng.test_add_creature(16, 0, 3, 1, 2);
+                    bool slay_ok = true;
+                    for (int k = 0; k < 10; ++k) {
+                        const int b = eng.test_slay_bonus(0x22, und);
+                        slay_ok = slay_ok && b >= 25 && b <= 35 && eng.test_slay_bonus(0x22, liv) == 0;
+                    }
+                    eng.test_truncate_creatures(n0);
+                    // Punches always land on a sleeping creature (-80 to hit); species 181 has no
+                    // armour or resistances.
+                    const size_t tgt = eng.test_add_creature(181, 0, 0, 1, 2);
+                    p0.skills[1] = 20;
+                    int punched = 0;
+                    for (int k = 0; k < 10; ++k) {
+                        auto& ct = eng.test_creature(tgt);
+                        ct.hp = 1000;
+                        ct.status[11] = 5;
+                        eng.test_pc_melee(0, tgt);
+                        if (eng.test_creature(tgt).hp < 1000) ++punched;
+                    }
+                    // A poisoned blade: status 0 poisons the creature and drops (once there, once after).
+                    e3::PcItem blade;
+                    blade.variety = 1;
+                    blade.equipped = true;
+                    blade.slot_index = 0;
+                    blade.raw[0] = 1;
+                    blade.raw[2] = 6; // d6
+                    blade.raw[8] = 0; // edged: skill 3
+                    p0.items.push_back(blade);
+                    p0.skills[3] = 20;
+                    p0.weap_poisoned = 0;
+                    p0.status[0] = 4;
+                    {
+                        auto& ct = eng.test_creature(tgt);
+                        ct.hp = 1000;
+                        ct.status[11] = 5;
+                        ct.status[2] = 0;
+                    }
+                    eng.test_pc_melee(0, tgt);
+                    const bool venom = eng.test_creature(tgt).status[2] == 4 && p0.status[0] == 2;
+                    // Martyr's Shield on the creature hurts the PC by what it lost.
+                    {
+                        auto& ct = eng.test_creature(tgt);
+                        ct.hp = 1000;
+                        ct.status[11] = 5;
+                        ct.status[10] = 5;
+                    }
+                    const int pc_before = p0.cur_health;
+                    eng.test_pc_melee(0, tgt);
+                    const int creature_lost = 1000 - eng.test_creature(tgt).hp;
+                    const bool shared = creature_lost <= 0 || p0.cur_health < pc_before;
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(exact && alive_at_0 && dead_below_0 && fire_none && split && slay_ok,
+                          "FUN_10c0_4af4: poison damage in full, morale loss, dies only below 0, fire resistance 2, ability 0xc splits; FUN_1018_1915 slayers");
+                    check(punched == 10 && venom && shared,
+                          "FUN_1018_0edd: punches hit a sleeping creature, a poisoned blade poisons and wears off, Martyr's Shield shares damage");
                 }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");

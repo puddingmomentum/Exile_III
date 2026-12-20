@@ -16,40 +16,23 @@ int sq_dist(int x0, int y0, int x1, int y1) {
 }
 // FUN_1080_0076: the larger of the two axis distances.
 int cheb(int x0, int y0, int x1, int y1) { return std::max(std::abs(x0 - x1), std::abs(y0 - y1)); }
-// FUN_1048_00f1: one step toward 0.
-int16_t toward_zero(int16_t v) { return static_cast<int16_t>(v > 0 ? v - 1 : (v < 0 ? v + 1 : 0)); }
 bool odd(int attitude) { return attitude % 2 == 1; }
 } // namespace
 
 // FUN_1090_0000 (record + 6 / + 8): a caster's spell points are its level x 8,
-// x 16 from species 0xb1; it starts with all of them.
+// x 16 from species 0xb1; it starts with all of them. Morale (record + 0x1c)
+// starts at level x 10, + (level - 20) x 10 from level 20.
 void Engine::init_monster_sp(TownCreature& c) const {
+    if (c.max_morale < 0 && c.species < 200) {
+        const int level = tables_.monst_level[c.species];
+        c.max_morale = c.morale = level * 10 + (level >= 20 ? (level - 20) * 10 : 0);
+    }
     if (c.max_sp >= 0) return;
     int mp = 0;
     if (c.species < 200 && (tables_.monst_mu[c.species] != 0 || tables_.monst_cl[c.species] != 0)) {
         mp = (c.species >= 0xb1 ? 16 : 8) * tables_.monst_level[c.species];
     }
     c.max_sp = c.sp = mp;
-}
-
-// FUN_1018_5d0b, each turn for each creature: on even turns (party age)
-// bless, haste/slow and webs (status 1, 3, 6) step toward 0; every 4th turn
-// spell points + 2 while below the maximum, and dumbfounding (9) steps
-// toward 0.
-void Engine::tick_monster_spell_state() {
-    for (auto& c : active_creatures_) {
-        if (!c.active || c.species == 0) continue;
-        init_monster_sp(c);
-        if (party_age_ % 2 == 0) {
-            c.status[1] = toward_zero(c.status[1]);
-            c.status[3] = toward_zero(c.status[3]);
-            c.status[6] = toward_zero(c.status[6]);
-        }
-        if (party_age_ % 4 == 0) {
-            if (c.sp < c.max_sp) c.sp += 2;
-            c.status[9] = toward_zero(c.status[9]);
-        }
-    }
 }
 
 // FUN_1018_97f6(square, r): how much a square is worth hitting. Each active
@@ -107,28 +90,12 @@ std::pair<int, int> Engine::monster_area_target(const TownCreature& c, int& best
     return at;
 }
 
-// FUN_10c0_4af4 against a creature, approximated: fire (1), cold (5) and
-// magic (3) are halved by a resistance of 1 and stopped by 2 (Data39
-// 0x1388 / 0x1450 / 0x12c0); a creature brought to 0 dies with no experience.
+// FUN_10c0_4af4 against a creature with nobody to credit (who 7):
+// monster_take_damage.
 void Engine::monster_spell_damage(TownCreature& m, int dmg, int type) {
     if (!m.active || m.species == 0 || dmg <= 0) return;
-    if (m.species < 200) {
-        uint8_t res = 0;
-        if (type == 1) res = tables_.monst_fire_res[m.species];
-        else if (type == 5) res = tables_.monst_cold_res[m.species];
-        else if (type == 3) res = tables_.monst_magic_res[m.species];
-        if (res >= 2) dmg = 0;
-        else if (res == 1) dmg /= 2;
-    }
-    if (dmg <= 0) return;
-    m.hp -= dmg;
-    spawn_floating_text(m.x, m.y, "-" + std::to_string(dmg), {255, 110, 60, 255});
-    if (m.hp <= 0) {
-        m.active = false;
-        on_monster_killed(m);
-        add_field(m.x, m.y, 3, 0, -1, 0);
-        log("  " + monster_name(m.species) + " dies.");
-    }
+    const int idx = creature_index(&m);
+    if (idx >= 0) monster_take_damage(static_cast<size_t>(idx), 7, dmg, 0, type);
 }
 
 // FUN_1018_9a2b(pattern, centre, code, _, who): fills the 9x9 pattern's lit
@@ -139,18 +106,18 @@ void Engine::monster_spell_damage(TownCreature& m, int dmg, int type) {
 // exactly 5 obscurity (FUN_1080_0459 mode 0); the rest act where the square
 // itself is under 5 obscurity:
 //   fields: 1 web (FUN_1018_d2d2), 4 force wall (FUN_1038_0906), 5 fire wall
-//     (FUN_1038_0a0b), 7 stinking cloud (FUN_1018_d1e1), 12 sleep cloud
-//     (FUN_1018_d396); the others (2, 3, 6, 8..11) aren't used by monsters
-//     and place nothing here.
+//     (FUN_1038_0a0b), 6 antimagic (FUN_1038_0b06), 7 stinking cloud
+//     (FUN_1018_d1e1), 12 sleep cloud (FUN_1018_d396); 8 (FUN_1038_0cf8's
+//     ice) has no engine field, and 2, 3, 9..11 aren't used by monsters.
 //   a living PC on a cell (FUN_10b0_9676): 4 get_ran(2, 1, 6) kind 3,
 //     5 get_ran(1, 1, 6) + 1 kind 1, 8 get_ran(2, 1, 6) kind 5,
 //     9 get_ran(4, 1, 8) kind 0, 0x32..0x4f get_ran(c - 0x32, 1, 6) fire,
 //     0x5a..0x77 the same cold, 0x82..0x9f magic.
 //   an active creature within 5 of the centre, once, on its first lit cell:
-//     1 webs 3 (FUN_1090_38b9), 4 get_ran(3, 1, 6) kind 3, 5 get_ran(2, 1, 6)
+//     1 webs 3 (FUN_1090_38b9, monster_affect), 4 get_ran(3, 1, 6) kind 3, 5 get_ran(2, 1, 6)
 //     kind 1 unless its ability is 0x16, 7 cursed get_ran(1, 1, 2)
 //     (FUN_1090_384b), 8 get_ran(3, 1, 6) kind 5 unless ability 0x17,
-//     9 get_ran(6, 1, 8) kind 0, 12 asleep (FUN_1090_3a64(m, 0, 11, 3)),
+//     9 get_ran(6, 1, 8) kind 0, 12 sleep (FUN_1090_3a64(m, 0, 11, 3), monster_sleep),
 //     and the fire / cold / magic codes as for PCs (FUN_10c0_4af4).
 void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<int, int> loc, int code) {
     if (mode_ == GameMode::Town && code >= 0x32 && code <= 0x59) {
@@ -207,6 +174,7 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
             case 1: monster_field_hit(tx, ty, 2); break;
             case 4: add_field(tx, ty, 0, 1, 10, 3); break;
             case 5: add_field(tx, ty, 0, 0, 10, 2); break;
+            case 6: add_field(tx, ty, 0, 3, 12, 6); break;
             case 7: monster_field_hit(tx, ty, 1); break;
             case 12: monster_field_hit(tx, ty, 3); break;
             default: break;
@@ -244,13 +212,13 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
         if (b == 0) continue;
         const uint8_t ab = m.species < 200 ? tables_.monst_ability[m.species] : 0;
         switch (b) {
-        case 1: m.status[6] = static_cast<int16_t>(m.status[6] + 3); log("  " + monster_name(m.species) + " is webbed."); break;
+        case 1: monster_affect(m, 6, 3); break;
         case 4: monster_spell_damage(m, get_ran(3, 1, 6), 3); break;
         case 5: if (ab != 0x16) monster_spell_damage(m, get_ran(2, 1, 6), 1); break;
-        case 7: m.status[1] = static_cast<int16_t>(m.status[1] - get_ran(1, 1, 2)); log("  " + monster_name(m.species) + " cursed."); break;
+        case 7: monster_affect(m, 1, get_ran(1, 1, 2)); break;
         case 8: if (ab != 0x17) monster_spell_damage(m, get_ran(3, 1, 6), 5); break;
         case 9: monster_spell_damage(m, get_ran(6, 1, 8), 0); break;
-        case 12: m.asleep = std::max(m.asleep, 3); log("  " + monster_name(m.species) + " falls asleep."); break;
+        case 12: monster_sleep(m, 0, 11, 3); break;
         default:
             if (b >= 0x32 && b < 0x50) monster_spell_damage(m, get_ran(b - 0x32, 1, 6), 1);
             else if (b >= 0x5a && b < 0x78) monster_spell_damage(m, get_ran(b - 0x5a, 1, 6), 5);
@@ -263,8 +231,8 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
 // FUN_1090_3f2c(species, near, summoned, attitude): a creature of the
 // caster's attitude on a free square near the caster (the EXE's search,
 // FUN_1090_2612, isn't ported: the nearest free square within 3), "  %s
-// summoned." The EXE stores the time + 100 for a hostile caster; the engine
-// keeps the plain time so its countdown (1..99) sends it away.
+// summoned." A hostile caster's creatures keep time + 100; the time steps
+// toward 0 each turn and the creature leaves at 1 or 101 (FUN_1018_4929).
 bool Engine::monster_summon(size_t caster, uint8_t species, int turns) {
     if (caster >= active_creatures_.size() || species == 0 || species >= 200) return false;
     const int dim = town_dim();
@@ -286,8 +254,9 @@ bool Engine::monster_summon(size_t caster, uint8_t species, int turns) {
                 m.y = static_cast<uint8_t>(ny);
                 m.mobile = 1;
                 m.hp = m.max_hp = tables_.monster_max_hp(species);
-                m.summoned = static_cast<uint16_t>(std::clamp(turns, 1, 99));
+                m.summoned = static_cast<uint16_t>(turns + (odd(att) && turns < 100 ? 100 : 0));
                 m.active = true;
+                m.act = 2;
                 init_monster_sp(m);
                 active_creatures_.push_back(m);
                 spawn_burst(nx, ny, 14, 220);
@@ -510,7 +479,7 @@ void Engine::monster_spell_effect(size_t ci, int vi, bool priest, int spell, std
         case 17:                                                                             // Slow Group
             sound(25);
             each_pc_near([&](int i) { slow_pc(i, level / 4 + 2); });
-            each_foe([&](TownCreature& m) { m.slow += level / 4 + 2; log("  " + monster_name(m.species) + " slowed."); });
+            each_foe([&](TownCreature& m) { monster_affect(m, 3, level / 4 + 2); });
             break;
         case 18:                                                                             // Major Haste
             sound(25);
@@ -609,8 +578,8 @@ void Engine::monster_spell_effect(size_t ci, int vi, bool priest, int spell, std
             else disease_pc(i, b + 2);
         });
         each_foe([&](TownCreature& m) {
-            if (spell == 13) { m.status[1] = static_cast<int16_t>(m.status[1] - (a + 2)); log("  " + monster_name(m.species) + " cursed."); }
-            else { m.status[7] = static_cast<int16_t>(m.status[7] + b + 2); log("  " + monster_name(m.species) + " is diseased."); }
+            if (spell == 13) monster_affect(m, 1, a + 2);
+            else monster_affect(m, 7, b + 2);
         });
         break;
     }

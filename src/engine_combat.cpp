@@ -234,6 +234,7 @@ void Engine::summon_ally(uint8_t species, int count) {
                 ally.hp = ally.max_hp = std::max(12, species < 200 ? static_cast<int>(tables_.monst_health[species]) : 20);
                 ally.summoned = 25; // temporary summon (1..99 in creature_data_type + 0x4c)
                 ally.active = true;
+                ally.act = 2;
                 active_creatures_.push_back(ally);
                 spawn_burst(nx, ny, 14, 220);
                 spawn_floating_text(nx, ny, "ALLY!", {90, 240, 120, 255});
@@ -1218,6 +1219,7 @@ void Engine::cast_spell(const SpellDef& sp) {
                     if (sp.id == 55) {
                         m.status[3] = static_cast<int16_t>(std::min<int>(8, m.status[3] + 8));
                         m.status[0] = static_cast<int16_t>(std::min<int>(8, m.status[0] + 4));
+                        mark_poisoned_weapon(m);
                     }
                 }
             }
@@ -1227,6 +1229,7 @@ void Engine::cast_spell(const SpellDef& sp) {
         } else if (sp.id == 14) { // Envenom
             pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
             pc.status[0] = static_cast<int16_t>(std::min<int>(8, pc.status[0] + 4 + skill / 2));
+            mark_poisoned_weapon(pc);
             if (sfx_enabled_) assets_.play_sound(kSfxMage);
             if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
             log(pc.name + " coats their weapon in deadly venom!");
@@ -1721,7 +1724,7 @@ void Engine::check_party_wipe() {
 
 void Engine::attack_monster(TownCreature& m, bool ranged) {
     stealth_turns_ = 0;
-    if (m.attitude != 1) {
+    if (ranged && m.attitude != 1) {
         trigger_town_hostility("You assaulted a citizen!");
     }
     int attacker = selected_pc_;
@@ -1740,11 +1743,11 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
     }
 
     auto& pc = party_pcs_[static_cast<size_t>(attacker)];
-    const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
-    const int target = 8 + tables_.monster_arm(m.species) / 3;
-    const bool missed = (roll < target);
-
     if (ranged) {
+        // Missiles are still the engine's own.
+        const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
+        const int target = 8 + tables_.monster_arm(m.species) / 3;
+        const bool missed = (roll < target);
         if (sfx_enabled_) assets_.play_sound(kSfxBow);
         bool has_bow = false;
         for (const auto& it : pc.items) if (it.equipped && it.variety == 5) has_bow = true;
@@ -1757,24 +1760,22 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
         return;
     }
 
-    if (missed) {
-        if (sfx_enabled_) assets_.play_sound(kSfxMiss);
-        spawn_floating_text(m.x, m.y, "MISS", {200, 200, 210, 255});
-        log(pc.name + " misses " + monster_name(m.species) + ".");
-        return;
-    }
-
-    const int dmg = std::max(1, pc_weapon_damage(pc) + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
-    if (sfx_enabled_) assets_.play_sound(kSfxSword);
-    spawn_burst(m.x, m.y, 13, 140);
-    deal_damage_to_monster(pc, m, dmg, "hits");
-    if (pc.status[0] > 0 && m.active && m.species < 200 && tables_.monst_poison_res[m.species] < 2) {
-        m.poison += pc.status[0];
-        spawn_floating_text(m.x, m.y, "POISON!", {80, 230, 80, 255});
-    }
+    // Melee is the EXE's (FUN_1018_0edd).
+    const int mi = creature_index(&m);
+    if (mi >= 0) pc_melee(attacker, static_cast<size_t>(mi));
     if (encounter_.active && !has_live_hostiles()) {
         end_outdoor_encounter(true);
     }
+}
+
+// The slot of the first equipped weapon (variety 1 or 2) becomes the
+// poisoned blade (PC + 0x6fc), else none (24).
+void Engine::mark_poisoned_weapon(PcRecord& pc) {
+    pc.weap_poisoned = 24;
+    int best = 24;
+    for (const auto& it : pc.items)
+        if (it.equipped && (it.variety == 1 || it.variety == 2) && it.slot_index >= 0 && it.slot_index < best) best = it.slot_index;
+    pc.weap_poisoned = static_cast<int16_t>(best);
 }
 
 void Engine::fire_ranged_at_nearest() {
@@ -1785,198 +1786,6 @@ void Engine::fire_ranged_at_nearest() {
     }
     attack_monster(*best, true);
     consume_ap(3);
-}
-
-void Engine::step_monsters() {
-    if (mode_ != GameMode::Town) return;
-    const int dim = town_dim();
-    tick_monster_spell_state();
-
-    for (auto& c : active_creatures_) {
-        if (c.active && c.summoned > 0 && c.summoned < 100) {
-            if (--c.summoned == 0) {
-                c.active = false;
-                log(monster_name(c.species) + " vanishes in a puff of smoke.");
-            }
-        }
-    }
-
-    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
-        auto& c = active_creatures_[ci];
-        if (!c.active || c.species == 0 || c.attitude != 1) continue;
-        const bool doomed = std::any_of(vfx_.begin(), vfx_.end(), [&](const ActiveVfx& v) {
-            return !v.is_burst && v.target_idx == static_cast<int>(ci) && !v.is_miss && v.damage >= c.hp;
-        });
-        if (doomed) continue;
-
-        // Monster status ticks
-        if (c.poison > 0) {
-            const int pdmg = 2 + static_cast<int>(rng_() % 3);
-            c.hp -= pdmg;
-            --c.poison;
-            if (c.hp <= 0) {
-                c.active = false;
-                on_monster_killed(c);
-                add_field(c.x, c.y, 3, 0, -1, 0);
-                log(monster_name(c.species) + " dies of poison!");
-                continue;
-            }
-        }
-        if (c.asleep > 0) { --c.asleep; continue; }
-        if (c.slow > 0) {
-            --c.slow;
-            if (c.slow % 2 == 1) continue;
-        }
-        if (c.fear > 0) --c.fear;
-
-        // Choose target (nearest living PC in combat mode, or party coord otherwise)
-        int tx = town_x_, ty = town_y_, tgt_pc = -1;
-        if (combat_mode_) {
-            int best_d = 999;
-            for (int i = 0; i < 6; ++i) {
-                if (combat_pcs_[static_cast<size_t>(i)].placed &&
-                    party_pcs_[static_cast<size_t>(i)].main_status == 1) {
-                    const int d = std::max(std::abs(combat_pcs_[static_cast<size_t>(i)].x - static_cast<int>(c.x)),
-                                           std::abs(combat_pcs_[static_cast<size_t>(i)].y - static_cast<int>(c.y)));
-                    if (d < best_d) { best_d = d; tx = combat_pcs_[static_cast<size_t>(i)].x; ty = combat_pcs_[static_cast<size_t>(i)].y; tgt_pc = i; }
-                }
-            }
-            if (tgt_pc < 0) continue;
-        }
-        const int dx = tx - static_cast<int>(c.x);
-        const int dy = ty - static_cast<int>(c.y);
-        const int dist = std::max(std::abs(dx), std::abs(dy));
-        if (stealth_turns_ > 0 || dist > 8 || !can_see(c.x, c.y, tx, ty)) continue;
-
-        auto pick_victim = [&]() -> int {
-            if (tgt_pc >= 0) return tgt_pc;
-            std::vector<int> alive;
-            for (int i = 0; i < 6; ++i) {
-                if (party_pcs_[static_cast<size_t>(i)].main_status == 1) alive.push_back(i);
-            }
-            return alive.empty() ? -1 : alive[rng_() % alive.size()];
-        };
-
-        const bool fleeing = (c.fear > 0) || (c.max_hp > 0 && c.hp * 4 < c.max_hp && tables_.monster_lvl(c.species) < 12);
-        const uint8_t breath = tables_.monst_breath[c.species];
-        const uint8_t ability = tables_.monst_ability[c.species];
-        // FUN_1018_4929: breath, spells and ranged abilities need the target
-        // in sight both ways (FUN_1080_1187 / 12c9: obscurity sum < 5);
-        // distances are FUN_1080_0000's whole-number ones.
-        const int edist = square_distance(c.x, c.y, tx, ty);
-        const bool in_sight = sight_obscurity_sum(c.x, c.y, tx, ty) < 5 && sight_obscurity_sum(tx, ty, c.x, c.y) < 5;
-
-        // 1018:51b5: breath when get_ran(1, 1, 8) < 4 within 7.
-        if (!fleeing && in_sight && breath > 0 && get_ran(1, 1, 8) < 4 && edist <= 7) {
-            const int vi = pick_victim();
-            if (vi >= 0 && monster_breathe(c, vi)) continue;
-        }
-
-        // 1018:5230: a mage (Data39 0xbb8) when get_ran(1, 1, 10) < 9, or < 6
-        // if it is also a priest; 1018:52e5: a priest (0xc80) when
-        // get_ran(1, 1, 8) < 7. Next to the target, 1 in 3 (get_ran(1, 0, 2)
-        // == 2) it doesn't cast unless its level is over 9 (a mage also if its
-        // species is 0xa0 or more). It casts within 10; trying counts as its
-        // action, whatever the spell routine does.
-        if (!fleeing && in_sight) {
-            const uint8_t mu = tables_.monst_mu[c.species];
-            const uint8_t cl = tables_.monst_cl[c.species];
-            const int lvl = tables_.monst_level[c.species];
-            const bool adjacent = dist <= 1;
-            if (mu > 0 && get_ran(1, 1, 10) < (cl > 0 ? 6 : 9)) {
-                const bool skip = adjacent && get_ran(1, 0, 2) >= 2 && c.species < 0xa0 && lvl <= 9;
-                if (!skip && edist <= 10) {
-                    const int vi = pick_victim();
-                    if (vi >= 0) {
-                        monster_cast(ci, vi, false);
-                        continue;
-                    }
-                }
-            }
-            if (cl > 0 && get_ran(1, 1, 8) < 7) {
-                const bool skip = adjacent && get_ran(1, 0, 2) >= 2 && lvl <= 9;
-                if (!skip && edist <= 10) {
-                    const int vi = pick_victim();
-                    if (vi >= 0) {
-                        monster_cast(ci, vi, true);
-                        continue;
-                    }
-                }
-            }
-        }
-
-        // 1018:537a: a ranged special ability a (Data32 0x66 range > 0) when
-        // get_ran(1, 1, 8) < Data32 0xb6[a], within range; next to the target
-        // only abilities over 7 other than 0x14 and 0x21.
-        if (!fleeing && in_sight && ability < 40 && tables_.ranged_range[ability] > 0 &&
-            get_ran(1, 1, 8) < tables_.ranged_chance[ability] &&
-            (dist > 1 || (ability > 7 && ability != 0x14 && ability != 0x21)) &&
-            edist <= tables_.ranged_range[ability]) {
-            const int vi = pick_victim();
-            if (vi >= 0) {
-                monster_ranged(c, vi);
-                continue;
-            }
-        }
-
-        if (!fleeing && dist <= 1) {
-            const int vi = pick_victim();
-            if (vi < 0) continue;
-            monster_melee(c, vi, tx, ty);
-        } else if (c.mobile != 0) {
-            if (has_field_kind(c.x, c.y, 1) && (rng_() % 2 == 0)) continue;
-            const int dir = fleeing ? -1 : 1;
-            const int sx = ((dx > 0) ? 1 : (dx < 0 ? -1 : 0)) * dir;
-            const int sy = ((dy > 0) ? 1 : (dy < 0 ? -1 : 0)) * dir;
-            const int nx = c.x + sx;
-            const int ny = c.y + sy;
-            const bool occ_pc = combat_mode_ ? (pc_at_combat(nx, ny) != -1) : (nx == town_x_ && ny == town_y_);
-            if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
-                !occ_pc && !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
-                c.x = static_cast<uint8_t>(nx);
-                c.y = static_cast<uint8_t>(ny);
-            }
-        }
-    }
-    // Allied summoned creatures (attitude == 2) pursue and fight hostile enemies
-    for (size_t ci = 0; ci < active_creatures_.size(); ++ci) {
-        auto& ally = active_creatures_[ci];
-        if (!ally.active || ally.species == 0 || ally.attitude != 2) continue;
-        TownCreature* best = nullptr;
-        int best_d = 999;
-        for (auto& foe : active_creatures_) {
-            if (!foe.active || foe.species == 0 || foe.attitude != 1) continue;
-            const int d = std::max(std::abs(static_cast<int>(foe.x) - static_cast<int>(ally.x)),
-                                   std::abs(static_cast<int>(foe.y) - static_cast<int>(ally.y)));
-            if (d < best_d && d <= 8) { best_d = d; best = &foe; }
-        }
-        if (!best) continue;
-        if (best_d <= 1) {
-            const int dmg = std::max(2, roll_monster_damage(ally.species));
-            best->hp -= dmg;
-            spawn_burst(best->x, best->y, 13, 140);
-            spawn_floating_text(best->x, best->y, "-" + std::to_string(dmg), {110, 235, 130, 255});
-            if (sfx_enabled_) assets_.play_sound(kSfxSword);
-            if (best->hp <= 0) {
-                best->active = false;
-                on_monster_killed(*best);
-                add_field(best->x, best->y, 3, 0, -1, 0);
-                log("Allied " + monster_name(ally.species) + " slays " + monster_name(best->species) + "!");
-            } else {
-                log("Allied " + monster_name(ally.species) + " hits " + monster_name(best->species) + " (" + std::to_string(dmg) + ").");
-            }
-        } else {
-            const int sx = (best->x > ally.x) ? 1 : (best->x < ally.x ? -1 : 0);
-            const int sy = (best->y > ally.y) ? 1 : (best->y < ally.y ? -1 : 0);
-            const int nx = ally.x + sx, ny = ally.y + sy;
-            if (nx >= 0 && ny >= 0 && nx < dim && ny < dim &&
-                !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 3) && monster_at(nx, ny) == nullptr) {
-                ally.x = static_cast<uint8_t>(nx);
-                ally.y = static_cast<uint8_t>(ny);
-            }
-        }
-    }
-    check_party_wipe();
 }
 
 } // namespace e3
