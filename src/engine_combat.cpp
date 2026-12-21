@@ -301,6 +301,7 @@ void Engine::toggle_combat_mode() {
     }
     const int dim = town_dim();
     combat_mode_ = true;
+    last_caster_ = last_shooter_ = 6; // FUN_1018_003e
     combat_pcs_.fill({});
     int first_alive = -1;
     for (int i = 0; i < 6; ++i) {
@@ -761,18 +762,8 @@ void Engine::deal_damage_to_monster(PcRecord& pc, TownCreature& m, int dmg, cons
     m.hp -= dmg;
     spawn_floating_text(m.x, m.y, "-" + std::to_string(dmg), {255, 110, 60, 255});
     if (m.hp <= 0) {
-        m.active = false;
-        on_monster_killed(m);
-        add_field(m.x, m.y, 3, 0, -1, 0); // blood splatter
-        if (sfx_enabled_) assets_.play_sound(kSfxDeath);
-        if (m.summoned == 0 || m.summoned >= 100) {
-            const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
-            pc.experience = static_cast<int16_t>(pc.experience + xp);
-            log(pc.name + " slays " + monster_name(m.species) + "! (+" + std::to_string(xp) + " XP)");
-            check_level_up(pc);
-        } else {
-            log(pc.name + " banishes " + monster_name(m.species) + "!");
-        }
+        const int who = static_cast<int>(&pc - party_pcs_.data());
+        monster_dies(m, who >= 0 && who < 6 ? who : 7); // kill experience: FUN_10c0_5051
     } else {
         log(pc.name + " " + verb + " " + monster_name(m.species) + " (" + std::to_string(dmg) + ").");
         // Slime splitting trait on hit
@@ -838,6 +829,7 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
 
     pc.cur_sp = static_cast<int16_t>(pc.cur_sp - sp.sp_cost);
     if (sp.target_mode == TargetMode::Enemy || sp.target_mode == TargetMode::AoE3) stealth_turns_ = 0;
+    last_caster_ = selected_pc_; // DS 0x6ea4 (FUN_1018_07d0)
     const int trait_sp = pc.traits[2] ? 2 : 0; // Magically Apt
     auto apply_elem = [&](uint8_t species, int raw_dmg, int elem, int ex, int ey) -> int {
         if (species >= 200) return raw_dmg;
@@ -1742,21 +1734,9 @@ void Engine::attack_monster(TownCreature& m, bool ranged) {
         return;
     }
 
-    auto& pc = party_pcs_[static_cast<size_t>(attacker)];
     if (ranged) {
-        // Missiles are still the engine's own.
-        const int roll = static_cast<int>(rng_() % 20) + 1 + pc.level * 2 + (bless_turns_ > 0 ? 3 : 0);
-        const int target = 8 + tables_.monster_arm(m.species) / 3;
-        const bool missed = (roll < target);
-        if (sfx_enabled_) assets_.play_sound(kSfxBow);
-        bool has_bow = false;
-        for (const auto& it : pc.items) if (it.equipped && it.variety == 5) has_bow = true;
-        const int rskill = has_bow ? pc.skills[7] : pc.skills[6];
-        const int base = 4 + rskill + pc.level;
-        const int dmg = std::max(1, base + static_cast<int>(rng_() % 6) - tables_.monster_arm(m.species) / 5);
-        spawn_attack_projectile(attacker, creature_index(&m), 3, missed ? -1 : 13,
-                                missed ? 0 : dmg, missed, missed ? kSfxMiss : kSfxHit,
-                                "shoots", pc.name + " misses " + monster_name(m.species) + ".");
+        // Missiles are the EXE's (FUN_1018_3566 / 38ba).
+        last_ranged_ap_ = pc_fire(attacker, m.x, m.y);
         return;
     }
 
@@ -1779,13 +1759,13 @@ void Engine::mark_poisoned_weapon(PcRecord& pc) {
 }
 
 void Engine::fire_ranged_at_nearest() {
-    auto* best = find_nearest_visible_hostile(4);
+    auto* best = find_nearest_visible_hostile(12);
     if (!best) {
         log("No visible hostile within range 4.");
         return;
     }
     attack_monster(*best, true);
-    consume_ap(3);
+    if (last_ranged_ap_ > 0) consume_ap(last_ranged_ap_);
 }
 
 } // namespace e3

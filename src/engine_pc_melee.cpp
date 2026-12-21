@@ -4,6 +4,7 @@
 #include "engine_internal.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace e3 {
 
@@ -24,22 +25,32 @@ uint8_t resist_bits(const GameTables& t, uint8_t sp) {
 }
 } // namespace
 
-// The death of creature m at the hands of who (0..5 a PC). "  %s dies."
-// (FUN_10d0_4b13), then FUN_10c0_5051's kill bookkeeping
-// (on_monster_killed). Experience for a PC killer is still the engine's own
-// (level x 6, at least 5; none for a summoned creature under 100).
+// The death of creature m at the hands of who (0..5 a PC, 6 the party).
+// "  %s dies." (FUN_10d0_4b13), then FUN_10c0_5051: unless it was summoned
+// for under 100 turns, x = level x 2 experience goes to the killing PC
+// (FUN_10b0_20b5), or x / 6 + 1 to each PC when the party (6) killed it, and
+// for a PC or the party max(1, x / 6) more to each PC (FUN_10b0_1ff2); the
+// rest of the bookkeeping is on_monster_killed. Levels still go up by the
+// engine's own rule (check_level_up), not FUN_10b0_20b5's.
 void Engine::monster_dies(TownCreature& m, int who) {
     m.active = false;
     log("  " + monster_name(m.species) + " dies.");
+    if (m.summoned == 0 || m.summoned >= 100) {
+        const int x = (m.species < 200 ? tables_.monst_level[m.species] : 0) * 2;
+        if (who >= 0 && who < 6) {
+            auto& pc = party_pcs_[static_cast<size_t>(who)];
+            if (pc.main_status == 1 && x > 0) {
+                pc.experience = static_cast<int16_t>(std::min(32000, pc.experience + x));
+                check_level_up(pc);
+            }
+        } else if (who == 6) {
+            party_award_xp(x / 6 + 1);
+        }
+        if (who >= 0 && who < 7) party_award_xp(std::max(x / 6, 1));
+    }
     on_monster_killed(m);
     add_field(m.x, m.y, 3, 0, -1, 0);
     if (sfx_enabled_) assets_.play_sound(kSfxDeath);
-    if (who >= 0 && who < 6 && (m.summoned == 0 || m.summoned >= 100)) {
-        auto& pc = party_pcs_[static_cast<size_t>(who)];
-        const int xp = std::max(5, tables_.monster_lvl(m.species) * 6);
-        pc.experience = static_cast<int16_t>(pc.experience + xp);
-        check_level_up(pc);
-    }
 }
 
 // FUN_10c0_4af4(creature, who, amount, extra, type): kind = type % 100 (less
@@ -307,6 +318,143 @@ void Engine::pc_melee(int pc, size_t mi) {
         log("  Shares damage!");
         damage_pc(pc, lost, 3);
     }
+}
+
+} // namespace e3
+
+namespace e3 {
+
+// FUN_1018_3566 then FUN_1018_38ba(target): a PC fires at a square. The
+// missile (last equipped of each in inventory order): a thrown weapon
+// (variety 6) is thrown (DS 0x3d50 = 13); else a bow (4) with arrows (5) or a
+// crossbow (0x17) with bolts (0x18) fires (12). Arrows with a crossbow or
+// bolts with a bow: "Fire: Wrong ammunition."; a bow without arrows: "Fire:
+// Equip some arrows."; nothing: "Fire: Equip a missile." Then:
+//   skill: Archery (skill 7) when firing; thrown missiles read skill 8, as
+//   the EXE does; range 12 firing, 8 thrown;
+//   to-hit bonus = the bow's bonus (byte 5, firing only) + Dex bonus
+//   - obscurity to the square + bless (-8..8), + (word + 1) with an
+//   ability-0x46 item, + 2 for a Nephilim (race 1);
+//   damage = get_ran(1, 1, missile word) + bless + missile bonus, + (word + 1)
+//   with an ability-0x46 item;
+//   one missile is used (an ability-0x41 missile stays at 1), another with an
+//   ability-0x5d item; at none the item is gone;
+//   an exploding missile (ability 0x5c): "  The arrow explodes!", the 5x5 at
+//   Data32 0x7da with code 0x36 (4d6 fire), 3 / 2 action points;
+//   farther than the range: "  Out of range."; obscurity 5 or more: "  Can't
+//   see target." (the missile is still used);
+//   else 3 / 2 action points, the PC becomes visible and is remembered as the
+//   last to shoot (DS 0x6ea6); "%s fires.", roll get_ran(1, 0, 100) - 5 x
+//   bonus - 10 + (webs / 3) x 5 against chance[skill]: "  Missed." or a hit
+//   on the creature there with the slayer bonus (FUN_1018_1915) as type 1300,
+//   and a poisoned missile (status 0, slot at PC + 0x6fc) poisons by status 0
+//   (+ 1 with an ability-0x31 item).
+// Status 0 drops by 1 at the end. Returns the action points used.
+int Engine::pc_fire(int pc, int tx, int ty) {
+    if (pc < 0 || pc >= 6) return 0;
+    auto& p = party_pcs_[static_cast<size_t>(pc)];
+    if (p.main_status != 1) return 0;
+    int thrown = -1, bow = -1, arrows = -1, xbow = -1, bolts = -1;
+    for (size_t i = 0; i < p.items.size(); ++i) {
+        const auto& it = p.items[i];
+        if (!it.equipped) continue;
+        if (it.variety == 6) thrown = static_cast<int>(i);
+        if (it.variety == 4) bow = static_cast<int>(i);
+        if (it.variety == 5) arrows = static_cast<int>(i);
+        if (it.variety == 0x17) xbow = static_cast<int>(i);
+        if (it.variety == 0x18) bolts = static_cast<int>(i);
+    }
+    int ammo = -1, launcher = -1;
+    bool firing = false;
+    if (thrown >= 0) {
+        ammo = thrown;
+    } else if ((bolts >= 0 && bow >= 0) || (arrows >= 0 && xbow >= 0)) {
+        log("Fire: Wrong ammunition.");
+        return 0;
+    } else if (arrows < 0 && bow >= 0) {
+        log("Fire: Equip some arrows.");
+        return 0;
+    } else if (arrows >= 0 && bow >= 0) {
+        launcher = bow; ammo = arrows; firing = true;
+    } else if (bolts >= 0 && xbow >= 0) {
+        launcher = xbow; ammo = bolts; firing = true;
+    } else {
+        log("Fire: Equip a missile.");
+        return 0;
+    }
+    auto ability_item = [&](int ab) -> const PcItem* {
+        for (const auto& it : p.items) if (it.variety != 0 && it.equipped && it.ability == ab) return &it;
+        return nullptr;
+    };
+    auto clamp8 = [](int v) { return std::clamp(v, -8, 8); };
+    const int skill = firing ? p.skills[7] : p.skills[8];
+    const int range = firing ? 12 : 8;
+    const auto [px, py] = combat_mode_ ? pc_spot(pc) : std::make_pair(town_x_, town_y_);
+    const PcItem missile = p.items[static_cast<size_t>(ammo)];
+    const int word = item_word(missile);
+    int dmg_add = clamp8(p.status[1]) + static_cast<int8_t>(missile.raw[5]);
+    int bonus = (firing ? static_cast<int8_t>(p.items[static_cast<size_t>(launcher)].raw[5]) : 0) +
+                pc_stat_bonus(pc, 1) - sight_obscurity_sum(px, py, tx, ty) + clamp8(p.status[1]);
+    if (const auto* it = ability_item(0x46)) {
+        bonus += item_word(*it) + 1;
+        dmg_add += item_word(*it) + 1;
+    }
+    if (p.race == 1) bonus += 2;
+    {
+        auto& m = p.items[static_cast<size_t>(ammo)];
+        if (missile.ability != 0x41) --m.charges;
+        else m.charges = 1;
+        if (ability_item(0x5d) && missile.ability != 0x41) --m.charges;
+        m.raw[7] = m.charges;
+        if (static_cast<int8_t>(m.charges) <= 0) p.items.erase(p.items.begin() + ammo);
+    }
+    const int ap = firing ? 3 : 2;
+    auto finish = [&](int used) {
+        p.status[0] = static_cast<int16_t>(p.status[0] > 0 ? p.status[0] - 1 : (p.status[0] < 0 ? p.status[0] + 1 : 0));
+        return used;
+    };
+    if (missile.ability == 0x5c) {
+        log("  The arrow explodes!");
+        spawn_projectile(px, py, tx, ty, 2, 13, 200);
+        pattern_effect(tables_.gorgon_pattern, {tx, ty}, 0x36);
+        return ap; // FUN_1018_38ba returns here without the status 0 step
+    }
+    if (std::max(0, static_cast<int>(std::sqrt(static_cast<double>((px - tx) * (px - tx) + (py - ty) * (py - ty))))) > range) {
+        log("  Out of range.");
+        return finish(0);
+    }
+    if (sight_obscurity_sum(px, py, tx, ty) >= 5) {
+        log("  Can't see target.");
+        return finish(0);
+    }
+    if (p.status[8] > 0) {
+        log("You become visible!");
+        p.status[8] = 0;
+    }
+    last_shooter_ = pc;
+    const int webs = (party_pcs_[static_cast<size_t>(pc)].status[6] / 3) * 5;
+    const int roll = get_ran(1, 0, 100) - 5 * bonus - 10 + webs;
+    const int dmg = get_ran(1, 1, word) + dmg_add;
+    log(p.name + " fires.");
+    if (sfx_enabled_) assets_.play_sound(kSfxBow);
+    spawn_projectile(px, py, tx, ty, firing ? 3 : 1, -1, 200);
+    if (tables_.skill_chance[static_cast<size_t>(std::clamp(skill, 0, 20))] < roll) {
+        log("  Missed.");
+        return finish(ap);
+    }
+    TownCreature* m = monster_at_mut(tx, ty);
+    if (m == nullptr) return finish(ap);
+    const int mi = creature_index(m);
+    if (mi < 0) return finish(ap);
+    const int spec = weapon_slay_bonus(missile.raw[10], active_creatures_[static_cast<size_t>(mi)]);
+    monster_take_damage(static_cast<size_t>(mi), pc, dmg, spec, 1300);
+    if (p.status[0] > 0 && p.weap_poisoned == missile.slot_index && active_creatures_[static_cast<size_t>(mi)].active) {
+        int amt = p.status[0];
+        if (ability_item(0x31)) ++amt;
+        monster_affect(active_creatures_[static_cast<size_t>(mi)], 2, amt);
+    }
+    if (encounter_.active && !has_live_hostiles()) end_outdoor_encounter(true);
+    return finish(ap);
 }
 
 } // namespace e3

@@ -473,9 +473,10 @@ int Engine::pick_pc_target(size_t ci) {
 }
 
 // FUN_1090_11d9: a creature target that is on its own side or gone, or a
-// dead PC, is dropped. In combat a hostile creature keeps a PC target it can
-// see. (The EXE first looks at two PCs it remembers, DS 0x6ea4 / 0x6ea6, with
-// get_ran(1, 1, 5) < 5 / < 3; the engine doesn't keep them.) Otherwise a PC
+// dead PC, is dropped. In combat a hostile creature first takes the last PC
+// to cast a spell (DS 0x6ea4) when get_ran(1, 1, 5) < 5, then the last to
+// shoot (0x6ea6) when < 3, if alive and in sight; then it keeps a PC target
+// it can see. Otherwise a PC
 // (pick_pc_target) and a creature (nearest_enemy_creature): with only one,
 // that; outside combat a creature of even attitude takes the creature, and a
 // hostile one the creature only if it is nearer than the party (else 0); in
@@ -492,6 +493,18 @@ int Engine::pick_target(size_t ci) {
         }
     }
     if (t < 6 && !pc_targetable(t)) t = kNone;
+    if (combat_mode_ && odd(m.attitude)) {
+        if (last_caster_ < 6 && get_ran(1, 1, 5) < 5) {
+            const auto p = pc_spot(last_caster_);
+            if (monster_sees(m, p.first, p.second, false) && party_pcs_[static_cast<size_t>(last_caster_)].main_status == 1)
+                return last_caster_;
+        }
+        if (last_shooter_ < 6 && get_ran(1, 1, 5) < 3) {
+            const auto p = pc_spot(last_shooter_);
+            if (monster_sees(m, p.first, p.second, false) && party_pcs_[static_cast<size_t>(last_shooter_)].main_status == 1)
+                return last_shooter_;
+        }
+    }
     if (combat_mode_ && odd(m.attitude) && t < 6) {
         const auto p = pc_spot(t);
         if (monster_sees(m, p.first, p.second, false)) return t;

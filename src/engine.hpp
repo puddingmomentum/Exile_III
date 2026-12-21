@@ -437,6 +437,8 @@ public:
     }
     void test_step_monsters() { step_monsters(); }
     void test_pc_melee(int pc, size_t mi) { pc_melee(pc, mi); }
+    int test_pc_fire(int pc, int tx, int ty) { return pc_fire(pc, tx, ty); }
+    int test_last_shooter() const { return last_shooter_; }
     int test_slay_bonus(int ability, size_t mi) { return weapon_slay_bonus(ability, active_creatures_[mi]); }
     bool test_monster_take_damage(size_t mi, int who, int dmg, int spec, int type) { return monster_take_damage(mi, who, dmg, spec, type); }
     void test_monster_affect(size_t i, int what, int amount) { monster_affect(active_creatures_[i], what, amount); }
@@ -825,6 +827,7 @@ private:
     int weapon_slay_bonus(int ability, TownCreature& m);        // FUN_1018_1915
     void pc_melee(int pc, size_t mi);                           // FUN_1018_0edd
     void mark_poisoned_weapon(PcRecord& pc);
+    int pc_fire(int pc, int tx, int ty);                        // FUN_1018_3566 + FUN_1018_38ba
     int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
     std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c
     void monster_spell_damage(TownCreature& m, int dmg, int type); // FUN_10c0_4af4 (approximation)
@@ -953,6 +956,9 @@ private:
     uint32_t party_age_ = 0;
     int stuck_moves_ = 0; // DS 0x48d0: idle tries of the creature acting
     bool in_monster_turn_ = false; // DS 0x3d58
+    int last_caster_ = 6;  // DS 0x6ea4: the last PC to cast a spell (combat)
+    int last_shooter_ = 6; // DS 0x6ea6: the last PC to fire a missile
+    int last_ranged_ap_ = 0; // action points pc_fire used
     uint32_t party_gold_ = 0;
     uint32_t party_food_ = 0;
     int light_level_ = 0;

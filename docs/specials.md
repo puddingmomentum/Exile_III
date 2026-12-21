@@ -695,8 +695,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   In combat a PC a hostile creature steps away from (and not hidden, status
   8) gets one free melee attack (`FUN_1018_0edd`). The free attack a parrying
   PC (DS `0x4972` > 99) gets when a creature steps next to it isn't ported
-  (there is no parry action), and the two PCs the EXE remembers for
-  targeting (DS `0x6ea4` / `0x6ea6`) aren't kept. The engine's own spells still set
+  (there is no parry action). In combat a hostile creature first goes for the
+  last PC to cast a spell (DS `0x6ea4`, when `get_ran(1, 1, 5) < 5`) and then
+  the last to shoot (`0x6ea6`, `< 3`), if alive and in sight; both reset when
+  combat starts. The engine's own spells still set
   poison, slow, sleep and fear; each turn these are handed to the EXE
   statuses (fear lowers morale).
 * PC melee is `FUN_1018_0edd` (`Engine::pc_melee`). Nothing happens if the
@@ -749,12 +751,34 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   hurting a creature of even attitude: "Damaged an innocent.", it and the
   town turn hostile. No damage: "  %s undamaged." in combat.
 
-  Not ported: experience for a kill is still the engine's (level × 6, at least
-  5); the EXE's comes from `FUN_10c0_5051`. PC missiles are still the
-  engine's own. Trait bytes (PC `+ 0x70c`) are numbered from 1: 1
-  Toughness, 2 Magically Apt, 3 Ambidextrous, 4 Nimble Fingers, 5 Cave Lore,
-  6 Woodsman, 10 Recuperation, 13 Frail, 14 Chronic Disease; character
-  creation and the engine's own checks use the same numbers.
+  Kill experience (`FUN_10c0_5051`, `Engine::monster_dies`): unless the
+  creature was summoned for under 100 turns, x = level × 2 goes to the
+  killing PC (or x / 6 + 1 to each PC for a party kill), and max(1, x / 6) to
+  each PC for any PC or party kill. Levels still rise by the engine's own
+  rule, not `FUN_10b0_20b5`'s. Trait bytes (PC `+ 0x70c`) are numbered from
+  1: 1 Toughness, 2 Magically Apt, 3 Ambidextrous, 4 Nimble Fingers, 5 Cave
+  Lore, 6 Woodsman, 10 Recuperation, 13 Frail, 14 Chronic Disease;
+  character creation and the engine's own checks use the same numbers.
+* PC missiles are `FUN_1018_3566` / `38ba` (`Engine::pc_fire`). A thrown
+  weapon (variety 6) is thrown; else a bow (4) with arrows (5) or a crossbow
+  (`0x17`) with bolts (`0x18`) fires ("Fire: Wrong ammunition.", "Fire: Equip
+  some arrows.", "Fire: Equip a missile." otherwise). Firing uses Archery
+  (skill 7) and range 12; throwing reads skill 8 (the EXE's choice; Defense
+  in the skill list) and range 8. To-hit bonus = the bow's bonus (byte 5) +
+  Dex bonus − obscurity to the square + bless, + (word + 1) with an
+  ability-`0x46` item, + 2 for a Nephilim; damage = `get_ran(1, 1, missile
+  word)` + bless + missile bonus (+ word + 1 with `0x46`). A missile is used
+  (`0x41` missiles stay at 1; one more with an ability-`0x5d` item) before the
+  range ("  Out of range.") and sight ("  Can't see target.") checks. An
+  exploding missile (`0x5c`): "  The arrow explodes!", the 5×5 at Data32
+  `0x7da` with code `0x36` (4d6 fire). Otherwise 3 action points (2 thrown),
+  the PC becomes visible and is remembered as the last to shoot (DS
+  `0x6ea6`), "%s fires.", roll `get_ran(1, 0, 100)` − 5 × bonus − 10 + (webs
+  / 3) × 5 against chance[skill]: "  Missed." or a hit with the slayer bonus
+  as type 1300; a poisoned missile (status 0, its slot at PC `+ 0x6fc`)
+  poisons by status 0 (+ 1 with an ability-`0x31` item). Status 0 drops by 1.
+  Not ported: a shot at an empty square (`FUN_1018_a7f9`) and the exploding
+  missile's kill credit.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

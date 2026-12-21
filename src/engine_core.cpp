@@ -1436,9 +1436,11 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
                     if (m->attitude != 1 && d <= 2) {
                         start_talk(*m);
                         return;
-                    } else if (m->attitude == 1 && d <= 4 && is_tile_visible(tx, ty)) {
+                    } else if (m->attitude == 1 && d <= 12 && is_tile_visible(tx, ty)) {
+                        last_ranged_ap_ = 0;
                         attack_monster(*m, d > 1);
-                        if (mode_ == GameMode::Town) consume_ap(d > 1 ? 3 : 4); // melee: FUN_10b0_a346(4)
+                        const int cost = d > 1 ? last_ranged_ap_ : 4; // FUN_10b0_a346
+                        if (mode_ == GameMode::Town && cost > 0) consume_ap(cost);
                         return;
                     }
                 }

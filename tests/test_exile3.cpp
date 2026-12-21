@@ -1705,6 +1705,63 @@ int main(int argc, char** argv) {
                     check(punched == 10 && venom && shared,
                           "FUN_1018_0edd: punches hit a sleeping creature, a poisoned blade poisons and wears off, Martyr's Shield shares damage");
                 }
+                // FUN_1018_3566 / 38ba PC missiles and FUN_10c0_5051 kill experience.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.max_health = pi.cur_health = 30000;
+                        pi.experience = 0;
+                        pi.level = 50; // keep check_level_up out of the way
+                    }
+                    const size_t n0 = eng.test_creature_count();
+                    const auto [px, py] = eng.test_party_pos();
+                    auto item = [](int16_t variety, int slot, uint8_t word, uint8_t charges) {
+                        e3::PcItem it;
+                        it.variety = variety;
+                        it.equipped = true;
+                        it.slot_index = slot;
+                        it.charges = charges;
+                        it.raw[0] = static_cast<uint8_t>(variety);
+                        it.raw[2] = word;
+                        it.raw[7] = charges;
+                        return it;
+                    };
+                    const bool none = eng.test_pc_fire(0, px + 2, py) == 0;
+                    p0.items.push_back(item(4, 0, 0, 0)); // a bow, no arrows
+                    const bool no_arrows = eng.test_pc_fire(0, px + 2, py) == 0;
+                    p0.items.push_back(item(5, 1, 6, 10)); // arrows d6
+                    p0.skills[7] = 20;
+                    const int far_ap = eng.test_pc_fire(0, px + 13, py); // out of range: 12
+                    const bool out_of_range = far_ap == 0 && p0.items.back().charges == 9;
+                    const int ap = eng.test_pc_fire(0, px + 2, py);
+                    const bool fired = ap == 3 && p0.items.back().charges == 8 && eng.test_last_shooter() == 0;
+                    p0.items.clear();
+                    p0.items.push_back(item(6, 0, 4, 3)); // a thrown weapon
+                    const bool thrown = eng.test_pc_fire(0, px + 2, py) == 2;
+                    // Kill experience: level 20 (species 16) gives the killer 40 + 6, the others 6.
+                    const size_t k = eng.test_add_creature(16, 0, 0, 1, 2);
+                    eng.test_creature(k).hp = 0;
+                    eng.test_monster_take_damage(k, 0, 5, 0, 2);
+                    const bool xp_ok = !eng.test_creature(k).active && eng.test_pc(0).experience == 46 &&
+                                       eng.test_pc(1).experience == 6;
+                    // A creature summoned for under 100 turns gives none.
+                    const size_t ks = eng.test_add_creature(16, 0, 1, 1, 2);
+                    eng.test_creature(ks).summoned = 5;
+                    eng.test_creature(ks).hp = 0;
+                    eng.test_monster_take_damage(ks, 0, 5, 0, 2);
+                    const bool summon_xp = eng.test_pc(0).experience == 46;
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(none && no_arrows && out_of_range && fired && thrown,
+                          "FUN_1018_38ba: no missile / no arrows refuse, out of range still uses an arrow, a bow shot costs 3 and is remembered, a throw 2");
+                    check(xp_ok && summon_xp,
+                          "FUN_10c0_5051: the killer gets level x 2 and everyone max(1, level x 2 / 6); short summons give nothing");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;
