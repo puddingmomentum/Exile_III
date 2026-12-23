@@ -865,8 +865,31 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   0x61 when DS `0x3dd2` ≥ 2). The spells that pick a square (mage Scry,
   Unlock, Capture Soul, Dispel Barrier / Fields, barriers, Quickfire,
   Antimagic Cloud; priest Sanctify, Move Mountains, Dispel Fields: the
-  targeting mode, DS `0x3d50` = 3) and the combat spells (`FUN_1018_b234`
-  and its target routines) are still the engine's own.
+  targeting mode, DS `0x3d50` = 3) are still the engine's own.
+
+  Phase 3a-i: in combat, mage casting is `FUN_1018_b234`, which reads a type
+  for each spell (Data31: 0 acts at once through `FUN_10b0_3a72`, 1 is
+  handled here, 2 / 3 pick a target through `FUN_1018_c3d1` / `c5b3`). It
+  refuses in antimagic ("  Not in antimagic field.") or with awkwardness over
+  1 ("Cast: Too encumbered."), and a cast takes the PC's turn (6 action
+  points; outside combat a cast passes a turn). The type-1 spells:
+
+  | Spell | Effect |
+  |---|---|
+  | 2 / 21 Minor Haste / Haste | haste + 2 / max(2, level / 2 + int), at most 8 ("  %s hasted.") |
+  | 3 Strength | bless + 3 |
+  | 14 Envenom | the first equipped blade or missile is poisoned with int + 3 (`FUN_10b0_30f4`) |
+  | 29 Resist Magic | magic resistance + int + 5 (outside combat it is `FUN_10b0_3a72`'s) |
+  | 39 Major Haste | every PC haste + level / 8 + int + 1 |
+  | 55 Major Blessing | every PC haste + int + 3, blade poison 2, bless + 4 |
+  | 32 Slow Group / 47 Group Fear / 56 Mass Paralysis | each hostile creature within range (Data32 `0x1fe`) and in sight: slow int + 5 / scare `get_ran(level / 3, 1, 8)` / paralysis (`FUN_1090_3a64(m, 15, 12, 1000)`) |
+  | 54 Shockwave | "  The ground shakes.", `FUN_1018_a624` from the caster |
+
+  The one-PC spells go to the caster (the EXE asks). Not ported yet: the
+  targeted combat spells (Data31 types 2 and 3: the pickers `FUN_1018_c3d1`
+  / `c5b3` / `1ae6` and their resolution in `FUN_1018_1f82`), the priest
+  combat spells, and outside combat the type-1 spells are still the
+  engine's own.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

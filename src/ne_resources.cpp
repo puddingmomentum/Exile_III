@@ -350,6 +350,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
                 for (size_t i = 0; i < arr.size(); ++i) arr[i] = read_i16(d32.data() + off + i * 2);
             };
             words(0x3f6, tables.monster_mage_pick);
+            words(0x1fe, tables.pc_mage_range);
             words(0x4f2, tables.monster_mage_special);
             words(0x52a, tables.monster_priest_pick);
             words(0x5b6, tables.monster_priest_special);

@@ -483,4 +483,105 @@ bool Engine::exe_priest_spell(int caster, int spell) {
     return true;
 }
 
+// FUN_10b0_30f4(pc, amount, quiet): poison the first equipped blade or
+// missile (variety 1, 2, 5 or 0x18; none: "  No weapon to poison."): it
+// becomes the poisoned blade (PC + 0x6fc) and status 0 becomes max(status
+// 0, amount). (Applied by hand, not quietly, the EXE also risks poisoning
+// the PC; spells apply it quietly.)
+bool Engine::poison_weapon(int idx, int amount) {
+    auto& pc = party_pcs_[static_cast<size_t>(idx)];
+    int slot = 24;
+    std::vector<const PcItem*> by_slot(24, nullptr);
+    for (const auto& it : pc.items) if (it.slot_index >= 0 && it.slot_index < 24) by_slot[static_cast<size_t>(it.slot_index)] = &it;
+    for (int i = 0; i < 24; ++i) {
+        const auto* it = by_slot[static_cast<size_t>(i)];
+        if (it && it->equipped && (it->variety == 1 || it->variety == 2 || it->variety == 5 || it->variety == 0x18)) { slot = i; break; }
+    }
+    if (slot == 24) { log("  No weapon to poison."); return false; }
+    pc.weap_poisoned = static_cast<int16_t>(slot);
+    pc.status[0] = static_cast<int16_t>(std::max<int>(pc.status[0], amount));
+    return true;
+}
+
+// FUN_1018_b234, the combat spells it handles itself (Data31 type 1; the
+// points are Data32 0x106, the same as 0x256e for these). On one PC (DS
+// 0x3de4; the engine uses the caster), sound 4:
+//   2 / 21 Minor Haste / Haste: haste (status 3) + 2 / max(2, level / 2 +
+//     int), at most 8, "  %s hasted.";
+//   3 Strength: bless + 3, "  %s stronger.";
+//   14 Envenom: FUN_10b0_30f4(pc, int + 3), "  %s receives venom.";
+//   29 Resist Magic: magic resistance + int + 5, "  %s resistant.".
+// Every living PC: 39 Major Haste haste + level / 8 + int + 1, "  Party
+// hasted."; 55 Major Blessing haste + int + 3, the blade poisoned 2 and
+// bless + 4, "  Party blessed!" (haste at most 8).
+// Each hostile creature within the spell's range (Data32 0x1fe) and in sight:
+// 32 Slow Group slows int + 5 ("  Enemy slowed:"); 47 Group Fear scares
+// get_ran(level / 3, 1, 8) ("  Enemy scared:"); 56 Mass Paralysis paralyses
+// (FUN_1090_3a64(m, 15, 12, 1000), "  Enemy paralyzed:").
+// 54 Shockwave: "  The ground shakes.", FUN_1018_a624 from the caster.
+// Before any combat cast (FUN_1018_b234): not in antimagic ("  Not in
+// antimagic field."), and an awkwardness (FUN_1090_41c3) over 1 means "Cast:
+// Too encumbered." and the PC's turn.
+// Returns false for a spell this covers not.
+bool Engine::exe_mage_combat_spell(int caster, int spell) {
+    switch (spell) {
+    case 2: case 3: case 14: case 21: case 29: case 32: case 39: case 47: case 54: case 55: case 56: break;
+    default: return false;
+    }
+    auto& pc = party_pcs_[static_cast<size_t>(caster)];
+    const auto [cx, cy] = pc_spot(caster);
+    if (has_field_kind(cx, cy, 6)) { log("  Not in antimagic field."); return true; }
+    if (pc_awkwardness(caster) > 1) {
+        log("Cast: Too encumbered.");
+        return true;
+    }
+    const int cost = tables_.pc_mage_cost[static_cast<size_t>(spell)];
+    pc.cur_sp = static_cast<int16_t>(std::max(0, pc.cur_sp - std::max(0, cost)));
+    const int intel = pc_stat_bonus(caster, 2);
+    log(pc.name + " casts " + spells_.mage_spells[static_cast<size_t>(spell)].name + ".");
+    auto add8 = [](int16_t& v, int a) { v = static_cast<int16_t>(std::min(8, v + a)); };
+    switch (spell) {
+    case 2: case 3: case 14: case 21: case 29: {
+        if (sfx_enabled_) assets_.play_sound(4);
+        auto& t = pc;
+        if (spell == 14) { log("  " + t.name + " receives venom."); poison_weapon(caster, intel + 3); }
+        else if (spell == 3) { log("  " + t.name + " stronger."); t.status[1] = static_cast<int16_t>(t.status[1] + 3); }
+        else if (spell == 29) { log("  " + t.name + " resistant."); t.status[5] = static_cast<int16_t>(t.status[5] + intel + 5); }
+        else { add8(t.status[3], spell == 2 ? 2 : std::max(2, pc.level / 2 + intel)); log("  " + t.name + " hasted."); }
+        break;
+    }
+    case 39: case 55:
+        for (int i = 0; i < 6; ++i) {
+            auto& p = party_pcs_[static_cast<size_t>(i)];
+            if (p.main_status != 1) continue;
+            add8(p.status[3], spell == 39 ? pc.level / 8 + intel + 1 : intel + 3);
+            if (spell == 55) { poison_weapon(i, 2); p.status[1] = static_cast<int16_t>(p.status[1] + 4); }
+        }
+        log(spell == 39 ? "  Party hasted." : "  Party blessed!");
+        if (sfx_enabled_) assets_.play_sound(0x19);
+        break;
+    case 32: case 47: case 56: {
+        log(spell == 32 ? "  Enemy slowed:" : (spell == 47 ? "  Enemy scared:" : "  Enemy paralyzed:"));
+        const int range = tables_.pc_mage_range[static_cast<size_t>(spell)];
+        for (size_t i = 0; i < active_creatures_.size(); ++i) {
+            auto& m = active_creatures_[i];
+            if (!m.active || m.species == 0 || m.attitude % 2 != 1) continue;
+            const int d = static_cast<int>(std::sqrt(static_cast<double>((m.x - cx) * (m.x - cx) + (m.y - cy) * (m.y - cy))));
+            if (d > range || sight_obscurity_sum(cx, cy, m.x, m.y) >= 5) continue;
+            if (spell == 32) monster_affect(m, 3, intel + 5);
+            else if (spell == 47) monster_affect(m, 0, get_ran(pc.level / 3, 1, 8));
+            else monster_sleep(m, 15, 12, 1000);
+        }
+        if (sfx_enabled_) assets_.play_sound(spell == 47 ? 0x36 : 0x19);
+        break;
+    }
+    case 54:
+        log("  The ground shakes.");
+        shockwave(cx, cy, caster);
+        break;
+    default: break;
+    }
+    return true;
+}
+
 } // namespace e3

@@ -2004,6 +2004,65 @@ int main(int argc, char** argv) {
                     check(costs && heal && cure && awake && all_same && needs_balm && dust && resurrected && manna && not_phase2,
                           "FUN_10b0_4937: Data48 0x25ea costs, Minor Heal / Cure Poison on the neediest, Awaken, Cleanse, Light Heal All, Raise Dead's balm and dust, Resurrect, Manna");
                 }
+                // FUN_1018_b234 combat mage spells with no target (phase 3a-i).
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    eng.test_clear_fields();
+                    const size_t n0 = eng.test_creature_count();
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.status.fill(0);
+                        pi.items.clear();
+                        pi.main_status = 1;
+                        pi.max_health = pi.cur_health = 1000;
+                    }
+                    p0.cur_sp = p0.max_sp = 300;
+                    p0.level = 10;
+                    eng.test_set_combat(true);
+                    eng.test_exe_mage_combat_spell(0, 2); // Minor Haste: + 2
+                    const bool minor = p0.status[3] == 2;
+                    eng.test_exe_mage_combat_spell(0, 3); // Strength: bless + 3
+                    const bool strength = p0.status[1] == 3;
+                    e3::PcItem blade;
+                    blade.variety = 1;
+                    blade.equipped = true;
+                    blade.slot_index = 4;
+                    p0.items.push_back(blade);
+                    eng.test_exe_mage_combat_spell(0, 14); // Envenom: the blade, status 0 >= 3
+                    const bool venom = p0.weap_poisoned == 4 && p0.status[0] >= 1;
+                    eng.test_exe_mage_combat_spell(0, 39); // Major Haste: everyone
+                    bool all_haste = true;
+                    for (int i = 1; i < 6; ++i) all_haste = all_haste && eng.test_pc(i).status[3] > 0;
+                    // Slow Group on a hostile 3 away in sight; Shockwave hurts it.
+                    const auto [px, py] = eng.test_party_pos();
+                    size_t foe = n0;
+                    bool placed = false;
+                    for (int dx = -4; dx <= 4 && !placed; ++dx) {
+                        for (int dy = -4; dy <= 4 && !placed; ++dy) {
+                            if (std::abs(dx) < 2 && std::abs(dy) < 2) continue;
+                            foe = eng.test_add_creature(16, px + dx, py + dy, 1, 2);
+                            if (eng.test_monster_can_enter(foe, px + dx, py + dy) &&
+                                eng.test_monster_sees(foe, px, py)) { placed = true; break; }
+                            eng.test_truncate_creatures(n0);
+                        }
+                    }
+                    bool slowed = true, shaken = true;
+                    if (placed) {
+                        eng.test_creature(foe).hp = 500;
+                        eng.test_exe_mage_combat_spell(0, 32);
+                        slowed = eng.test_creature(foe).status[3] < 0;
+                        eng.test_exe_mage_combat_spell(0, 54);
+                        shaken = eng.test_creature(foe).hp < 500 || !eng.test_creature(foe).active;
+                    }
+                    const bool not_typed = !eng.test_exe_mage_combat_spell(0, 1); // Spark is a targeted spell
+                    eng.test_set_combat(false);
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(minor && strength && venom && all_haste && placed && slowed && shaken && not_typed,
+                          "FUN_1018_b234: Minor Haste, Strength, Envenom (FUN_10b0_30f4), Major Haste, Slow Group on visible foes, Shockwave");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;

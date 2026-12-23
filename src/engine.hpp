@@ -442,6 +442,9 @@ public:
     void test_tick_statuses() { tick_statuses(); }
     bool test_exe_mage_spell(int pc, int spell) { return exe_mage_spell(pc, spell); }
     bool test_exe_priest_spell(int pc, int spell) { return exe_priest_spell(pc, spell); }
+    bool test_exe_mage_combat_spell(int pc, int spell) { return exe_mage_combat_spell(pc, spell); }
+    void test_set_combat(bool on) { combat_mode_ = on; combat_pcs_.fill({}); } // no combat positions: everyone on the party's square
+    bool test_monster_sees(size_t i, int x, int y) const { return monster_sees(active_creatures_[i], x, y, false); }
     int test_light_level() const { return light_level_; }
     int test_stealth() const { return stealth_turns_; }
     void test_square_damage(int x, int y, int amount, int kind, int who) { square_damage(x, y, amount, kind, true, 0, who); }
@@ -845,6 +848,9 @@ private:
     bool summon_creature(uint8_t species, int x, int y, uint8_t attitude, int turns); // FUN_1090_3f2c
     bool exe_mage_spell(int caster, int spell);                 // FUN_10b0_3a72 (phase 1)
     bool exe_priest_spell(int caster, int spell);               // FUN_10b0_4937 (phase 2)
+    bool exe_mage_combat_spell(int caster, int spell);          // FUN_1018_b234 type-1 spells (phase 3a-i)
+    bool poison_weapon(int pc, int amount);                     // FUN_10b0_30f4 (quiet)
+    void shockwave(int x, int y, int who);                      // FUN_1018_a624
     int priest_target(int caster, int spell) const;             // DS 0x3de4 (FUN_10b0_3486), approximated
     void square_damage(int x, int y, int amount, int kind, bool say, int mode, int who); // FUN_1018_a7f9
     void poison_tick();                                         // FUN_1018_aa1e

@@ -1377,8 +1377,19 @@ void Engine::cast_spell(const SpellDef& sp) {
     spells_.active = false;
 
     // FUN_10b0_3a72: the mage spells ported so far act at once.
-    if (!sp.is_priest && exe_mage_spell(selected_pc_, sp.id)) return;
-    if (sp.is_priest && exe_priest_spell(selected_pc_, sp.id)) return; // FUN_10b0_4937
+    // The EXE's spells: a combat cast takes the PC's turn (FUN_10b0_a346(6)),
+    // outside combat a turn passes.
+    const int ported_ap = combat_mode_ ? 6 : 3;
+    if (!sp.is_priest && combat_mode_ && exe_mage_combat_spell(selected_pc_, sp.id)) { // FUN_1018_b234
+        last_ranged_ap_ = 0;
+        consume_ap(ported_ap);
+        return;
+    }
+    if ((!sp.is_priest && !(combat_mode_ && sp.id == 29) && exe_mage_spell(selected_pc_, sp.id)) ||
+        (sp.is_priest && exe_priest_spell(selected_pc_, sp.id))) { // FUN_10b0_3a72 / 4937
+        consume_ap(ported_ap);
+        return;
+    }
 
     if (sp.target_mode != TargetMode::None) {
         begin_spell_target(sp);

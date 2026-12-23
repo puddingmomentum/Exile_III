@@ -228,6 +228,26 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
     }
 }
 
+// FUN_1018_a624(square): everyone 1..10 away (distance) takes get_ran(d / 2
+// + 2, 1, 6) kind 4: living PCs (FUN_10b0_9676) and active creatures in sight
+// of the square (FUN_10c0_4af4, credited to who).
+void Engine::shockwave(int cx, int cy, int who) {
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status != 1) continue;
+        const auto [px, py] = pc_spot(i);
+        const int d = sq_dist(cx, cy, px, py);
+        if (d > 0 && d < 11) damage_pc(i, get_ran(d / 2 + 2, 1, 6), 4);
+    }
+    for (size_t i = 0; i < active_creatures_.size(); ++i) {
+        const auto& m = active_creatures_[i];
+        if (!m.active || m.species == 0) continue;
+        const int d = sq_dist(cx, cy, m.x, m.y);
+        if (d > 0 && d < 11 && sight_obscurity_sum(cx, cy, m.x, m.y) < 5)
+            monster_take_damage(i, who, get_ran(d / 2 + 2, 1, 6), 0, 4);
+    }
+    if (sfx_enabled_) assets_.play_sound(kSfxFire);
+}
+
 // FUN_1090_3f2c(species, near, summoned, attitude): a creature of the
 // caster's attitude on a free square near the caster (the EXE's search,
 // FUN_1090_2612, isn't ported: the nearest free square within 3), "  %s
@@ -520,23 +540,7 @@ void Engine::monster_spell_effect(size_t ci, int vi, bool priest, int spell, std
             });
             sound(4);
             break;
-        case 27: {                                                                           // Shockwave (FUN_1018_a624)
-            for (int i = 0; i < 6; ++i) {
-                if (party_pcs_[static_cast<size_t>(i)].main_status != 1) continue;
-                const auto [px, py] = pc_spot(i);
-                const int d = sq_dist(cx, cy, px, py);
-                if (d > 0 && d < 11) damage_pc(i, get_ran(d / 2 + 2, 1, 6), 4);
-            }
-            for (size_t i = 0; i < active_creatures_.size(); ++i) {
-                auto& m = active_creatures_[i];
-                if (!m.active || m.species == 0) continue;
-                const int d = sq_dist(cx, cy, m.x, m.y);
-                if (d > 0 && d < 11 && sight_obscurity_sum(cx, cy, m.x, m.y) < 5)
-                    monster_spell_damage(m, get_ran(d / 2 + 2, 1, 6), 4);
-            }
-            if (sfx_enabled_) assets_.play_sound(kSfxFire);
-            break;
-        }
+        case 27: shockwave(cx, cy, 7); break;                                                // Shockwave (FUN_1018_a624)
         default: break;
         }
         return;
