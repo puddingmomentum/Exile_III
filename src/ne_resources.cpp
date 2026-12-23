@@ -323,6 +323,7 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x1b3a, tables.treasure_val_mult);
     read_words(0x1b9e, tables.treasure_val_base);
     read_words(0x24c8, tables.stat_bonus);
+    if (d48.size() >= 0x8a6 + 81) std::memcpy(tables.circle_pattern.data(), d48.data() + 0x8a6, 81);
     if (d48.size() >= 0x089c + 10) {
         for (size_t i = 0; i < 5; ++i) {
             tables.slime_craters[i] = {d48[0x089c + i * 2], d48[0x089c + i * 2 + 1]};

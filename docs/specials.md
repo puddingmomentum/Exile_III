@@ -946,8 +946,19 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   the terrain's obscurity alone (`FUN_1080_0917` also counts fields and
   objects); the Divine Thud scorch mark (`FUN_1038_1185`) is not drawn.
   Still the engine's own: Scry Monster, Simulacrum, the two soul spells
-  (34, 52), the item-cast spells (1000 + n), and the priest type-1 combat
-  spells (0, 10, 31, 38, 51, 52, 53, 58).
+  (34, 52) and the item-cast spells (1000 + n).
+
+  The priest type-1 combat spells (the priest twin of `FUN_1018_b234`, which
+  refuses in antimagic but has no encumbrance test). One-PC spells go to the
+  caster (the EXE asks, DS `0x3de4`):
+
+  | Spell | Effect |
+  |---|---|
+  | 0 / 10 Minor Bless / Bless | bless + 2 / max(2, level x 3 / 4 + int + 1) ("  %s blessed.") |
+  | 38 Bless Party | each living PC bless + level / 3 ("  Party blessed.") |
+  | 58 Avatar | 200 health, poison - 8 (`FUN_10b0_1548`), bless, haste, magic resistance and status 10 at 8, invulnerable 3, webs, disease and dumbfounding cleared ("  %s is an avatar! ") |
+  | 31 / 51 / 53 Curse All / Mass Charm / Pestilence | each hostile creature within range (Data32 `0x29e`; no sight test): curse int + 3 / charm `FUN_1090_3a64(m, 28 - int, 0, 0)` / disease int + 3 |
+  | 52 Protective Circle | "  Protective field created.", the Data48 `0x8a6` rings round the caster: force walls, ice, blades, antimagic in the middle (`FUN_1018_9a2b` with code 0 keeps each cell's code) |
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

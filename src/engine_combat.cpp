@@ -1390,6 +1390,11 @@ void Engine::cast_spell(const SpellDef& sp) {
         consume_ap(ported_ap);
         return;
     }
+    if (sp.is_priest && combat_mode_ && exe_priest_combat_spell(selected_pc_, sp.id)) { // the priest twin of FUN_1018_b234
+        last_ranged_ap_ = 0;
+        consume_ap(ported_ap);
+        return;
+    }
     // Spells cast at targets (FUN_1018_c3d1 / c5b3, resolved by FUN_1018_1f82).
     if (combat_mode_ && mode_ == GameMode::Town && exe_target_spell_ported(sp.is_priest ? 100 + sp.id : sp.id)) {
         if (!exe_combat_cast_blocked(selected_pc_)) begin_exe_target(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);

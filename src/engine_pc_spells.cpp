@@ -535,6 +535,78 @@ bool Engine::exe_combat_cast_blocked(int caster) {
     return false;
 }
 
+// The priest combat cast (FUN_1018_b234's twin, Data31 + 0x7c): the type-1
+// spells, after the antimagic refusal (no encumbrance test here). One-PC
+// spells go to the caster (the EXE asks, DS 0x3de4). int is the Int bonus.
+//   0 / 10 Minor Bless / Bless: bless + 2 / max(2, level x 3 / 4 + int + 1)
+//     ("  %s blessed.").
+//   38 Bless Party: each living PC bless + level / 3 ("  Party blessed.").
+//   58 Avatar: "  %s is an avatar! ", 200 health (FUN_10b0_1463), poison - 8
+//     (FUN_10b0_1548); bless, haste, magic resistance and status 10 at 8,
+//     invulnerable 3, webs, disease and dumbfounding cleared.
+//   31 / 51 / 53 Curse All / Mass Charm / Pestilence: each hostile creature
+//     within range (Data32 0x29e, no sight test): curse int + 3 / charm
+//     (FUN_1090_3a64(m, 28 - int, 0, 0)) / disease int + 3.
+//   52 Protective Circle: "  Protective field created.", the Data48 0x8a6
+//     rings round the caster (force walls, ice, blades, antimagic at the
+//     centre; FUN_1018_9a2b with code 0 keeps each cell's own code).
+bool Engine::exe_priest_combat_spell(int caster, int spell) {
+    switch (spell) {
+    case 0: case 10: case 31: case 38: case 51: case 52: case 53: case 58: break;
+    default: return false;
+    }
+    auto& pc = party_pcs_[static_cast<size_t>(caster)];
+    const auto spot = pc_spot(caster);
+    if (has_field_kind(spot.first, spot.second, 6)) { log("  Not in antimagic field."); return true; }
+    const int cost = tables_.pc_priest_cost[static_cast<size_t>(spell)];
+    pc.cur_sp = static_cast<int16_t>(std::max(0, pc.cur_sp - std::max(0, cost)));
+    const int intel = pc_stat_bonus(caster, 2);
+    log(pc.name + " casts " + spells_.priest_spells[static_cast<size_t>(spell)].name + ".");
+    int snd = 0;
+    switch (spell) {
+    case 0: case 10:
+        pc.status[1] = static_cast<int16_t>(pc.status[1] + (spell == 0 ? 2 : std::max(2, pc.level * 3 / 4 + intel + 1)));
+        log("  " + pc.name + " blessed.");
+        snd = 4;
+        break;
+    case 38:
+        for (auto& p : party_pcs_) {
+            if (p.main_status == 1) p.status[1] = static_cast<int16_t>(p.status[1] + pc.level / 3);
+        }
+        log("  Party blessed.");
+        snd = 4;
+        break;
+    case 58:
+        log("  " + pc.name + " is an avatar! ");
+        heal_pc(caster, 200);
+        if (pc.main_status == 1) pc.status[2] = static_cast<int16_t>(std::max(0, pc.status[2] - 8));
+        pc.status[1] = 8; pc.status[3] = 8; pc.status[4] = 3; pc.status[5] = 8;
+        pc.status[6] = 0; pc.status[7] = 0; pc.status[9] = 0; pc.status[10] = 8;
+        break;
+    case 31: case 51: case 53: {
+        snd = 0x18;
+        const int range = tables_.pc_priest_range[static_cast<size_t>(spell)];
+        for (auto& m : active_creatures_) {
+            if (!m.active || m.species == 0 || m.attitude % 2 != 1) continue;
+            const int dx = m.x - spot.first, dy = m.y - spot.second;
+            if (static_cast<int>(std::sqrt(static_cast<double>(dx * dx + dy * dy))) > range) continue;
+            if (spell == 31) monster_affect(m, 1, intel + 3);
+            else if (spell == 51) monster_sleep(m, 28 - intel, 0, 0);
+            else monster_affect(m, 7, intel + 3);
+        }
+        break;
+    }
+    case 52:
+        if (sfx_enabled_) assets_.play_sound(0x18);
+        log("  Protective field created.");
+        pattern_effect(tables_.circle_pattern, spot, 0, 6);
+        break;
+    default: break;
+    }
+    if (snd && sfx_enabled_) assets_.play_sound(static_cast<uint16_t>(snd));
+    return true;
+}
+
 bool Engine::exe_mage_combat_spell(int caster, int spell) {
     switch (spell) {
     case 2: case 3: case 14: case 21: case 29: case 32: case 39: case 47: case 54: case 55: case 56: break;

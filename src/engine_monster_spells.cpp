@@ -111,7 +111,8 @@ void Engine::monster_spell_damage(TownCreature& m, int dmg, int type, int who) {
 //     (FUN_1038_0dfc), 10 quickfire (FUN_1038_0788), 11 dispel
 //     (FUN_10b0_7174), 12 sleep cloud (FUN_1018_d396). 2 / 3, the fire and
 //     force barriers (FUN_1038_0554 / 066e), aren't kept by the engine.
-// who is credited with the creatures' damage (7: the monsters).
+// Code 0 keeps each cell's own code. who is credited with the creatures'
+// damage (7: the monsters).
 //   a living PC on a cell (FUN_10b0_9676): 4 get_ran(2, 1, 6) kind 3,
 //     5 get_ran(1, 1, 6) + 1 kind 1, 8 get_ran(2, 1, 6) kind 5,
 //     9 get_ran(4, 1, 8) kind 0, 0x32..0x4f get_ran(c - 0x32, 1, 6) fire,
@@ -156,7 +157,7 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
             if (tx < 0 || ty < 0 || tx >= dim || ty >= dim ||
                 sight_obscurity_sum(loc.first, loc.second, tx, ty) == 5 ||
                 tables_.obscurity(current_tile(tx, ty)) >= 5) continue;
-            grid[idx] = static_cast<uint8_t>(code);
+            grid[idx] = static_cast<uint8_t>(code != 0 ? code : pattern[idx]); // code 0: the pattern's own codes
         }
     }
     auto cell_code = [&](int x, int y) -> uint8_t {

@@ -2064,6 +2064,62 @@ int main(int argc, char** argv) {
                     check(minor && strength && venom && all_haste && placed && slowed && shaken && not_typed,
                           "FUN_1018_b234: Minor Haste, Strength, Envenom (FUN_10b0_30f4), Major Haste, Slow Group on visible foes, Shockwave");
                 }
+                // The priest twin of FUN_1018_b234: the type-1 priest combat spells.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    eng.test_clear_fields();
+                    const size_t n0 = eng.test_creature_count();
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.status.fill(0);
+                        pi.items.clear();
+                        pi.main_status = 1;
+                        pi.max_health = 1000;
+                        pi.cur_health = 100;
+                    }
+                    p0.cur_sp = p0.max_sp = 300;
+                    p0.level = 12;
+                    eng.test_set_combat(true);
+                    eng.test_exe_priest_combat_spell(0, 0); // Minor Bless: + 2
+                    const bool minor = p0.status[1] == 2;
+                    eng.test_exe_priest_combat_spell(0, 38); // Bless Party: level / 3 each
+                    bool party_bless = p0.status[1] == 6;
+                    for (int i = 1; i < 6; ++i) party_bless = party_bless && eng.test_pc(i).status[1] == 4;
+                    p0.status[7] = 3;
+                    eng.test_exe_priest_combat_spell(0, 58); // Avatar
+                    const bool avatar = p0.cur_health == 300 && p0.status[3] == 8 && p0.status[4] == 3 && p0.status[7] == 0;
+                    const auto [px, py] = eng.test_party_pos();
+                    size_t foe = n0;
+                    bool placed = false;
+                    for (int dx = -3; dx <= 3 && !placed; ++dx) {
+                        for (int dy = -3; dy <= 3 && !placed; ++dy) {
+                            if (std::abs(dx) < 2 && std::abs(dy) < 2) continue;
+                            foe = eng.test_add_creature(181, px + dx, py + dy, 1, 2);
+                            if (eng.test_monster_can_enter(foe, px + dx, py + dy)) { placed = true; break; }
+                            eng.test_truncate_creatures(n0);
+                        }
+                    }
+                    bool cursed = false, diseased = false;
+                    if (placed) {
+                        eng.test_exe_priest_combat_spell(0, 31); // Curse All
+                        cursed = eng.test_creature(foe).status[1] < 0;
+                        eng.test_exe_priest_combat_spell(0, 53); // Pestilence
+                        diseased = eng.test_creature(foe).status[7] > 0;
+                    }
+                    eng.test_clear_fields();
+                    eng.test_exe_priest_combat_spell(0, 52); // Protective Circle: antimagic at the centre
+                    bool circle = false;
+                    for (const auto& f : eng.test_fields()) circle = circle || (f.kind == 6 && f.x == px && f.y == py);
+                    const bool not_typed = !eng.test_exe_priest_combat_spell(0, 14); // Wound is a targeted spell
+                    eng.test_clear_fields();
+                    eng.test_set_combat(false);
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(minor && party_bless && avatar && placed && cursed && diseased && circle && not_typed,
+                          "Priest combat cast: Minor Bless, Bless Party, Avatar, Curse All, Pestilence, Protective Circle");
+                }
                 // FUN_1018_1f82 combat spells cast at targets (phase 3a-ii).
                 {
                     auto party = std::array<e3::PcRecord, 6>{};

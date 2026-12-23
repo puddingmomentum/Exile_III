@@ -453,6 +453,7 @@ public:
     bool test_exe_mage_spell(int pc, int spell) { return exe_mage_spell(pc, spell); }
     bool test_exe_priest_spell(int pc, int spell) { return exe_priest_spell(pc, spell); }
     bool test_exe_mage_combat_spell(int pc, int spell) { return exe_mage_combat_spell(pc, spell); }
+    bool test_exe_priest_combat_spell(int pc, int spell) { return exe_priest_combat_spell(pc, spell); }
     int test_exe_spell_type(int spell) const { return exe_spell_type(spell); }
     void test_exe_resolve_spell(int pc, int spell, const std::vector<std::pair<int, int>>& targets) {
         begin_exe_target(pc, spell);
@@ -869,6 +870,7 @@ private:
     bool exe_mage_spell(int caster, int spell);                 // FUN_10b0_3a72 (phase 1)
     bool exe_priest_spell(int caster, int spell);               // FUN_10b0_4937 (phase 2)
     bool exe_mage_combat_spell(int caster, int spell);          // FUN_1018_b234 type-1 spells (phase 3a-i)
+    bool exe_priest_combat_spell(int caster, int spell);        // the priest twin of FUN_1018_b234, type-1 spells
     int exe_spell_type(int spell) const;                        // Data31: mage n / priest 100 + n
     bool exe_target_spell_ported(int spell) const;
     bool exe_combat_cast_blocked(int caster);                   // FUN_1018_b234's antimagic / encumbrance refusals
