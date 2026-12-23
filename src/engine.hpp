@@ -300,6 +300,9 @@ struct Config {
 
 class Engine {
 public:
+    // Object grid bits (DS 1160 - 0x19e4; engine_objects.cpp).
+    static constexpr uint8_t kCrate = 0x08, kBarrel = 0x10, kFireBarrier = 0x20, kForceBarrier = 0x40;
+
     static constexpr int kLogicalW = 640;
     static constexpr int kLogicalH = 480;
     static constexpr int kViewTiles = 9;
@@ -488,6 +491,14 @@ public:
     bool test_monster_step_rules(size_t i, int x, int y) { return monster_step_rules(i, x, y); }
     void test_add_field(int x, int y, int row, int col, int turns, int kind) { add_field(x, y, row, col, turns, kind); }
     void test_clear_fields() { fields_.clear(); }
+    bool test_object_at(int x, int y, uint8_t mask) const { return object_at(x, y, mask); }
+    void test_set_object(int x, int y, uint8_t bit) { set_object(x, y, bit); }
+    void test_clear_objects() { objects_.fill(0); }
+    int test_square_obscurity(int x, int y) const { return square_obscurity(x, y); }
+    bool test_monster_step(size_t ci, int dx, int dy) { return monster_step(ci, dx, dy); }
+    void test_tick_fields() { tick_fields(); }
+    void test_step_party(int dx, int dy) { move_player(dx, dy); }
+    std::vector<PcItem>& test_town_items() { return town_items_; }
     void test_set_tile(int x, int y, uint8_t t) { set_town_tile(x, y, t); }
     void test_truncate_creatures(size_t n) { if (n < active_creatures_.size()) active_creatures_.resize(n); }
     void test_pattern_effect(int which, int x, int y, int code) {
@@ -899,8 +910,8 @@ private:
     void begin_exe_square(int caster, int spell);               // FUN_10b0_3a72 / 4937 into DS 0x3d50 = 3
     void exe_square_spell(int caster, int spell, int x, int y); // FUN_10b0_6032
     void exe_sanctify(int x, int y);                            // FUN_10b0_682f
-    bool fire_barrier_at(int x, int y) const;                   // FUN_1038_0521 (the engine's stand-in)
-    bool force_barrier_at(int x, int y) const;                  // FUN_1038_063b (the engine's stand-in)                        // Data31: mage n / priest 100 + n
+    bool fire_barrier_at(int x, int y) const;                   // FUN_1038_0521
+    bool force_barrier_at(int x, int y) const;                  // FUN_1038_063b                        // Data31: mage n / priest 100 + n
     bool exe_target_spell_ported(int spell) const;
     bool exe_combat_cast_blocked(int caster);                   // FUN_1018_b234's antimagic / encumbrance refusals
     void begin_exe_target(int caster, int spell);               // FUN_1018_c3d1 / c5b3
@@ -970,6 +981,26 @@ private:
     void add_field(int x, int y, int row, int col, int turns, int kind);
     void tick_fields();
     bool has_field_kind(int x, int y, int kind) const;
+    // The object grid (engine_objects.cpp).
+    bool object_at(int x, int y, uint8_t mask) const;
+    void set_object(int x, int y, uint8_t bit);
+    void clear_object(int x, int y, uint8_t mask);
+    void erase_fields_at(int x, int y, bool webs_only);
+    bool objects_allow_field(int x, int y, int kind, int row, int col) const;
+    bool live_special_at(int x, int y) const;
+    bool creature_avoids(int x, int y) const;
+    bool make_barrier(int x, int y, bool fire);                 // FUN_1038_0554 / 066e
+    bool make_quickfire(int x, int y, int turns);               // FUN_1038_0788
+    int square_obscurity(int x, int y) const;                   // FUN_1080_0917
+    std::pair<int, int> push_target(int fx, int fy, int tx, int ty) const; // FUN_1080_1986
+    void move_object(int x, int y, uint8_t bit, std::pair<int, int> to);
+    void party_push_objects(int fx, int fy, int x, int y);
+    void party_enter_fields(int x, int y);                      // FUN_10c0_19b2
+    void monster_crush_objects(size_t ci);                      // the end of FUN_1090_29b3
+    bool monster_meets_objects(size_t ci, int x, int y, int w, bool timid, bool& stop);
+    void write_object_grid(uint8_t* grid) const;
+    void read_object_grid(const uint8_t* grid);
+    void load_town_objects(const Town& t);
     void click_toolbar_button(int col, int half_y);
     void open_jobs_popup();
     void open_spec_popup();
@@ -1077,6 +1108,7 @@ private:
     std::vector<TownCreature> active_creatures_;
     std::vector<PcItem> town_items_;
     std::vector<FloorField> fields_;
+    std::array<uint8_t, 64 * 64> objects_{}; // crates, barrels and barriers (kCrate ..)
 
     TalkState talk_;
     PopupState popup_;

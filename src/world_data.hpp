@@ -149,6 +149,8 @@ struct Town {
     std::vector<std::string> area_desc;
     std::vector<TownCreature> creatures;
     std::vector<PresetItem> preset_items;
+    struct PresetField { uint8_t x, y; int16_t kind; };
+    std::vector<PresetField> preset_fields; // header + 0x352: 3 web, 4 crate, 5 barrel, 6 fire / 7 force barrier, 8 quickfire
     std::vector<uint8_t> lighting_bits; // (size / 8) * size bytes
 
     uint8_t tile_at(int x, int y) const {

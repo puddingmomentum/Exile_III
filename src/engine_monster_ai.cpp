@@ -269,7 +269,7 @@ void Engine::tick_monster_statuses() {
 // the map and inside the area (FUN_1080_02e9), not impassable (FUN_1080_14f9:
 // terrain block >= 3), in combat not terrain 0xed..0xf2 or 0x4e, and
 // without a PC (in combat any living one; outside, the party) or another
-// creature. (A force barrier, which the engine doesn't keep, also blocks.)
+// creature. A force barrier also blocks (so none is broken in combat).
 bool Engine::monster_can_enter(size_t ci, int x, int y) const {
     const auto& m = active_creatures_[ci];
     const int w = tables_.monster_width(m.species), h = tables_.monster_height(m.species);
@@ -278,7 +278,7 @@ bool Engine::monster_can_enter(size_t ci, int x, int y) const {
             const int sx = x + i, sy = y + j;
             if (outside_monster_area(sx, sy)) return false;
             const uint8_t t = current_tile(sx, sy);
-            if (tables_.is_impassable(t)) return false;
+            if (tables_.is_impassable(t) || force_barrier_at(sx, sy)) return false;
             if (combat_mode_ && ((t >= 0xed && t <= 0xf2) || t == 0x4e)) return false;
             if (combat_mode_ ? pc_at_combat(sx, sy) != -1 : (sx == town_x_ && sy == town_y_)) return false;
             const auto* o = monster_at(sx, sy);
@@ -319,7 +319,7 @@ bool field_is(const FloorField& f, FieldTest t) {
 //   (ability 0x17 ignores it), sleep cloud (0x80), blade wall (0x40) and
 //   quickfire w >= 8, stinking cloud (0x10) w >= 4, web w >= 3 (m_type 12
 //   ignores it).
-//   (Fire and force barriers, crates and barrels: the engine keeps none.)
+//   Barriers, crates and barrels: monster_meets_objects.
 //   Terrain there: 7, 10, 13, 16, 78, 101, 118, 133, 151, 153, 187, 200,
 //   237..242 block; lava (75, 76) only takes a creature that fire can't hurt
 //   (resistance 2); an unlocked door (103, 120, 135) blocks, and a creature
@@ -353,13 +353,16 @@ bool Engine::monster_step_rules(size_t ci, int x, int y) {
     if (has(FieldTest::Web) && monster_m_type(sp) != 12 && w < 3) return false;
     // FUN_1090_2960: docile, or friendly while no hostile creature is about.
     const bool timid = m.attitude == 0 || (m.attitude == 2 && !combat_mode_);
+    bool stop = false;
+    const bool enter = monster_meets_objects(ci, x, y, w, timid, stop);
+    if (stop) return false;
     const uint8_t t = current_tile(x, y);
     switch (t) {
     case 7: case 10: case 13: case 16: case 78: case 101: case 118: case 133:
     case 151: case 153: case 187: case 200: case 237: case 238: case 239: case 240: case 241: case 242:
         return false;
     case 75: case 76:
-        return sp < 200 && tables_.monst_fire_res[sp] >= 2;
+        return sp < 200 && tables_.monst_fire_res[sp] >= 2; // whatever is on it (1090:34d1)
     case 103: case 120: case 135:
         if (!timid) {
             set_town_tile(x, y, static_cast<uint8_t>(t + 4));
@@ -367,7 +370,7 @@ bool Engine::monster_step_rules(size_t ci, int x, int y) {
         }
         return false;
     case 172:
-        return !timid;
+        return enter && !timid;
     case 86:
         if (combat_mode_ && encounter_.active) {
             m.active = false;
@@ -375,7 +378,7 @@ bool Engine::monster_step_rules(size_t ci, int x, int y) {
         }
         return false;
     default:
-        return true;
+        return enter;
     }
 }
 
@@ -394,6 +397,7 @@ bool Engine::monster_step(size_t ci, int dx, int dy) {
     if (!m.active) return false;
     m.x = static_cast<uint8_t>(nx);
     m.y = static_cast<uint8_t>(ny);
+    monster_crush_objects(ci);
     return true;
 }
 
@@ -490,15 +494,20 @@ bool Engine::monster_wander(size_t ci) {
     return false;
 }
 
-// FUN_1090_107f / 2612: a creature standing in a stinking cloud, web, sleep
-// cloud, fire, force or blade field (or a caster in antimagic) looks for a
+// FUN_1090_107f / 2612: a creature standing in a barrier, quickfire, force or
+// blade wall, stinking or sleep cloud (or a caster in antimagic) looks for a
 // square up to 2 away each way (75 tries, get_ran(1, -2, 2)) inside the area,
-// free, in plain sight (obscurity sum 0) and clear of fields; the first next
-// to it is taken, else the last that passed.
+// free, in plain sight (obscurity sum 0) and clear of all but webs; the first
+// next to it is taken, else the last that passed. (Fire and ice walls never
+// count: the EXE tests a byte against 0 there.)
 bool Engine::monster_field_escape(size_t ci, std::pair<int, int>& spot) {
     const auto& m = active_creatures_[ci];
     bool bad = false;
-    for (int k : {1, 2, 3, 5, 7, 8}) if (has_field_kind(m.x, m.y, k)) bad = true;
+    for (int k : {3, 7, 8}) if (has_field_kind(m.x, m.y, k)) bad = true;
+    for (const auto& f : fields_) {
+        if (f.x == m.x && f.y == m.y && (field_is(f, FieldTest::Stink) || field_is(f, FieldTest::Sleep))) bad = true;
+    }
+    if (object_at(m.x, m.y, kFireBarrier | kForceBarrier)) bad = true;
     const bool caster = m.species < 200 && (tables_.monst_mu[m.species] || tables_.monst_cl[m.species]);
     if (caster && has_field_kind(m.x, m.y, 6)) bad = true;
     if (!bad) return false;
@@ -508,9 +517,7 @@ bool Engine::monster_field_escape(size_t ci, std::pair<int, int>& spot) {
         const int x = m.x + get_ran(1, -2, 2);
         const int y = m.y + get_ran(1, -2, 2);
         if (outside_monster_area(x, y) || !monster_can_enter(ci, x, y) || sight_obscurity_sum(m.x, m.y, x, y) != 0) continue;
-        bool field = false;
-        for (const auto& f : fields_) if (f.x == x && f.y == y && f.kind != 0) field = true;
-        if (field) continue;
+        if (creature_avoids(x, y)) continue;
         found = {x, y};
         any = true;
         if (std::abs(x - m.x) < 2 && std::abs(y - m.y) < 2) break;

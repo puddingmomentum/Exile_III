@@ -36,15 +36,16 @@ void Engine::open_container(int x, int y) {
             container_.item_indices.push_back(i);
         }
     }
+    const std::string what = object_at(x, y, kCrate) ? "Crate" : (object_at(x, y, kBarrel) ? "Barrel" : terrain_name(current_tile(x, y)));
     if (container_.item_indices.empty()) {
-        log("The " + terrain_name(current_tile(x, y)) + " is empty.");
+        log("The " + what + " is empty.");
         return;
     }
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = false;
     container_.active = true;
     container_.x = x;
     container_.y = y;
-    container_.title = terrain_name(current_tile(x, y));
+    container_.title = what;
 }
 
 // FUN_1070_2bbe (item pickup, Code15): gold (variety 3) adds the word
@@ -159,7 +160,7 @@ void Engine::search_nearby() {
             log("You found a secret passage! Walk into it.");
             return;
         }
-        if (is_container(tile)) {
+        if (is_container(tile) || object_at(nx, ny, kCrate | kBarrel)) { // FUN_1080_0a87
             open_container(nx, ny);
             return;
         }
@@ -308,6 +309,7 @@ void Engine::begin_fight(const OutdoorWanderingGroup& oc, int group_idx, const s
     active_creatures_.clear();
     town_items_.clear();
     fields_.clear();
+    objects_.fill(0);
     vfx_.clear();
     floats_.clear();
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = false;
@@ -339,6 +341,7 @@ void Engine::end_outdoor_encounter(bool victory) {
     active_creatures_.clear();
     town_items_.clear();
     fields_.clear();
+    objects_.fill(0);
     vfx_.clear();
     floats_.clear();
     mode_ = GameMode::Outdoors;
@@ -524,6 +527,7 @@ void Engine::enter_town(int town_id, int enter_dir, int at_x, int at_y) {
     }
     town_x_ = sx;
     town_y_ = sy;
+    load_town_objects(*t);
     town_explored_.assign(static_cast<size_t>(t->size * t->size), 0);
     update_explored();
 
@@ -548,10 +552,11 @@ void Engine::exit_town(int exit_dx, int exit_dy) {
     targeting_.active = false;
     town_hostile_ = false;
     combat_mode_ = false;
+    remember_current_town(); // before the fields go: the slot keeps webs and quickfire
     fields_.clear();
+    objects_.fill(0);
     vfx_.clear();
     floats_.clear();
-    remember_current_town();
     if (pending_exit_pos_) {
         out_x_ = pending_exit_pos_->first;
         out_y_ = pending_exit_pos_->second;
@@ -603,6 +608,11 @@ void Engine::inspect_tile(int tx, int ty) {
         } else if (const auto* gi = ground_item_at(tx, ty)) {
             if (!gi->contained) msg += " — " + gi->display_name();
         }
+        if (has_field_kind(tx, ty, 1)) msg += " — Web"; // 10d0:3270 on
+        if (object_at(tx, ty, kCrate)) msg += " — Crate";
+        if (object_at(tx, ty, kBarrel)) msg += " — Barrel";
+        if (object_at(tx, ty, kFireBarrier | kForceBarrier)) msg += " — Magic Barrier";
+        if (has_field_kind(tx, ty, 7)) msg += " — Quickfire";
     } else {
         if (auto dest = world_.find_outdoor_entrance(tx, ty)) {
             msg += " — Entrance to " + town_name(*dest);
@@ -673,7 +683,12 @@ void Engine::remember_current_town() {
     const int evicted = town_memory_.remember(town_id_);
     if (evicted >= 0 && evicted != town_id_) specials::forget_town(evicted, spent_specials_);
     const int slot = town_memory_.slot_of(town_id_);
-    if (slot >= 0) save_town_creatures_to_slot(slot, town_id_);
+    if (slot < 0) return;
+    save_town_creatures_to_slot(slot, town_id_);
+    uint8_t* grid = base_town_setup_.data() + static_cast<size_t>(slot) * specials::kMiscBytes;
+    std::fill_n(grid, specials::kMiscBytes, uint8_t{0});
+    write_object_grid(grid);
+    base_remembered_towns_[static_cast<size_t>(slot)] = static_cast<int16_t>(town_id_);
 }
 
 namespace {
@@ -1004,6 +1019,15 @@ void Engine::operate_nearby_door_or_lever() {
         uint8_t& tile = town_terrain_[static_cast<size_t>(nx * t->size + ny)];
         if (is_sign(tile)) {
             try_bump_terrain(nx, ny);
+            return;
+        }
+        if (has_field_kind(nx, ny, 1)) { // FUN_10c0_3ece
+            log("  You clear the webs.");
+            erase_fields_at(nx, ny, true);
+            return;
+        }
+        if (object_at(nx, ny, kCrate | kBarrel)) {
+            open_container(nx, ny);
             return;
         }
         if (is_container(tile)) {
@@ -1608,15 +1632,25 @@ void Engine::move_player(int dx, int dy) {
             if (combat_mode_ && pc_at_combat(cx, cy) != -1 && pc_at_combat(cx, cy) != selected_pc_) {
                 return;
             }
+            // FUN_10c0_0c97: the square's fields, then its barrier, crate and
+            // barrel, all before its terrain.
+            party_enter_fields(cx, cy);
+            if (mode_ != GameMode::Town) return;
+            if (combat_mode_ && party_pcs_[static_cast<size_t>(selected_pc_)].main_status != 1) {
+                combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0;
+                next_combat_pc();
+                return;
+            }
+            if (force_barrier_at(cx, cy)) {
+                log("  Magic barrier!");
+                return;
+            }
+            party_push_objects(cur_x, cur_y, cx, cy);
             if (try_bump_terrain(cx, cy)) {
                 consume_ap(1);
                 return;
             }
             const uint8_t tile = current_tile(cx, cy);
-            if (has_field_kind(cx, cy, 3)) {
-                log("Blocked by a Magic Barrier! (Cast Dispel Fields)");
-                return;
-            }
             const bool water = is_water_tile(tile);
             if (in_boat_ > 0) {
                 if (!water && tables_.is_impassable(tile)) {
@@ -1673,7 +1707,7 @@ int Engine::sight_obscurity_sum(int x0, int y0, int x1, int y1) const {
     for (int i = 1; i < steps; ++i) {
         const int sx = x0 + static_cast<int>(std::lround(static_cast<double>(dx * i) / steps));
         const int sy = y0 + static_cast<int>(std::lround(static_cast<double>(dy * i) / steps));
-        obs += tables_.obscurity(current_tile(sx, sy));
+        obs += square_obscurity(sx, sy);
     }
     return obs;
 }
@@ -1690,7 +1724,7 @@ bool Engine::can_see(int x0, int y0, int x1, int y1) const {
     for (int i = 1; i < steps; ++i) {
         const int sx = x0 + static_cast<int>(std::lround(static_cast<double>(dx * i) / steps));
         const int sy = y0 + static_cast<int>(std::lround(static_cast<double>(dy * i) / steps));
-        obs += tables_.obscurity(current_tile(sx, sy));
+        obs += square_obscurity(sx, sy);
         if (obs >= 5) return false;
     }
     return true;

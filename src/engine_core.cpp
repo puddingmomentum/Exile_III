@@ -642,6 +642,7 @@ void Engine::load_save_slot(size_t idx) {
     disarmed_traps_.clear();
     out_steps_ = 0;
     fields_.clear();
+    objects_.fill(0);
     vfx_.clear();
     floats_.clear();
     party_pcs_ = sg.pcs;
@@ -671,6 +672,7 @@ void Engine::load_save_slot(size_t idx) {
         if (const auto* t = world_.town(town_id_)) {
             town_terrain_ = t->terrain;
         }
+        read_object_grid(sg.town_misc.data());
         active_creatures_ = sg.town_monsters;
         if (active_creatures_.empty()) {
             if (const auto* t = world_.town(town_id_)) {
@@ -727,6 +729,7 @@ bool Engine::save_current_game(const std::filesystem::path& dest_path, std::stri
     if (sg.in_town) {
         if (town_id_ != base_misc_town_) sg.town_misc.fill(0);
         if (const auto* t = world_.town(town_id_)) {
+            write_object_grid(sg.town_misc.data());
             specials::erased_to_misc(t->id, t->special_locs, t->special_ids, spent_specials_,
                                      sg.town_misc.data());
         }
@@ -1478,8 +1481,9 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
             const int sx = (vx > 4) ? 1 : (vx < 4 ? -1 : 0);
             const int sy = (vy > 4) ? 1 : (vy < 4 ? -1 : 0);
             if (sx == 0 && sy == 0) {
+                party_enter_fields(active_x(), active_y()); // FUN_10c0_19b2
                 if (combat_mode_) { combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0; next_combat_pc(); }
-                else { advance_turn(); log("Wait."); }
+                else if (mode_ == GameMode::Town || mode_ == GameMode::Outdoors) { advance_turn(); log("Wait."); }
             } else {
                 move_player(sx, sy);
             }
@@ -1614,8 +1618,9 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         case SDLK_z: case SDLK_KP_1: move_player(-step, step); break;
         case SDLK_c: case SDLK_KP_3: move_player(step, step); break;
         case SDLK_PERIOD:
+            party_enter_fields(active_x(), active_y()); // FUN_10c0_19b2
             if (combat_mode_) { combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0; next_combat_pc(); }
-            else { advance_turn(); log("Wait."); }
+            else if (mode_ == GameMode::Town || mode_ == GameMode::Outdoors) { advance_turn(); log("Wait."); }
             break;
         case SDLK_RETURN:
             if (combat_mode_) { combat_pcs_[static_cast<size_t>(selected_pc_)].ap = 0; next_combat_pc(); }

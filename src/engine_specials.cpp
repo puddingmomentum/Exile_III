@@ -571,6 +571,8 @@ void Engine::activate_group(int group, int attitude) {
         c.active = true;
         c.attitude = static_cast<uint8_t>(attitude == 2 ? 2 : (attitude == 0 ? 0 : 1));
         c.act = 2; // FUN_1090_4053: creature + 0 = 2
+        for (int i = 0; i < tables_.monster_width(c.species); ++i)
+            for (int j = 0; j < tables_.monster_height(c.species); ++j) clear_object(c.x + i, c.y + j, kCrate | kBarrel);
     }
 }
 
@@ -939,7 +941,7 @@ void Engine::spawn_town_wandering() {
     auto blocked = [&](std::pair<int, int> at) {
         const int dim = town_dim();
         if (at.first < 0 || at.second < 0 || at.first >= dim || at.second >= dim) return true;
-        return tables_.is_impassable(current_tile(at.first, at.second)) || monster_at(at.first, at.second) != nullptr ||
+        return tables_.is_impassable(current_tile(at.first, at.second)) || force_barrier_at(at.first, at.second) || monster_at(at.first, at.second) != nullptr ||
                (at.first == town_x_ && at.second == town_y_);
     };
     auto add = [&](uint8_t sp, std::pair<int, int> at) {
@@ -953,6 +955,7 @@ void Engine::spawn_town_wandering() {
         nc.y = static_cast<uint8_t>(at.second);
         nc.hp = nc.max_hp = tables_.monster_max_hp(sp);
         active_creatures_.push_back(nc);
+        clear_object(at.first, at.second, kCrate | kBarrel); // FUN_1090_3d56
     };
     for (int i = 0; i < 4; ++i) {
         const uint8_t sp = group[static_cast<size_t>(i)];
@@ -2262,6 +2265,7 @@ bool Engine::town_special_filth_factory_l2(int sid) {
             set_pbyte(0x194, specials::kDisabledFlag);
             set_pbyte(0xc87, 1);
             add_job(8);
+            make_quickfire(0x1d, 0x1f, -1);
             party_award_xp(0x19);
             set_pword(0x58, 0);
             for (auto& c : active_creatures_) c.active = false; // the factory empties
@@ -3057,6 +3061,11 @@ void Engine::special_death(const TownCreature& m) {
         break;
     case 202:
         run_exe_dialog(0xd90);
+        make_quickfire(0x18, 0x1e, -1);
+        make_quickfire(0x11, 0x22, -1);
+        make_quickfire(0x1f, 0x22, -1);
+        make_quickfire(0x18, 0x18, -1);
+        make_quickfire(0x18, 0x29, -1);
         add_job(0x1b);
         set_pbyte(0x84b4, 0);
         set_pbyte(0x263, 1);

@@ -13,6 +13,9 @@
 namespace e3 {
 
 void Engine::add_field(int x, int y, int row, int col, int turns, int kind) {
+    if (kind == 7 && !has_field_kind(x, y, 7)) { make_quickfire(x, y, turns); return; }
+    if (!objects_allow_field(x, y, kind, row, col)) return;
+    if (kind == 3) erase_fields_at(x, y, true); // a force wall takes the web (1038:095a)
     for (auto& f : fields_) {
         if (f.x == x && f.y == y && f.kind == kind) {
             f.turns = std::max(f.turns, turns);
@@ -36,7 +39,9 @@ void Engine::tick_fields() {
         if (f.kind == 7) ++quickfire_count;
     }
     const int dim = (mode_ == GameMode::Town) ? town_dim() : 0;
-    for (auto& f : fields_) {
+    // A kill leaves a mark in fields_, so the squares come from a copy.
+    const auto standing = fields_;
+    for (const auto& f : standing) {
         if (f.kind == 2 || f.kind == 7 || f.kind == 8) { // Fire wall / Quickfire / Wall of Blades
             if (auto* m = monster_at_mut(f.x, f.y)) {
                 if (m->attitude == 1) {
@@ -54,17 +59,21 @@ void Engine::tick_fields() {
                 const int nx = f.x + kDx[d], ny = f.y + kDy[d];
                 if (nx > 0 && ny > 0 && nx < dim - 1 && ny < dim - 1 &&
                     !tables_.is_impassable(current_tile(nx, ny)) && !has_field_kind(nx, ny, 7)) {
-                    to_spawn.push_back({nx, ny, 0, 7, 12, 7});
+                    to_spawn.push_back({nx, ny, 1, 7, 12, 7});
                     ++quickfire_count;
                 }
             }
         }
-        if (f.turns > 0) --f.turns;
     }
+    for (auto& f : fields_) if (f.turns > 0) --f.turns;
     for (const auto& nf : to_spawn) add_field(nf.x, nf.y, nf.row, nf.col, nf.turns, nf.kind);
     fields_.erase(std::remove_if(fields_.begin(), fields_.end(),
                                  [](const FloorField& f) { return f.turns == 0; }),
                   fields_.end());
+    if (mode_ == GameMode::Town) { // the end of FUN_1018_c979
+        const size_t n = active_creatures_.size();
+        for (size_t i = 0; i < n; ++i) monster_crush_objects(i);
+    }
 }
 
 // FUN_10d0_284b(pc): experience a level, (100 + race %) x (100 + the
@@ -420,7 +429,7 @@ void Engine::summon_ally(uint8_t species, int count) {
             for (int dy = -r; dy <= r && placed < count; ++dy) {
                 const int nx = ax + dx, ny = ay + dy;
                 if (nx < 0 || ny < 0 || nx >= dim || ny >= dim) continue;
-                if (tables_.is_impassable(current_tile(nx, ny)) || has_field_kind(nx, ny, 3)) continue;
+                if (tables_.is_impassable(current_tile(nx, ny)) || creature_avoids(nx, ny)) continue;
                 if (monster_at(nx, ny) != nullptr) continue;
                 if (combat_mode_ && pc_at_combat(nx, ny) != -1) continue;
                 if (!combat_mode_ && nx == town_x_ && ny == town_y_) continue;
@@ -514,6 +523,7 @@ void Engine::toggle_combat_mode() {
                     const int nx = town_x_ + dx, ny = town_y_ + dy;
                     if (nx < 0 || ny < 0 || nx >= dim || ny >= dim) continue;
                     if (tables_.is_impassable(current_tile(nx, ny))) continue;
+                    if (r > 0 && square_obscurity(nx, ny) != 0) continue; // FUN_10d8_30ec: no objects or webs
                     if (monster_at(nx, ny) != nullptr) continue;
                     if (pc_at_combat(nx, ny) != -1) continue;
                     px = nx; py = ny; placed = true;
@@ -816,7 +826,7 @@ void Engine::monster_ranged(TownCreature& c, int vi) {
                 if (tables_.gorgon_pattern[static_cast<size_t>(r * 9 + col)] == 0) continue;
                 const int x = tx + r - 4, y = ty + col - 4;
                 if (x < 0 || y < 0 || x >= dim || y >= dim ||
-                    sight_obscurity_sum(tx, ty, x, y) == 5 || tables_.obscurity(current_tile(x, y)) >= 5) continue;
+                    sight_obscurity_sum(tx, ty, x, y) == 5 || square_obscurity(x, y) >= 5) continue;
                 monster_field_hit(x, y, 3);
             }
         }

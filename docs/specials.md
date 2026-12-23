@@ -705,11 +705,10 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   hurt; an unlocked door (103, 120, 135) blocks, and a creature that isn't
   docile (or friendly outside combat) opens it (+ 4, sound 58); 172 blocks
   docile creatures; 86 in an outdoor fight lets the creature leave ("Monster
-  escaped!"). Not ported: fire and force barriers (a hostile caster breaks
-  one when `get_ran(1, 0, 100)` < mage × 10 + priest × 4), crates and
-  barrels (pushed aside), and the damage on entering a field
-  (`FUN_1090_29b3`), which the engine's field tick covers its own way; the
-  engine keeps none of those objects.
+  escaped!"). Barriers, crates and barrels come before the terrain: see
+  "Barriers, crates and barrels" below. Not ported: the damage on entering
+  the other fields (`FUN_1090_29b3`), which the engine's field tick covers
+  its own way.
   In combat a PC a hostile creature steps away from (and not hidden, status
   8) gets one free melee attack (`FUN_1018_0edd`). The free attack a parrying
   PC (DS `0x4972` > 99) gets when a creature steps next to it isn't ported
@@ -893,9 +892,8 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   | 41 Dispel Barrier | a barrier: broken ("  Barrier broken.") when 120 − the same table > the same roll (− 8 for fire); else a magic lock (0x69, 0x7a, 0x89) breaks (− 2, "The magic lock breaks!"); in town 32 the Data41 `0x190` barriers give dialog 0xcf9, 6 experience each, a flag (party + 0xc0a + i, 0xbf6 + i from the 10th) and terrain 0; else "  No barrier there." |
   | priest 8 Sanctify | `FUN_10b0_682f`: the holy places by town and square (texts from list 0x3c, 0x34, 0x3d, 0x42, 0x39, 0x3f; flags 0x253, 0x26c, 0x47b..0x47f, 0x19d, 0x1a8, 0x2f1 / 0x867; experience; groups 200 / 201; in towns 4..7 at (20, 14) the party is struck down; in town 62 dialog 0xe27 takes every magic item); else "  Nothing happens." |
 
-  The engine keeps no barrier objects: a fire barrier is a lasting fire wall
-  and a force barrier a lasting force wall (both made by these spells only,
-  not the towns' own), which Dispel Barrier recognises. Not done: town 62's
+  The barriers are the objects of "Barriers, crates and barrels" below: one
+  also fails on a crate, barrel, barrier or quickfire. Not done: town 62's
   extra byte (party − 0x7b3d) and clearing its chop time, the refresh of
   erased specials (`FUN_10d8_43ab`; the engine checks the flags as it goes),
   and the town-32 barriers' removal when the town is entered again.
@@ -974,12 +972,66 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   A creature spell with nobody there says "  Nobody there"; casting at a
   creature that isn't hostile turns the town (the engine's
   `trigger_town_hostility` stands in for `FUN_1070_23b9`). Approximations:
-  the engine keeps no barrier objects, so a fire barrier is a lasting fire
-  wall and a force barrier a lasting force wall; the obstruction test uses
-  the terrain's obscurity alone (`FUN_1080_0917` also counts fields and
-  objects); the Divine Thud scorch mark (`FUN_1038_1185`) is not drawn.
+  the Divine Thud scorch mark (`FUN_1038_1185`) is not drawn.
   The item-cast spells (1000 + n) are still the engine's own: they come
   from the item-use routine `FUN_10c0_2c92`, which is not ported.
+
+  **Barriers, crates and barrels** (`src/engine_objects.cpp`). The EXE keeps
+  one byte per square at 1160 − `0x19e4` + x × 0x40 + y: 2 a live special, 4
+  web, 8 crate, 0x10 barrel, 0x20 fire barrier, 0x40 force barrier, 0x80
+  quickfire. The engine holds webs and quickfire as floor fields and the
+  other four in `objects_`.
+
+  - *Placing.* `TOWN.DAT` header + `0x352` holds 50 presets (x, y, int16
+    kind 1..8) that set bit kind − 1 (3 web, 4 crate, 5 barrel, 6 / 7 fire /
+    force barrier, 8 quickfire). A remembered town brings back its saved
+    bits except crates and barrels, which start over
+    (`(grid & 0x18) | (saved & 0xe7)`). Doors and portcullises (Data48
+    `0x3c88`: 102..106, 119..123, 134..138) and the arrival square are
+    cleared. The grid is written to the save (misc_i and setup[4]).
+  - *Making.* Barriers (`FUN_1038_0554` / `066e`) need a square with no
+    crate, barrel, barrier or quickfire, and clear its web and fields.
+    Quickfire (`FUN_1038_0788`) burns up a crate or barrel (its contents are
+    lost). Every other field refuses barriers and quickfire; fire, force and
+    ice walls also a crate or barrel, fire and ice walls a web, a fire wall a
+    live special. A force wall takes the web. Blood and scorch marks
+    (`FUN_1038_1185`) need open terrain that hides nothing. Dispel Fields leaves barriers alone; Dispel
+    Barrier breaks them.
+  - *Sight* (`FUN_1080_0917`): terrain, + 1 for a live special (in town, out
+    of combat), + 2 for a web, + 1 for a crate or barrel; a barrier is 5
+    (opaque); terrain `0xed`..`0xf2` is always 1.
+  - *Pushing* (`FUN_1080_1986`): one square on, if that square is clear.
+    Terrain 50..64, 71, 74..78 and 86 swallows the object; otherwise it
+    trades places with the pusher. What it holds (items with the contained
+    byte) goes along.
+  - *The party* (`FUN_10c0:0ee0`, `19b2`): a force barrier stops it ("  Magic
+    barrier!"); a fire barrier does get_ran(2, 1, 10) kind 3 to everyone (in
+    combat, to the PC); webs web everyone get_ran(1, 2, 3) and go; crates
+    and barrels are pushed. All of it comes before the terrain is looked at,
+    and the fields again on a wait. The other fields say their name and hurt only in
+    combat (fire wall get_ran(1, 1, 6) + 1, force and ice walls get_ran(2,
+    1, 6), blades get_ran(4, 1, 8), quickfire get_ran(2, 1, 8)); a stinking
+    cloud curses and a sleep cloud puts to sleep in both. Force *walls* no
+    longer block the way.
+  - *Creatures* (`FUN_1090_2e2b`, `29b3`): a hostile one breaks a barrier
+    ("Monster breaks barrier.") when get_ran(1, 0, 100) < mage × 10 + priest
+    × 4, a force barrier only in towns 20 and up and never in combat (where
+    `FUN_1080_0cff` stops it first). An unbroken fire barrier takes w ≥ 6,
+    get_ran(1, 0, 10) ≥ 8 and a creature that isn't timid (docile, or
+    friendly outside combat), and burns it get_ran(2, 1, 10), again every turn it stays
+    (`FUN_1018_c979`). Crates and
+    barrels are pushed, but stop the timid; any left under a creature are
+    smashed and their contents freed. A creature moves off (`FUN_1090_107f`)
+    a barrier, quickfire, force or blade wall, stinking or sleep cloud, but
+    not a fire or ice wall or a web.
+  - *Drawing* (`FIELDS.BMP`): marks, loose items, crate (row 0, column 6),
+    barrel (0, 7), barriers (row 2, four frames), web (0, 5), quickfire (1,
+    7), then force, fire, antimagic, stink, ice, blades, sleep (row 1,
+    columns 0..6).
+  - *Opening.* The engine's search and operate keys open a crate or barrel
+    next to the party (`FUN_1080_0a87`), and operate clears a web
+    (`FUN_10c0_3ece`). Not ported: pushing by "Use" without a step, conveyor
+    floors moving objects, and the barrel puzzle of `FUN_1088_2248`.
 
   The last mage spells, through `FUN_1018_1f82`'s creature handlers in
   combat and `FUN_10b0_6032` out of it (Scry and Capture Soul only; the

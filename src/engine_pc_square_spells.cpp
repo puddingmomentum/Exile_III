@@ -49,17 +49,6 @@ void Engine::begin_exe_square(int caster, int spell) {
     log(spell == 108 ? "  Sanctify which space?" : (spell == 116 ? "  Destroy what?" : "  Target spell."));
 }
 
-bool Engine::fire_barrier_at(int x, int y) const {
-    return std::any_of(fields_.begin(), fields_.end(), [&](const FloorField& f) {
-        return f.x == x && f.y == y && f.kind == 2 && f.col == 0 && f.turns < 0;
-    });
-}
-bool Engine::force_barrier_at(int x, int y) const {
-    return std::any_of(fields_.begin(), fields_.end(), [&](const FloorField& f) {
-        return f.x == x && f.y == y && f.kind == 3 && f.col == 1 && f.turns < 0;
-    });
-}
-
 // FUN_10b0_6032: off the town's area "  Can't target outside town." and
 // nothing paid; otherwise the spell points go, then a square out of sight
 // from the party (over 4 obscurity) says "  Can't see target.".
@@ -107,31 +96,13 @@ void Engine::exe_square_spell(int caster, int spell, int x, int y) {
         exe_sanctify(x, y);
         break;
     case 42: case 59: { // the barriers (FUN_1038_0554 / 066e)
-        if (tables_.obscurity(current_tile(x, y)) == 5 || creature_there()) { log("  Target space obstructed."); break; }
-        bool made = true;
-        if (has_field_kind(x, y, 6) && get_ran(1, 0, spell == 42 ? 3 : 2) < (spell == 42 ? 3 : 2)) made = false;
-        if (made) {
-            fields_.erase(std::remove_if(fields_.begin(), fields_.end(), [&](const FloorField& f) {
-                              return f.x == x && f.y == y && f.kind != 6;
-                          }),
-                          fields_.end());
-            if (spell == 42) add_field(x, y, 0, 0, -1, 2);
-            else add_field(x, y, 0, 1, -1, 3);
-        }
+        if (square_obscurity(x, y) == 5 || creature_there()) { log("  Target space obstructed."); break; }
+        const bool made = make_barrier(x, y, spell == 42);
         log(made ? "  You create the barrier." : "  Failed.");
         break;
     }
     case 60: { // FUN_1038_0788: not on a wall, 1 in 2 in antimagic, not on a barrier
-        bool made = !tables_.is_solid_wall(current_tile(x, y));
-        if (made && has_field_kind(x, y, 6)) made = get_ran(1, 0, 1) != 0;
-        if (made && (force_barrier_at(x, y) || fire_barrier_at(x, y))) made = false;
-        if (made) {
-            fields_.erase(std::remove_if(fields_.begin(), fields_.end(), [&](const FloorField& f) {
-                              return f.x == x && f.y == y && f.kind != 1;
-                          }),
-                          fields_.end());
-            add_field(x, y, 0, 7, 16, 7);
-        }
+        const bool made = make_quickfire(x, y, 16);
         log(made ? "  You create quickfire." : "  Failed.");
         break;
     }
@@ -179,10 +150,7 @@ void Engine::exe_square_spell(int caster, int spell, int x, int y) {
             if (fire) r -= 8;
             if (120 - lock_row > r) {
                 log("  Barrier broken.");
-                fields_.erase(std::remove_if(fields_.begin(), fields_.end(), [&](const FloorField& f) {
-                                  return f.x == x && f.y == y && f.turns < 0 && ((f.kind == 2 && f.col == 0) || (f.kind == 3 && f.col == 1));
-                              }),
-                              fields_.end());
+                clear_object(x, y, kFireBarrier | kForceBarrier);
             } else {
                 get_ran(1, 0, 1);
                 sound(0x29);

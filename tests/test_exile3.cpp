@@ -2172,13 +2172,12 @@ int main(int argc, char** argv) {
                     bool barrier = false, broken = true, quick = false, anti = false, dispel = false, outside = false, nothing = false;
                     if (fx >= 0) {
                         const uint8_t floor = eng.test_tile(fx, fy);
-                        eng.test_exe_square_spell(0, 42, fx, fy); // Fire Barrier: a lasting fire wall
-                        for (const auto& f : eng.test_fields()) barrier = barrier || (f.x == fx && f.y == fy && f.kind == 2 && f.turns < 0);
+                        eng.test_exe_square_spell(0, 42, fx, fy); // Fire Barrier
+                        barrier = eng.test_object_at(fx, fy, e3::Engine::kFireBarrier);
                         bool gone = false;
                         for (int k = 0; k < 20 && !gone; ++k) { // Dispel Barrier: a roll each try
                             eng.test_exe_square_spell(0, 41, fx, fy);
-                            gone = true;
-                            for (const auto& f : eng.test_fields()) gone = gone && !(f.x == fx && f.y == fy && f.turns < 0);
+                            gone = !eng.test_object_at(fx, fy, e3::Engine::kFireBarrier);
                         }
                         broken = gone;
                         eng.test_exe_square_spell(0, 60, fx, fy); // Quickfire
@@ -2209,6 +2208,180 @@ int main(int argc, char** argv) {
                     eng.test_close_all_popups();
                     check(fx >= 0 && barrier && broken && quick && anti && dispel && nothing && outside,
                           "FUN_10b0_6032: Fire Barrier, Dispel Barrier, Quickfire, Antimagic Cloud, Dispel Fields, Unlock, outside town");
+                }
+                // Crates, barrels and barriers (DS 1160 - 0x19e4, engine_objects.cpp).
+                {
+                    using E = e3::Engine;
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    const int back_town = eng.test_town();
+                    const auto back = eng.test_party_pos();
+                    eng.test_set_combat(false);
+
+                    // Every crate and barrel of town 0's header stands on its square.
+                    eng.test_forget_town(0);
+                    eng.test_enter_town(0, -1, -1);
+                    int crates = 0, barrels = 0, want = 0, webs = 0;
+                    for (const auto& f : world.town(0)->preset_fields) want += f.kind == 4 || f.kind == 5;
+                    for (int x = 0; x < 64; ++x)
+                        for (int y = 0; y < 64; ++y) {
+                            crates += eng.test_object_at(x, y, E::kCrate);
+                            barrels += eng.test_object_at(x, y, E::kBarrel);
+                        }
+                    for (const auto& f : eng.test_fields()) webs += f.kind == 1;
+                    check(want == 33 && crates == 20 && barrels == 13 && webs == 5,
+                          "TOWN.DAT header + 0x352: town 0's 20 crates, 13 barrels and 5 webs");
+
+                    // A bare 11 x 11 floor to work on.
+                    eng.test_enter_town(24, 30, 30);
+                    auto clear = [&]() {
+                        eng.test_truncate_creatures(0);
+                        eng.test_clear_objects();
+                        eng.test_clear_fields();
+                        eng.test_town_items().clear();
+                        for (int x = 25; x <= 35; ++x) for (int y = 25; y <= 35; ++y) eng.test_set_tile(x, y, 2);
+                        for (int i = 0; i < 6; ++i) { auto& p = eng.test_pc_mut(i); p = party[static_cast<size_t>(i)]; p.main_status = 1; p.cur_health = p.max_health = 500; }
+                    };
+                    clear();
+                    const int plain = eng.test_square_obscurity(32, 30);
+                    eng.test_set_object(32, 30, E::kCrate);
+                    const int crate_obs = eng.test_square_obscurity(32, 30);
+                    eng.test_clear_objects();
+                    eng.test_add_field(32, 30, 0, 5, -1, 1);
+                    const int web_obs = eng.test_square_obscurity(32, 30);
+                    eng.test_clear_fields();
+                    eng.test_set_object(32, 30, E::kForceBarrier);
+                    check(plain == 0 && crate_obs == 1 && web_obs == 2 && eng.test_square_obscurity(32, 30) == 5,
+                          "FUN_1080_0917: a crate hides 1, a web 2, a barrier 5");
+
+                    // Walking: pushed with what it holds; stuck, it trades places; water takes it.
+                    clear();
+                    eng.test_set_object(31, 30, E::kCrate);
+                    e3::PcItem loot;
+                    loot.variety = 1; loot.x = 31; loot.y = 30; loot.contained = true;
+                    eng.test_town_items().push_back(loot);
+                    eng.test_step_party(1, 0);
+                    const bool pushed = eng.test_party_pos() == std::make_pair(31, 30) && !eng.test_object_at(31, 30, E::kCrate) &&
+                                        eng.test_object_at(32, 30, E::kCrate) && eng.test_town_items()[0].x == 32 &&
+                                        eng.test_log_contains("You push the crate.");
+                    eng.test_set_object(33, 30, E::kBarrel); // something behind it
+                    eng.test_step_party(1, 0);
+                    const bool swapped = eng.test_party_pos() == std::make_pair(32, 30) && eng.test_object_at(31, 30, E::kCrate) &&
+                                         !eng.test_object_at(32, 30, E::kCrate) && eng.test_town_items()[0].x == 31;
+                    eng.test_set_tile(34, 30, 0x4b);
+                    eng.test_step_party(1, 0); // the barrel goes under
+                    const bool sunk = eng.test_party_pos() == std::make_pair(33, 30) && !eng.test_object_at(33, 30, E::kBarrel) &&
+                                      !eng.test_object_at(34, 30, E::kBarrel);
+                    check(pushed && swapped && sunk, "FUN_1080_1986: a crate is pushed, trades places when stuck, and sinks in lava");
+
+                    // Barriers and the party.
+                    clear();
+                    eng.test_enter_town(24, 30, 30);
+                    clear();
+                    eng.test_set_object(31, 30, E::kForceBarrier);
+                    eng.test_step_party(1, 0);
+                    const bool stopped = eng.test_party_pos() == std::make_pair(30, 30);
+                    eng.test_set_object(29, 30, E::kFireBarrier);
+                    eng.test_step_party(-1, 0);
+                    bool burnt = eng.test_party_pos() == std::make_pair(29, 30);
+                    for (int i = 0; i < 6; ++i) burnt = burnt && eng.test_pc(i).cur_health < 500;
+                    eng.test_set_combat(false);
+                    p0.cur_sp = p0.max_sp = 300;
+                    eng.test_exe_square_spell(0, 18, 30, 30); // Dispel Fields next to it
+                    eng.test_exe_square_spell(0, 18, 31, 30);
+                    const bool stays = eng.test_object_at(31, 30, E::kForceBarrier);
+                    eng.test_set_object(28, 29, E::kCrate);
+                    eng.test_exe_square_spell(0, 59, 28, 29); // no barrier on a crate
+                    const bool refused = !eng.test_object_at(28, 29, E::kForceBarrier) && eng.test_object_at(28, 29, E::kCrate);
+                    eng.test_exe_square_spell(0, 60, 28, 29); // quickfire burns it up
+                    const bool eaten = !eng.test_object_at(28, 29, E::kCrate);
+                    check(stopped && burnt && stays && refused && eaten,
+                          "Barriers: force stops the party, fire burns it, Dispel Fields leaves them, none on a crate");
+
+                    // Other fields and quickfire; a creature that stays put keeps burning.
+                    clear();
+                    eng.test_add_field(28, 28, 0, 7, -1, 7);
+                    eng.test_add_field(28, 28, 0, 0, 10, 2); // refused on quickfire
+                    eng.test_add_field(29, 28, 0, 5, -1, 1);
+                    eng.test_add_field(29, 28, 0, 1, 10, 3); // a force wall takes the web
+                    int on_quick = 0, webs_left = 0;
+                    for (const auto& f : eng.test_fields()) {
+                        on_quick += f.x == 28 && f.y == 28;
+                        webs_left += f.kind == 1;
+                    }
+                    eng.test_clear_fields();
+                    const size_t burning = eng.test_add_creature(181, 33, 33, 1, 2);
+                    eng.test_creature(burning).hp = eng.test_creature(burning).max_hp = 5000;
+                    eng.test_set_object(33, 33, E::kFireBarrier);
+                    eng.test_tick_fields();
+                    const int hp1 = eng.test_creature(burning).hp;
+                    eng.test_tick_fields();
+                    check(on_quick == 1 && webs_left == 0 && hp1 < 5000 && eng.test_creature(burning).hp < hp1,
+                          "Field makers refuse quickfire, force walls take webs, a fire barrier burns every turn (FUN_1018_c979)");
+
+                    // Webs: everyone, once.
+                    clear();
+                    eng.test_enter_town(24, 30, 30);
+                    clear();
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i).status[6] = 0;
+                    eng.test_add_field(31, 30, 0, 5, -1, 1);
+                    eng.test_step_party(1, 0);
+                    bool webbed = eng.test_log_contains("Webs!");
+                    for (int i = 0; i < 6; ++i) webbed = webbed && eng.test_pc(i).status[6] > 0;
+                    for (const auto& f : eng.test_fields()) webbed = webbed && f.kind != 1;
+                    check(webbed, "FUN_10c0:1285: a web catches the whole party and is gone");
+
+                    // Creatures: a strong caster breaks barriers, but force only in towns 20 and up.
+                    uint8_t mage = 0, brute = 0;
+                    const auto& T = eng.test_tables();
+                    for (int sp = 1; sp < 200; ++sp) {
+                        if (T.monster_width(static_cast<uint8_t>(sp)) != 1 || T.monster_height(static_cast<uint8_t>(sp)) != 1) continue;
+                        if (!mage && T.monst_mu[static_cast<size_t>(sp)] * 10 + T.monst_cl[static_cast<size_t>(sp)] * 4 > 60) mage = static_cast<uint8_t>(sp);
+                        if (!brute && T.monst_mu[static_cast<size_t>(sp)] == 0 && T.monst_cl[static_cast<size_t>(sp)] == 0 && T.monst_health[static_cast<size_t>(sp)] > 30) brute = static_cast<uint8_t>(sp);
+                    }
+                    auto tries = [&](int town, uint8_t sp, uint8_t att, uint8_t bit) {
+                        eng.test_enter_town(town, 26, 26);
+                        clear();
+                        const size_t i = eng.test_add_creature(sp, 32, 32, att, 2);
+                        eng.test_set_object(33, 32, bit);
+                        for (int k = 0; k < 60 && eng.test_object_at(33, 32, bit) && eng.test_creature(i).x == 32; ++k) eng.test_monster_step(i, 1, 0);
+                        return std::make_pair(eng.test_object_at(33, 32, bit), static_cast<int>(eng.test_creature(i).x));
+                    };
+                    const auto fire = tries(24, mage, 1, E::kFireBarrier), force = tries(24, mage, 1, E::kForceBarrier);
+                    const auto low = tries(9, mage, 1, E::kForceBarrier), dull = tries(24, brute, 1, E::kForceBarrier);
+                    check(mage && brute && (!fire.first || fire.second == 33) && !force.first && force.second == 33 && low.first && low.second == 32 &&
+                              dull.first && dull.second == 32,
+                          "FUN_1090_2e2b: hostile casters break barriers, force only from town 20 on");
+                    const auto shove = tries(24, brute, 1, E::kCrate), meek = tries(24, brute, 0, E::kCrate);
+                    check(!shove.first && shove.second == 33 && meek.first && meek.second == 32,
+                          "FUN_1090_2e2b: hostile creatures push crates, docile ones stop");
+
+                    // The grid outlives leaving (barriers, webs) and saving (all of it).
+                    eng.test_enter_town(24, 30, 30);
+                    clear();
+                    eng.test_set_object(32, 32, E::kForceBarrier);
+                    eng.test_set_object(33, 33, E::kBarrel);
+                    eng.test_add_field(34, 34, 0, 5, -1, 1);
+                    const auto sav = std::filesystem::temp_directory_path() / "exile3_objects_test.sav";
+                    std::string err2;
+                    e3::SaveGame back_sg;
+                    bool saved = eng.save_current_game(sav, err2) && world.load_save(sav, back_sg, err2);
+                    if (saved) saved = (back_sg.town_misc[32 * 64 + 32] & 0xfc) == 0x40 && (back_sg.town_misc[33 * 64 + 33] & 0xfc) == 0x10 &&
+                                       (back_sg.town_misc[34 * 64 + 34] & 0xfc) == 0x04;
+                    std::filesystem::remove(sav);
+                    eng.test_remember_town();
+                    eng.test_enter_town(24, 30, 30);
+                    bool web_back = false;
+                    for (const auto& f : eng.test_fields()) web_back = web_back || (f.x == 34 && f.y == 34 && f.kind == 1);
+                    int again = 0, preset = 0;
+                    for (const auto& f : world.town(24)->preset_fields) if (f.kind == 4) { ++preset; again += eng.test_object_at(f.x, f.y, E::kCrate); }
+                    check(saved && web_back && eng.test_object_at(32, 32, E::kForceBarrier) && !eng.test_object_at(33, 33, E::kBarrel) &&
+                              preset == 11 && again == preset,
+                          "The object grid is saved; a remembered town keeps barriers and webs, crates and barrels start over");
+                    eng.test_forget_town(24);
+                    eng.test_enter_town(back_town, back.first, back.second);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
                 }
                 // FUN_1018_1f82 combat spells cast at targets (phase 3a-ii).
                 {

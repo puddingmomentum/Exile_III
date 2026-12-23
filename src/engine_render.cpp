@@ -1300,15 +1300,20 @@ void Engine::render_world() {
 
     // Draw visible persistent fields & ground items in town
     if (mode_ == GameMode::Town) {
-        for (const auto& f : fields_) {
-            const int vx = f.x - cx + 4;
-            const int vy = f.y - cy + 4;
-            if (vx < 0 || vx >= kViewTiles || vy < 0 || vy >= kViewTiles) continue;
-            if (!is_tile_visible(f.x, f.y)) continue;
-            assets_.draw_field(renderer_, f.row, f.col,
-                               kViewX + vx * Assets::kTileW,
-                               kViewY + vy * Assets::kTileH);
-        }
+        // Marks, loose items, objects with webs and quickfire (FUN_1060_163e),
+        // then walls and clouds (FUN_1060_172a), as at 1050:4666.
+        auto draw_fields = [&](auto cell) {
+            for (const auto& f : fields_) {
+                const int vx = f.x - cx + 4;
+                const int vy = f.y - cy + 4;
+                if (vx < 0 || vx >= kViewTiles || vy < 0 || vy >= kViewTiles) continue;
+                const std::pair<int, int> rc = cell(f);
+                if (rc.first < 0 || !is_tile_visible(f.x, f.y)) continue;
+                assets_.draw_field(renderer_, rc.first, rc.second, kViewX + vx * Assets::kTileW, kViewY + vy * Assets::kTileH);
+            }
+        };
+        const std::pair<int, int> none{-1, 0};
+        draw_fields([&](const FloorField& f) { return f.kind == 0 && f.row == 3 ? std::make_pair(f.row, f.col) : none; });
         for (const auto& it : town_items_) {
             if (it.contained) continue;
             const int vx = static_cast<int>(it.x) - cx + 4;
@@ -1319,6 +1324,28 @@ void Engine::render_world() {
                                   kViewX + vx * Assets::kTileW + 5,
                                   kViewY + vy * Assets::kTileH + 16);
         }
+        for (int vx = 0; vx < kViewTiles; ++vx) {
+            for (int vy = 0; vy < kViewTiles; ++vy) {
+                const int ox = cx + vx - 4, oy = cy + vy - 4;
+                if (!object_at(ox, oy, 0xff) || !is_tile_visible(ox, oy)) continue;
+                const int dx = kViewX + vx * Assets::kTileW, dy = kViewY + vy * Assets::kTileH;
+                if (object_at(ox, oy, kCrate)) assets_.draw_field(renderer_, 0, 6, dx, dy);
+                if (object_at(ox, oy, kBarrel)) assets_.draw_field(renderer_, 0, 7, dx, dy);
+                if (object_at(ox, oy, kFireBarrier | kForceBarrier)) // both the same four frames
+                    assets_.draw_field(renderer_, 2, static_cast<int>(anim_frame_ % 4), dx, dy);
+            }
+        }
+        draw_fields([&](const FloorField& f) { return f.kind == 1 ? std::make_pair(0, 5) : f.kind == 7 ? std::make_pair(1, 7) : none; });
+        draw_fields([&](const FloorField& f) {
+            switch (f.kind) {
+            case 0: return f.row == 3 ? none : std::make_pair(1, f.col == 3 ? 6 : 3); // sleep, stinking cloud
+            case 2: return std::make_pair(1, f.col == 4 ? 4 : 1); // ice, fire
+            case 3: return std::make_pair(1, 0); // force
+            case 6: return std::make_pair(1, 2); // antimagic
+            case 8: return std::make_pair(1, 5); // blades
+            default: return none;
+            }
+        });
 
         for (const auto& c : active_creatures_) {
             if (!c.active || c.species == 0) continue;

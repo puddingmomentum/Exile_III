@@ -249,6 +249,14 @@ bool WorldData::load_towns(const std::filesystem::path& path, std::string& error
             }
         }
 
+        // preset_fields[50] @ 0x352 (x, y, kind): bit kind - 1 of the object grid
+        t.preset_fields.clear();
+        for (int p = 0; p < 50; ++p) {
+            const uint8_t* pp = rec + 0x352 + p * 4;
+            const int16_t kind = read_be16(pp + 2);
+            if (kind > 0 && kind < 9) t.preset_fields.push_back({pp[0], pp[1], kind});
+        }
+
         t.terrain.assign(rec + Town::kHeaderBytes,
                          rec + Town::kHeaderBytes + static_cast<size_t>(dim * dim));
 

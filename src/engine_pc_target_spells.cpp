@@ -114,7 +114,7 @@ void Engine::exe_target_pick(int x, int y) {
     if (x < 0 || y < 0 || x >= dim || y >= dim) { log("  Space not in town."); return; }
     if (sight_obscurity_sum(spot.first, spot.second, x, y) > 4) { log("  Can't see target."); return; }
     if (sq_dist(spot.first, spot.second, x, y) > t.range) { log("  Target out of range."); return; }
-    if (tables_.obscurity(current_tile(x, y)) == 5 && t.exe_spell != 41) { log("  Target space obstructed."); return; }
+    if (square_obscurity(x, y) == 5 && t.exe_spell != 41) { log("  Target space obstructed."); return; }
     if (has_field_kind(x, y, 6)) { log("  Target in antimagic field."); return; }
     for (auto& s : t.exe_slots) {
         if (s == std::make_pair(x, y)) {
@@ -217,7 +217,7 @@ void Engine::exe_resolve_spell(int caster, int spell, const std::vector<std::pai
         if (sight_obscurity_sum(spot.first, spot.second, x, y) > 4) { log("  Can't see target."); continue; }
         if (x < 0 || y < 0 || x >= dim || y >= dim) { log("  Space not in town."); continue; }
         if (sq_dist(spot.first, spot.second, x, y) > range) { log("  Target out of range."); continue; }
-        if (tables_.obscurity(current_tile(x, y)) == 5 && spell != 41) { log("  Target space obstructed."); continue; }
+        if (square_obscurity(x, y) == 5 && spell != 41) { log("  Target space obstructed."); continue; }
         if (has_field_kind(x, y, 6)) { log("  Target in antimagic field."); continue; }
         acted = true;
         hit[i] = tg;
@@ -246,9 +246,8 @@ void Engine::exe_resolve_spell(int caster, int spell, const std::vector<std::pai
         case 42: case 59: { // the barriers: FUN_1038_0554 / 066e
             sound(0x44);
             square_damage(x, y, get_ran(spell == 42 ? 3 : 7, 2, 7), 1, true, 1, caster);
-            if (spell == 42) add_field(x, y, 0, 0, -1, 2);
-            else add_field(x, y, 0, 1, -1, 3);
-            log("  You create the barrier.");
+            make_barrier(x, y, spell == 42);
+            log(object_at(x, y, spell == 42 ? kFireBarrier : kForceBarrier) ? "  You create the barrier." : "  Failed.");
             continue;
         }
         // Missiles.

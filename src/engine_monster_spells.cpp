@@ -76,7 +76,7 @@ std::pair<int, int> Engine::monster_area_target(const TownCreature& c, int& best
         for (int y = 1; y < dim - 1; ++y) {
             if (sq_dist(c.x, c.y, x, y) >= 9) continue;
             if (sight_obscurity_sum(c.x, c.y, x, y) >= 5) continue;
-            if (tables_.obscurity(current_tile(x, y)) >= 5) continue;
+            if (square_obscurity(x, y) >= 5) continue;
             int v = monster_side_value(x, y, 1);
             if (flip) v = -v;
             bool take = v > best;
@@ -109,8 +109,8 @@ void Engine::monster_spell_damage(TownCreature& m, int dmg, int type, int who) {
 //     (FUN_1038_0a0b), 6 antimagic (FUN_1038_0b06), 7 stinking cloud
 //     (FUN_1018_d1e1), 8 ice wall (FUN_1038_0cf8), 9 blade wall
 //     (FUN_1038_0dfc), 10 quickfire (FUN_1038_0788), 11 dispel
-//     (FUN_10b0_7174), 12 sleep cloud (FUN_1018_d396). 2 / 3, the fire and
-//     force barriers (FUN_1038_0554 / 066e), aren't kept by the engine.
+//     (FUN_10b0_7174), 12 sleep cloud (FUN_1018_d396), 2 fire and 3 force
+//     barrier (FUN_1038_0554 / 066e, make_barrier).
 // Code 0 keeps each cell's own code. who is credited with the creatures'
 // damage (7: the monsters).
 //   a living PC on a cell (FUN_10b0_9676): 4 get_ran(2, 1, 6) kind 3,
@@ -156,7 +156,7 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
             const int ty = loc.second + (c - 4);
             if (tx < 0 || ty < 0 || tx >= dim || ty >= dim ||
                 sight_obscurity_sum(loc.first, loc.second, tx, ty) == 5 ||
-                tables_.obscurity(current_tile(tx, ty)) >= 5) continue;
+                square_obscurity(tx, ty) >= 5) continue;
             grid[idx] = static_cast<uint8_t>(code != 0 ? code : pattern[idx]); // code 0: the pattern's own codes
         }
     }
@@ -176,6 +176,8 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
             const int ty = loc.second + (c - 4);
             switch (b) {
             case 1: monster_field_hit(tx, ty, 2); break;
+            case 2: make_barrier(tx, ty, true); break;
+            case 3: make_barrier(tx, ty, false); break;
             case 4: add_field(tx, ty, 0, 1, 10, 3); break;
             case 5: add_field(tx, ty, 0, 0, 10, 2); break;
             case 6: add_field(tx, ty, 0, 3, 12, 6); break;
@@ -279,7 +281,7 @@ bool Engine::summon_creature(uint8_t species, int cx, int cy, uint8_t att, int t
                 if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
                 const int nx = cx + dx, ny = cy + dy;
                 if (nx < 0 || ny < 0 || nx >= dim || ny >= dim) continue;
-                if (tables_.is_impassable(current_tile(nx, ny)) || has_field_kind(nx, ny, 3)) continue;
+                if (tables_.is_impassable(current_tile(nx, ny)) || creature_avoids(nx, ny)) continue;
                 if (monster_at(nx, ny) != nullptr) continue;
                 if (combat_mode_ ? pc_at_combat(nx, ny) != -1 : (nx == town_x_ && ny == town_y_)) continue;
                 TownCreature m;
