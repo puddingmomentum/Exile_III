@@ -439,6 +439,8 @@ public:
     void test_pc_melee(int pc, size_t mi) { pc_melee(pc, mi); }
     int test_pc_fire(int pc, int tx, int ty) { return pc_fire(pc, tx, ty); }
     int test_last_shooter() const { return last_shooter_; }
+    void test_award_pc_xp(int pc, int amount) { award_pc_xp(pc, amount); }
+    int test_xp_per_level(int pc) const { return xp_per_level(party_pcs_[static_cast<size_t>(pc)]); }
     int test_slay_bonus(int ability, size_t mi) { return weapon_slay_bonus(ability, active_creatures_[mi]); }
     bool test_monster_take_damage(size_t mi, int who, int dmg, int spec, int type) { return monster_take_damage(mi, who, dmg, spec, type); }
     void test_monster_affect(size_t i, int what, int amount) { monster_affect(active_creatures_[i], what, amount); }
@@ -828,6 +830,8 @@ private:
     void pc_melee(int pc, size_t mi);                           // FUN_1018_0edd
     void mark_poisoned_weapon(PcRecord& pc);
     int pc_fire(int pc, int tx, int ty);                        // FUN_1018_3566 + FUN_1018_38ba
+    int xp_per_level(const PcRecord& pc) const;                 // FUN_10d0_284b
+    void award_pc_xp(int pc, int amount);                       // FUN_10b0_20b5
     int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
     std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c
     void monster_spell_damage(TownCreature& m, int dmg, int type); // FUN_10c0_4af4 (approximation)

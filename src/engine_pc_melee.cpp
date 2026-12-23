@@ -30,19 +30,14 @@ uint8_t resist_bits(const GameTables& t, uint8_t sp) {
 // for under 100 turns, x = level x 2 experience goes to the killing PC
 // (FUN_10b0_20b5), or x / 6 + 1 to each PC when the party (6) killed it, and
 // for a PC or the party max(1, x / 6) more to each PC (FUN_10b0_1ff2); the
-// rest of the bookkeeping is on_monster_killed. Levels still go up by the
-// engine's own rule (check_level_up), not FUN_10b0_20b5's.
+// rest of the bookkeeping is on_monster_killed.
 void Engine::monster_dies(TownCreature& m, int who) {
     m.active = false;
     log("  " + monster_name(m.species) + " dies.");
     if (m.summoned == 0 || m.summoned >= 100) {
         const int x = (m.species < 200 ? tables_.monst_level[m.species] : 0) * 2;
         if (who >= 0 && who < 6) {
-            auto& pc = party_pcs_[static_cast<size_t>(who)];
-            if (pc.main_status == 1 && x > 0) {
-                pc.experience = static_cast<int16_t>(std::min(32000, pc.experience + x));
-                check_level_up(pc);
-            }
+            award_pc_xp(who, x);
         } else if (who == 6) {
             party_award_xp(x / 6 + 1);
         }

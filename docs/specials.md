@@ -754,8 +754,20 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   Kill experience (`FUN_10c0_5051`, `Engine::monster_dies`): unless the
   creature was summoned for under 100 turns, x = level × 2 goes to the
   killing PC (or x / 6 + 1 to each PC for a party kill), and max(1, x / 6) to
-  each PC for any PC or party kill. Levels still rise by the engine's own
-  rule, not `FUN_10b0_20b5`'s. Trait bytes (PC `+ 0x70c`) are numbered from
+  each PC for any PC or party kill.
+* Experience (`FUN_10b0_20b5`, `Engine::award_pc_xp`; `FUN_10b0_1ff2` gives it
+  to each living PC): nothing at level 50 or for a PC who isn't alive; an
+  amount over 200 or below 0 is refused ("Oops! Too much xp!"). From level 8
+  an amount loses 1 when `get_ran(1, 0, 100)` < Data48 `0x300c`[level / 2];
+  the PC keeps amount × that table / 100 (150, 120, 100, 90, 80, 70, 60, 50,
+  ... down to 15; 15 from level 40), at most 15000 in all. It goes up a level
+  while experience ≥ `FUN_10d0_284b` × level, where `FUN_10d0_284b` = (100 +
+  race %) × (100 + the traits' %) / 100 (Data48 `0x367c`: 0, 12, 20;
+  `0x3682` for traits 1..15: 10, 20, 8, 10, 4, 6, 10, 7, 12, 15, −10, −8, −8,
+  −20, −8): sound 7, "  %s is level %d!", 5 skill points (4 from level 20),
+  and health `get_ran(1, 2, 6)` + the Strength bonus (Data48 `0x24c8`) up to
+  level 25, after that the bonus alone if positive; health stops at 250.
+  Spell points don't rise with levels. Trait bytes (PC `+ 0x70c`) are numbered from
   1: 1 Toughness, 2 Magically Apt, 3 Ambidextrous, 4 Nimble Fingers, 5 Cave
   Lore, 6 Woodsman, 10 Recuperation, 13 Frail, 14 Chronic Disease;
   character creation and the engine's own checks use the same numbers.

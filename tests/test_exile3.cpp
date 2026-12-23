@@ -1715,7 +1715,9 @@ int main(int argc, char** argv) {
                         pi.status.fill(0);
                         pi.max_health = pi.cur_health = 30000;
                         pi.experience = 0;
-                        pi.level = 50; // keep check_level_up out of the way
+                        pi.level = 1;     // FUN_10b0_20b5 keeps 150% at level 1;
+                        pi.race = 0;      // 100 experience a level (no race or traits)
+                        pi.traits.fill(0);
                     }
                     const size_t n0 = eng.test_creature_count();
                     const auto [px, py] = eng.test_party_pos();
@@ -1742,18 +1744,41 @@ int main(int argc, char** argv) {
                     p0.items.clear();
                     p0.items.push_back(item(6, 0, 4, 3)); // a thrown weapon
                     const bool thrown = eng.test_pc_fire(0, px + 2, py) == 2;
-                    // Kill experience: level 20 (species 16) gives the killer 40 + 6, the others 6.
+                    // Kill experience: level 20 (species 16) gives the killer 40 + 6, the others 6,
+                    // each kept at 150% by FUN_10b0_20b5 at level 1: 60 + 9 and 9.
                     const size_t k = eng.test_add_creature(16, 0, 0, 1, 2);
                     eng.test_creature(k).hp = 0;
                     eng.test_monster_take_damage(k, 0, 5, 0, 2);
-                    const bool xp_ok = !eng.test_creature(k).active && eng.test_pc(0).experience == 46 &&
-                                       eng.test_pc(1).experience == 6;
+                    const bool xp_ok = !eng.test_creature(k).active && eng.test_pc(0).experience == 69 &&
+                                       eng.test_pc(1).experience == 9;
                     // A creature summoned for under 100 turns gives none.
                     const size_t ks = eng.test_add_creature(16, 0, 1, 1, 2);
                     eng.test_creature(ks).summoned = 5;
                     eng.test_creature(ks).hp = 0;
                     eng.test_monster_take_damage(ks, 0, 5, 0, 2);
-                    const bool summon_xp = eng.test_pc(0).experience == 46;
+                    const bool summon_xp = eng.test_pc(0).experience == 69;
+                    // FUN_10d0_284b: (100 + race %) x (100 + trait %) / 100; a Nephilim (12) with
+                    // Magically Apt (20) and Frail (-8): 112 x 112 / 100 = 125.
+                    p0.race = 1;
+                    p0.traits[2] = 1;
+                    p0.traits[13] = 1;
+                    const bool per_level = eng.test_xp_per_level(0) == 125;
+                    // Reaching 125 x level levels up: + 5 skill points, health from get_ran(1, 2, 6) +
+                    // the Strength table, capped at 250.
+                    p0.race = 0;
+                    p0.traits.fill(0);
+                    p0.level = 3;
+                    p0.experience = 290;
+                    p0.skill_pts = 0;
+                    p0.max_health = p0.cur_health = 249;
+                    p0.skills[0] = 10;
+                    eng.test_award_pc_xp(0, 10); // level 3 keeps 120%: + 12, 302 >= 100 x 3
+                    const bool levelled = p0.level == 4 && p0.experience == 302 && p0.skill_pts == 5 &&
+                                          p0.max_health == 250 && p0.cur_health == 250;
+                    p0.level = 50;
+                    const int xp50 = p0.experience;
+                    eng.test_award_pc_xp(0, 10);
+                    const bool capped = p0.experience == xp50;
                     eng.test_truncate_creatures(n0);
                     for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
                     eng.test_close_all_popups();
@@ -1761,6 +1786,8 @@ int main(int argc, char** argv) {
                           "FUN_1018_38ba: no missile / no arrows refuse, out of range still uses an arrow, a bow shot costs 3 and is remembered, a throw 2");
                     check(xp_ok && summon_xp,
                           "FUN_10c0_5051: the killer gets level x 2 and everyone max(1, level x 2 / 6); short summons give nothing");
+                    check(per_level && levelled && capped,
+                          "FUN_10b0_20b5 / FUN_10d0_284b: experience scaled by level, per-level need from race and traits, level-up gains, nothing at 50");
                 }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");

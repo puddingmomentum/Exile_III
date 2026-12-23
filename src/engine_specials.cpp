@@ -345,11 +345,10 @@ void Engine::party_restore_sp(int amount) {
     }
 }
 
+// FUN_10b0_1ff2: FUN_10b0_20b5 for each living PC.
 void Engine::party_award_xp(int amount) {
-    for (auto& pc : party_pcs_) {
-        if (pc.main_status != 1) continue;
-        pc.experience = static_cast<int16_t>(std::min(32000, pc.experience + amount));
-        check_level_up(pc);
+    for (int i = 0; i < 6; ++i) {
+        if (party_pcs_[static_cast<size_t>(i)].main_status == 1) award_pc_xp(i, amount);
     }
 }
 

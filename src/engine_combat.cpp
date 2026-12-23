@@ -67,22 +67,64 @@ void Engine::tick_fields() {
                   fields_.end());
 }
 
+// FUN_10d0_284b(pc): experience a level, (100 + race %) x (100 + the
+// traits' %) / 100, from Data48 0x367c (Human 0, Nephilim 12, Slithzerikai 20)
+// and 0x3682 (traits 1..15: 10, 20, 8, 10, 4, 6, 10, 7, 12, 15, -10, -8, -8,
+// -20, -8).
+int Engine::xp_per_level(const PcRecord& pc) const {
+    static constexpr int kRace[3] = {0, 12, 20};
+    static constexpr int kTrait[15] = {10, 20, 8, 10, 4, 6, 10, 7, 12, 15, -10, -8, -8, -20, -8};
+    const int race = (pc.race >= 0 && pc.race < 3) ? kRace[pc.race] : 0;
+    int pct = 100;
+    for (int i = 0; i < 15; ++i) if (pc.traits[static_cast<size_t>(i + 1)] == 1) pct += kTrait[i];
+    return ((race + 100) * 100 / 100) * pct / 100;
+}
+
+// The level-up loop of FUN_10b0_20b5: while experience reaches
+// xp_per_level x level, the PC goes up a level (sound 7, "  %s is level
+// %d!"), gains 5 skill points (4 from level 20), and health
+// get_ran(1, 2, 6) + Data48 0x24c8[Strength] up to level 25, after that
+// max(0, that table value) (never below 0); maximum and current health
+// stop at 250.
 void Engine::check_level_up(PcRecord& pc) {
-    while (pc.level < 50 && pc.experience >= pc.level * 100) {
+    if (pc.level <= 0) return;
+    while (xp_per_level(pc) * pc.level <= pc.experience) {
+        if (sfx_enabled_) assets_.play_sound(7);
         ++pc.level;
-        const int hp_gain = 4 + static_cast<int>(rng_() % 5) + pc.skills[0] / 4 + (pc.traits[1] ? 4 : 0); // Toughness
-        pc.max_health = static_cast<int16_t>(pc.max_health + hp_gain);
-        pc.cur_health = pc.max_health;
-        if (pc.skills[9] > 0 || pc.skills[10] > 0) {
-            const int sp_gain = 3 + static_cast<int>(rng_() % 4) + pc.skills[2] / 3 + (pc.traits[2] ? 4 : 0);
-            pc.max_sp = static_cast<int16_t>(pc.max_sp + sp_gain);
-            pc.cur_sp = pc.max_sp;
-        }
-        pc.skill_pts = static_cast<int16_t>(pc.skill_pts + 5);
-        if (sfx_enabled_) assets_.play_sound(kSfxLevelUp);
-        if (mode_ == GameMode::Town) spawn_burst(active_x(), active_y(), 15);
-        log(pc.name + " reached Lv" + std::to_string(pc.level) + "! (+5 SPts)");
+        log("  " + pc.name + " is level " + std::to_string(pc.level) + "!");
+        pc.skill_pts = static_cast<int16_t>(pc.skill_pts + (pc.level < 20 ? 5 : 4));
+        const int bonus = tables_.stat_bonus[static_cast<size_t>(std::clamp<int>(pc.skills[0], 0, 20))];
+        int gain = pc.level < 26 ? get_ran(1, 2, 6) + bonus : std::max(bonus, 0);
+        if (gain < 0) gain = 0;
+        pc.max_health = static_cast<int16_t>(std::min(250, pc.max_health + gain));
+        pc.cur_health = static_cast<int16_t>(std::min(250, pc.cur_health + gain));
     }
+}
+
+// FUN_10b0_20b5(pc, amount): level 50 or more stays at 50 and gets nothing;
+// an amount over 200 or below 0 is refused ("Oops! Too much xp!" /
+// "Negative xp!"); a PC who isn't alive gets nothing. From level 8 an
+// amount loses 1 when get_ran(1, 0, 100) < Data48 0x300c[level / 2]; then
+// it gets amount x pct / 100 experience (pct = that table, 15 from level 40:
+// 150 at level 0..1 down to 15), at most 15000 in all, and levels up.
+void Engine::award_pc_xp(int idx, int amount) {
+    if (idx < 0 || idx >= 6) return;
+    static constexpr int kKeep[30] = {150, 120, 100, 90, 80, 70, 60, 50, 50, 50, 45, 40, 40, 40, 40,
+                                      35, 30, 25, 23, 20, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15};
+    auto& pc = party_pcs_[static_cast<size_t>(idx)];
+    if (pc.level > 49) { pc.level = 50; return; }
+    if (amount > 200) { log("Oops! Too much xp!"); return; }
+    if (amount < 0) { log("Oops! Negative xp!"); return; }
+    if (pc.main_status != 1) return;
+    const int row = std::clamp<int>(pc.level / 2, 0, 29);
+    const int pct = pc.level >= 40 ? 15 : kKeep[row];
+    if (amount > 0 && pc.level > 7 && get_ran(1, 0, 100) < kKeep[row]) --amount;
+    if (amount <= 0) return;
+    const int gain = std::max(0, amount * pct / 100) * 100 / 100;
+    const int xp = pc.experience + gain;
+    if (xp > 15000) { pc.experience = 15000; return; }
+    pc.experience = static_cast<int16_t>(xp);
+    check_level_up(pc);
 }
 
 void Engine::tick_statuses() {
