@@ -275,8 +275,8 @@ with `SDL_VIDEODRIVER=dummy`. `Engine::save_screenshot` renders a frame.
   other than gold and food, and sets byte 17 (magic) when it's under `0xa0`.
   The engine doesn't do this. Preset `+6` → charges also needs checking.
 * **One outdoor special** (`src/engine_outdoor.cpp:1291`) adds dumbfounding
-  directly. Check whether the EXE calls `FUN_10b0_16e6` there; if so, use
-  `dumbfound_pc`.
+  directly. *(Done: the EXE calls `FUN_10b0_16e6` there, and `FUN_10b0_183a`
+  in sectors 54 and 81; the engine now uses `dumbfound_pc` / `disease_pc`.)*
 * **The disease roll** (`FUN_10b0_183a`) isn't ported.
 * **Monster XP** in `deal_damage_to_monster` is invented (`max(5, lvl × 6)`).
   The EXE uses `FUN_10b0_20b5(pc, level × 2)` and the party share in

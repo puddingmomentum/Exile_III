@@ -959,7 +959,7 @@ ExeTask Engine::outdoor_special_45_79(int sector, int sid) {
             co_await treasure(0x4b, flag(4), 0x15a5, 0);
             if (pbyte(flag(4)) != 0) {
                 text(9);
-                for (int i = 0; i < 6; ++i) pc_add_status(i, 7, 4);
+                for (int i = 0; i < 6; ++i) disease_pc(i, 4); // FUN_10b0_183a
             }
             break;
         case 11: case 12:
@@ -1288,7 +1288,7 @@ ExeTask Engine::outdoor_special_45_79(int sector, int sid) {
             if (co_await dlg(0x165a) == 1) { text(0x32); co_return; }
             if (!take_item_of_class(0x66)) {
                 text(0x2a, 0x2b);
-                for (int i = 0; i < 6; ++i) pc_add_status(i, 9, 2);
+                for (int i = 0; i < 6; ++i) dumbfound_pc(i, 2); // FUN_10b0_16e6
                 co_return;
             }
             set_pbyte(0xb27, 1);
@@ -1535,7 +1535,7 @@ ExeTask Engine::outdoor_special_80_89(int sector, int sid) {
             if (co_await dlg(0x16b2) == 2) {
                 set_pbyte(flag(1), specials::kDisabledFlag);
                 text(0x27);
-                for (int i = 0; i < 6; ++i) pc_add_status(i, 7, 8);
+                for (int i = 0; i < 6; ++i) disease_pc(i, 8); // FUN_10b0_183a
             }
             break;
         case 2:

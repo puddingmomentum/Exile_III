@@ -439,6 +439,8 @@ public:
     void test_pc_melee(int pc, size_t mi) { pc_melee(pc, mi); }
     int test_pc_fire(int pc, int tx, int ty) { return pc_fire(pc, tx, ty); }
     int test_last_shooter() const { return last_shooter_; }
+    void test_tick_statuses() { tick_statuses(); }
+    void test_square_damage(int x, int y, int amount, int kind, int who) { square_damage(x, y, amount, kind, true, 0, who); }
     void test_award_pc_xp(int pc, int amount) { award_pc_xp(pc, amount); }
     int test_xp_per_level(int pc) const { return xp_per_level(party_pcs_[static_cast<size_t>(pc)]); }
     int test_slay_bonus(int ability, size_t mi) { return weapon_slay_bonus(ability, active_creatures_[mi]); }
@@ -760,7 +762,6 @@ private:
     uint8_t outdoor_view_tile(int x, int y) const;              // party + 0x5e1b[96][96]
     void set_outdoor_view_tile(int x, int y, uint8_t t);        // FUN_1080_1b76 outdoors
     int count_pcs_with_trait(int trait) const;                  // FUN_10b0_a395 (5) / FUN_10b0_a3e3 (6)
-    void pc_add_status(int pc, int status, int amount);         // FUN_10b0_183a (7, disease) / FUN_10b0_16e6 (9, dumbfounded), without the resistance rolls
     void spawn_fight_group(const OutdoorWanderingGroup& g, int row);
     void block_outdoor_move();                                  // handler returned 0: step back
     void spawn_wandering_group(int sector);                     // FUN_1090_03f3 (approximation)
@@ -836,6 +837,11 @@ private:
     void mark_poisoned_weapon(PcRecord& pc);
     int pc_fire(int pc, int tx, int ty);                        // FUN_1018_3566 + FUN_1018_38ba
     int xp_per_level(const PcRecord& pc) const;                 // FUN_10d0_284b
+    void heal_pc(int pc, int amount);                           // FUN_10b0_1463
+    void square_damage(int x, int y, int amount, int kind, bool say, int mode, int who); // FUN_1018_a7f9
+    void poison_tick();                                         // FUN_1018_aa1e
+    void disease_tick();                                        // FUN_1018_abab
+    void acid_tick();                                           // FUN_1018_ad72
     void award_pc_xp(int pc, int amount);                       // FUN_10b0_20b5
     int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
     std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c

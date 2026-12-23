@@ -127,20 +127,177 @@ void Engine::award_pc_xp(int idx, int amount) {
     check_level_up(pc);
 }
 
-void Engine::tick_statuses() {
-    for (auto& pc : party_pcs_) {
-        if (pc.main_status != 1) continue;
-        if (pc.status[2] > 0) { // Poison
-            const int dmg = 1 + (pc.status[2] > 4 ? 1 : 0);
-            pc.cur_health = static_cast<int16_t>(std::max(1, pc.cur_health - dmg));
-            --pc.status[2];
+namespace {
+int16_t step_to_zero(int v) { return static_cast<int16_t>(v > 0 ? v - 1 : (v < 0 ? v + 1 : 0)); }
+} // namespace
+
+// The word of the PC's first equipped item with an ability, or -1.
+static int ability_word(const PcRecord& pc, int ability) {
+    for (const auto& it : pc.items)
+        if (it.variety != 0 && it.equipped && it.ability == ability)
+            return static_cast<int16_t>(it.raw[2] | (it.raw[3] << 8));
+    return -1;
+}
+
+// FUN_10b0_1463(pc, amount): health back, up to the maximum.
+void Engine::heal_pc(int idx, int amount) {
+    auto& pc = party_pcs_[static_cast<size_t>(idx)];
+    if (pc.main_status != 1 || amount <= 0) return;
+    pc.cur_health = static_cast<int16_t>(std::min<int>(pc.max_health, pc.cur_health + amount));
+}
+
+// FUN_1018_aa1e: "Poison:" and, for each living poisoned PC, get_ran(poison,
+// 1, 6) poison damage (FUN_10b0_9676 kind 2, which can kill); poison drops
+// by 1 when get_ran(1, 0, 8) < 6, and again on another < 6 with trait 7.
+void Engine::poison_tick() {
+    bool any = false;
+    for (const auto& pc : party_pcs_) any = any || (pc.main_status == 1 && pc.status[2] > 0);
+    if (!any) return;
+    log("Poison:");
+    for (int i = 0; i < 6; ++i) {
+        auto& pc = party_pcs_[static_cast<size_t>(i)];
+        if (pc.main_status != 1 || pc.status[2] <= 0) continue;
+        damage_pc(i, get_ran(pc.status[2], 1, 6), 2);
+        if (get_ran(1, 0, 8) < 6) pc.status[2] = step_to_zero(pc.status[2]);
+        if (get_ran(1, 0, 8) < 6 && pc.traits[7] == 1) pc.status[2] = step_to_zero(pc.status[2]);
+    }
+}
+
+// FUN_1018_abab: "Disease:" and, for each living diseased PC, get_ran(1, 1,
+// 10): 1-2 poison 2, 3-4 slow 2, 5 drain 5 experience, 6-7 curse 3, 8
+// dumbfound 3, 9-10 "  %s unaffected."; then (a get_ran(1, 0, 7) thrown
+// away) disease drops by 1 on a second get_ran(1, 0, 7) of 0, or always with
+// an ability-0x43 item.
+void Engine::disease_tick() {
+    bool any = false;
+    for (const auto& pc : party_pcs_) any = any || (pc.main_status == 1 && pc.status[7] > 0);
+    if (!any) return;
+    log("Disease:");
+    for (int i = 0; i < 6; ++i) {
+        auto& pc = party_pcs_[static_cast<size_t>(i)];
+        if (pc.main_status != 1 || pc.status[7] <= 0) continue;
+        switch (get_ran(1, 1, 10)) {
+        case 1: case 2: poison_pc(i, 2); break;
+        case 3: case 4: slow_pc(i, 2); break;
+        case 5: drain_pc(i, 5); break;
+        case 6: case 7: curse_pc(i, 3); break;
+        case 8: dumbfound_pc(i, 3); break;
+        default: log("  " + pc.name + " unaffected."); break;
         }
-        if (pc.status[1] > 0) --pc.status[1];
-        if (pc.status[3] > 0) --pc.status[3];
-        else if (pc.status[3] < 0) ++pc.status[3];
-        if (pc.status[11] > 0) --pc.status[11];
-        if (pc.traits[10] && (party_age_ % 5 == 0) && pc.cur_health < pc.max_health) { // Recuperation
-            pc.cur_health = static_cast<int16_t>(pc.cur_health + 1);
+        get_ran(1, 0, 7);
+        if (get_ran(1, 0, 7) > 0 && !has_equipped_ability(i, 0x43)) continue;
+        pc.status[7] = step_to_zero(pc.status[7]);
+    }
+}
+
+// FUN_1018_ad72: "Acid:" and, for each living PC with acid (status 13),
+// get_ran(acid, 1, 6) magic damage (kind 3); acid drops by 1.
+void Engine::acid_tick() {
+    bool any = false;
+    for (const auto& pc : party_pcs_) any = any || (pc.main_status == 1 && pc.status[13] > 0);
+    if (!any) return;
+    log("Acid:");
+    for (int i = 0; i < 6; ++i) {
+        auto& pc = party_pcs_[static_cast<size_t>(i)];
+        if (pc.main_status != 1 || pc.status[13] <= 0) continue;
+        damage_pc(i, get_ran(pc.status[13], 1, 6), 3);
+        pc.status[13] = step_to_zero(pc.status[13]);
+    }
+}
+
+// The PCs' statuses each turn, after the party's age has moved on.
+// In combat (end of a round, FUN_1018_43f2): every 4th round bless and
+// haste/slow (status 1, 3) step toward 0 and an ability-0x2e item heals
+// get_ran(1, 0, word + 1); every round invulnerability, magic resistance,
+// sanctuary, Martyr's Shield, sleep and paralysis (4, 5, 8, 10, 11, 12) step
+// toward 0, and 1 in 11 an ability-0x2a item hastes + 1 ("Helm of speed
+// glows."), 0x2f blesses + 1 ("Necklace glows." / "Gauntlets glow." for
+// variety 0x13), 0x5f takes 2 bless ("%s starts dancing!"), and 1 in 13 a
+// 0x62 item poisons 2 ("%s feels ill."); poison every 2nd round, disease
+// every 3rd, acid every round.
+// Outside combat (FUN_1010_5889): statuses 4, 5, 8, 10, 11, 12 step toward 0
+// every turn and the poisoned blade (0) every 40th; poison every 50th turn
+// outdoors (20th in town), disease every 100th (25th), acid every turn;
+// health + 1 every 50th turn in town (+ 2 every 100th outdoors), spell points
+// + 1 every 40th (+ 2 every 80th); Recuperation (trait 10) heals 2 on
+// get_ran(1, 0, 10) == 1, Chronic Disease (trait 14) diseases 4 on
+// get_ran(1, 0, 110) == 1; every 4th turn bless and haste step toward 0 and an
+// ability-0x2e item heals get_ran(1, 0, word + 1) (x 4 outdoors, where it also
+// needs get_ran(1, 0, 10) == 5).
+void Engine::tick_statuses() {
+    const uint32_t age = party_age_;
+    const bool outdoors = mode_ == GameMode::Outdoors;
+    auto decay_fast = [&](PcRecord& pc) {
+        for (int k : {4, 5, 8, 10, 11, 12}) pc.status[static_cast<size_t>(k)] = step_to_zero(pc.status[static_cast<size_t>(k)]);
+    };
+    if (combat_mode_) {
+        if (age % 4 == 0) {
+            if (stealth_turns_ > 0) --stealth_turns_;
+            for (int i = 0; i < 6; ++i) {
+                auto& pc = party_pcs_[static_cast<size_t>(i)];
+                pc.status[1] = step_to_zero(pc.status[1]);
+                pc.status[3] = step_to_zero(pc.status[3]);
+                const int w = ability_word(pc, 0x2e);
+                if (w >= 0) heal_pc(i, get_ran(1, 0, w + 1));
+            }
+        }
+        for (int i = 0; i < 6; ++i) {
+            auto& pc = party_pcs_[static_cast<size_t>(i)];
+            if (pc.main_status != 1) continue;
+            decay_fast(pc);
+            if (has_equipped_ability(i, 0x2a) && get_ran(1, 0, 10) == 5) {
+                ++pc.status[3];
+                log("Helm of speed glows.");
+            }
+            for (const auto& it : pc.items) {
+                if (it.variety == 0 || !it.equipped || it.ability != 0x2f) continue;
+                if (get_ran(1, 0, 10) == 5) {
+                    ++pc.status[1];
+                    log(it.variety == 0x13 ? "Necklace glows." : "Gauntlets glow.");
+                }
+                break;
+            }
+            if (has_equipped_ability(i, 0x5f) && get_ran(1, 0, 10) == 5) {
+                pc.status[1] = static_cast<int16_t>(pc.status[1] - 2);
+                log(pc.name + " starts dancing!");
+            }
+            if (has_equipped_ability(i, 0x62) && get_ran(1, 0, 12) == 5) {
+                log(pc.name + " feels ill.");
+                poison_pc(i, 2);
+            }
+        }
+        if (age % 2 == 0) poison_tick();
+        if (age % 3 == 0) disease_tick();
+        acid_tick();
+        return;
+    }
+    for (auto& pc : party_pcs_) {
+        decay_fast(pc);
+        if (age % 40 == 0 && pc.status[0] > 0) pc.status[0] = step_to_zero(pc.status[0]);
+    }
+    if ((outdoors && age % 50 == 0) || (!outdoors && age % 20 == 0)) poison_tick();
+    if ((outdoors && age % 100 == 0) || (!outdoors && age % 25 == 0)) disease_tick();
+    acid_tick();
+    if (!outdoors ? age % 50 == 0 : age % 100 == 0) party_heal(outdoors ? 2 : 1);
+    if (!outdoors ? age % 40 == 0 : age % 80 == 0) party_restore_sp(outdoors ? 2 : 1);
+    for (int i = 0; i < 6; ++i) {
+        auto& pc = party_pcs_[static_cast<size_t>(i)];
+        if (pc.main_status != 1) continue;
+        if (pc.traits[10] > 0 && get_ran(1, 0, 10) == 1 && pc.cur_health < pc.max_health) heal_pc(i, 2);
+        if (pc.traits[14] > 0 && get_ran(1, 0, 110) == 1) disease_pc(i, 4);
+    }
+    if (age % 4 == 0) {
+        for (int i = 0; i < 6; ++i) {
+            auto& pc = party_pcs_[static_cast<size_t>(i)];
+            pc.status[1] = step_to_zero(pc.status[1]);
+            pc.status[3] = step_to_zero(pc.status[3]);
+            const int w = ability_word(pc, 0x2e);
+            if (w >= 0 && pc.cur_health < pc.max_health) {
+                if (outdoors && get_ran(1, 0, 10) != 5) continue;
+                int amt = get_ran(1, 0, w + 1);
+                if (outdoors) amt *= 4;
+                heal_pc(i, amt);
+            }
         }
     }
 }

@@ -1209,15 +1209,6 @@ void Engine::dumbfound_pc(int pc_idx, int amount) {
     show_help_tip(0x1c, 0);
 }
 
-void Engine::pc_add_status(int pc_idx, int status, int amount) {
-    if (pc_idx < 0 || pc_idx >= 6 || status < 0 || status >= 15) return;
-    auto& pc = party_pcs_[static_cast<size_t>(pc_idx)];
-    if (pc.main_status != 1 || amount <= 0) return;
-    auto& v = pc.status[static_cast<size_t>(status)];
-    v = static_cast<int16_t>(std::min(8, v + amount));
-    log(pc.name + (status == 7 ? " is diseased." : status == 9 ? " is dumbfounded." : " is affected."));
-}
-
 // A handler that returns 0 refuses the move onto its square (the dispatcher's
 // caller keeps the party where it was).
 void Engine::block_outdoor_move() {

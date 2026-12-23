@@ -25,6 +25,46 @@ uint8_t resist_bits(const GameTables& t, uint8_t sp) {
 }
 } // namespace
 
+// FUN_1018_a7f9(square, amount, kind, say, mode): damage to whatever stands
+// there. Off the 64x64 map nothing; antimagic stops fire, magic and cold
+// (kinds 1, 3, 5); amount < 1: "  No damage.". Unless mode is 10 or more,
+// creatures covering the square take it (FUN_10c0_4af4, credited to who, or
+// nobody during the monsters' turn); in combat a living PC standing there
+// (FUN_10b0_9676); outside combat the party, if there (FUN_10b0_958e). Mode
+// 1 hits everyone there, otherwise only the first. Nothing hit with say and
+// mode 0: "  Missed.".
+void Engine::square_damage(int x, int y, int amount, int kind, bool say, int mode, int who) {
+    if (x < 0 || x >= 64 || y < 0 || y >= 64) return;
+    const bool creatures = mode <= 9;
+    if (mode > 9) mode -= 10;
+    if (has_field_kind(x, y, 6) && (kind == 1 || kind == 3 || kind == 5)) return;
+    if (amount < 1) {
+        log("  No damage.");
+        return;
+    }
+    bool hit = false;
+    for (size_t i = 0; i < active_creatures_.size() && creatures && !hit; ++i) {
+        const auto& c = active_creatures_[i];
+        if (!c.active || c.species == 0) continue;
+        const int w = tables_.monster_width(c.species), h = tables_.monster_height(c.species);
+        if (x < c.x || x >= c.x + w || y < c.y || y >= c.y + h) continue;
+        monster_take_damage(i, in_monster_turn_ ? 7 : who, amount, 0, kind);
+        hit = mode != 1;
+    }
+    if (combat_mode_) {
+        for (int i = 0; i < 6 && !hit; ++i) {
+            if (party_pcs_[static_cast<size_t>(i)].main_status != 1 || !combat_pcs_[static_cast<size_t>(i)].placed) continue;
+            if (pc_spot(i) != std::make_pair(x, y)) continue;
+            damage_pc(i, amount, kind);
+            hit = mode != 1;
+        }
+    } else if (!hit && x == town_x_ && y == town_y_) {
+        damage_party(amount, kind, "");
+        hit = mode != 1;
+    }
+    if (say && mode == 0 && !hit) log("  Missed.");
+}
+
 // The death of creature m at the hands of who (0..5 a PC, 6 the party).
 // "  %s dies." (FUN_10d0_4b13), then FUN_10c0_5051: unless it was summoned
 // for under 100 turns, x = level x 2 experience goes to the killing PC
@@ -341,8 +381,8 @@ namespace e3 {
 //   else 3 / 2 action points, the PC becomes visible and is remembered as the
 //   last to shoot (DS 0x6ea6); "%s fires.", roll get_ran(1, 0, 100) - 5 x
 //   bonus - 10 + (webs / 3) x 5 against chance[skill]: "  Missed." or a hit
-//   on the creature there with the slayer bonus (FUN_1018_1915) as type 1300,
-//   and a poisoned missile (status 0, slot at PC + 0x6fc) poisons by status 0
+//   on the creature there with the slayer bonus (FUN_1018_1915) as type 1300
+//   (no creature: FUN_1018_a7f9 on the square), and a poisoned missile (status 0, slot at PC + 0x6fc) poisons by status 0
 //   (+ 1 with an ability-0x31 item).
 // Status 0 drops by 1 at the end. Returns the action points used.
 int Engine::pc_fire(int pc, int tx, int ty) {
@@ -438,9 +478,11 @@ int Engine::pc_fire(int pc, int tx, int ty) {
         return finish(ap);
     }
     TownCreature* m = monster_at_mut(tx, ty);
-    if (m == nullptr) return finish(ap);
-    const int mi = creature_index(m);
-    if (mi < 0) return finish(ap);
+    const int mi = m ? creature_index(m) : -1;
+    if (mi < 0) {
+        square_damage(tx, ty, dmg, 0, true, 0, pc); // FUN_1018_a7f9(target, damage, 0, 1, 0)
+        return finish(ap);
+    }
     const int spec = weapon_slay_bonus(missile.raw[10], active_creatures_[static_cast<size_t>(mi)]);
     monster_take_damage(static_cast<size_t>(mi), pc, dmg, spec, 1300);
     if (p.status[0] > 0 && p.weap_poisoned == missile.slot_index && active_creatures_[static_cast<size_t>(mi)].active) {

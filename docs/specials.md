@@ -807,7 +807,9 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   / 3) × 5 against chance[skill]: "  Missed." or a hit with the slayer bonus
   as type 1300; a poisoned missile (status 0, its slot at PC `+ 0x6fc`)
   poisons by status 0 (+ 1 with an ability-`0x31` item). Status 0 drops by 1.
-  Not ported: a shot at an empty square (`FUN_1018_a7f9`) and the exploding
+  A shot with no creature on the square goes to `FUN_1018_a7f9`
+  (`Engine::square_damage`): a PC standing there in combat, or the party
+  outside it, takes it; else "  Missed.". Not ported: the exploding
   missile's kill credit.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
@@ -815,8 +817,33 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   has `main_status` 1. Raise Dead brings back dead PCs (2) and Resurrect also
   dust (3); the engine's own "revive at Krizsan" option after a defeat
   revives them too. Lava, pits and the engine's door traps also go through
-  `damage_pc` (fire, weapon, weapon), with the engine's own amounts. Poison
-  ticks and Symbiosis's cost still stop at 1 health (the engine's own).
+  `damage_pc` (fire, weapon, weapon), with the engine's own amounts. The
+  engine's own Symbiosis spell and starvation still stop at 1 health.
+* PC statuses each turn. Outside combat (`FUN_1010_5889`): invulnerability,
+  magic resistance, sanctuary, Martyr's Shield, sleep and paralysis (4, 5, 8,
+  10, 11, 12) step toward 0 every turn, the poisoned blade (0) every 40th;
+  poison (`FUN_1018_aa1e`) every 50th turn outdoors and 20th in town, disease
+  (`FUN_1018_abab`) every 100th / 25th, acid (`FUN_1018_ad72`) every turn;
+  health + 1 every 50th turn in town (+ 2 every 100th outdoors), spell points
+  + 1 every 40th (+ 2 every 80th); Recuperation (trait 10) heals 2 on
+  `get_ran(1, 0, 10) == 1`, Chronic Disease (trait 14) diseases 4 on
+  `get_ran(1, 0, 110) == 1`; every 4th turn bless and haste/slow step toward
+  0, and an ability-`0x2e` item heals `get_ran(1, 0, word + 1)` (× 4 outdoors,
+  where it also needs `get_ran(1, 0, 10) == 5`). In combat, at the end of
+  each round (`FUN_1018_43f2`): every 4th round bless, haste/slow and the
+  party's hiding step down and the `0x2e` item heals; every round statuses 4,
+  5, 8, 10, 11, 12 step toward 0, and 1 in 11 an ability-`0x2a` item hastes
+  ("Helm of speed glows."), `0x2f` blesses ("Necklace glows." / "Gauntlets
+  glow."), `0x5f` takes 2 bless ("%s starts dancing!"), and 1 in 13 `0x62`
+  poisons 2 ("%s feels ill."); poison every 2nd round, disease every 3rd,
+  acid every round. Poison does `get_ran(poison, 1, 6)` poison damage and
+  drops 1 on `get_ran(1, 0, 8) < 6` (again with trait 7); disease rolls
+  `get_ran(1, 1, 10)`: poison 2, slow 2, drain 5 experience, curse 3,
+  dumbfound 3 or "  %s unaffected.", dropping 1 on a `get_ran(1, 0, 7)` of 0
+  (always with an ability-`0x43` item); acid does `get_ran(acid, 1, 6)`
+  magic damage and drops 1. All three go through `FUN_10b0_9676`, so they
+  can kill. Not ported: food (every 1000 turns in the EXE) is still the
+  engine's own.
 * Keep of Rentar-Ihrno 26: the ending screen (`FUN_1098_0e09`) is a log line.
 * `FUN_1090_03f3`'s spot search loops until a wandering location is more than
   4 squares from the party or outside the town rectangle; the EXE would hang if

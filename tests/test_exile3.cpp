@@ -1846,6 +1846,61 @@ int main(int argc, char** argv) {
                     eng.test_clear_fields();
                     check(rules_ok, "FUN_1090_2e2b: fire walls weighed against willingness, antimagic stops casters, doors opened by the hostile, one-way squares");
                 }
+                // FUN_1010_5889 PC status ticks in town and FUN_1018_a7f9.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.items.clear();
+                        pi.status.fill(0);
+                        pi.traits.fill(0);
+                        pi.skills[18] = 0;
+                        pi.max_health = pi.cur_health = 1000;
+                    }
+                    const uint32_t age0 = eng.test_age();
+                    // Poison every 20th turn in town: get_ran(3, 1, 6) kind 2, and no floor at 1.
+                    p0.status[2] = 3;
+                    eng.test_set_age(20);
+                    eng.test_tick_statuses();
+                    const int lost = 1000 - p0.cur_health;
+                    const bool poison_ok = lost >= 3 && lost <= 18 && p0.status[2] >= 2 && p0.status[2] <= 3;
+                    p0.cur_health = 1;
+                    p0.status[2] = 8;
+                    eng.test_tick_statuses();
+                    const bool no_floor = p0.cur_health == 0;
+                    // Not on other turns.
+                    p0.cur_health = 1000;
+                    p0.status[2] = 3;
+                    eng.test_set_age(21);
+                    eng.test_tick_statuses();
+                    const bool off_turn = p0.cur_health == 1000 && p0.status[2] == 3;
+                    p0.status[2] = 0;
+                    // Acid every turn: get_ran(2, 1, 6) magic, acid - 1.
+                    p0.status[13] = 2;
+                    eng.test_tick_statuses();
+                    const int alost = 1000 - p0.cur_health;
+                    const bool acid_ok = alost >= 2 && alost <= 12 && p0.status[13] == 1;
+                    p0.status[13] = 0;
+                    p0.cur_health = 1000;
+                    // Sleep steps toward 0 every turn.
+                    p0.status[11] = 3;
+                    eng.test_tick_statuses();
+                    const bool sleep_ok = p0.status[11] == 2;
+                    p0.status[11] = 0;
+                    // A missile at an empty square hits the party standing there.
+                    int before = 0;
+                    for (int i = 0; i < 6; ++i) before += eng.test_pc(i).cur_health;
+                    eng.test_square_damage(eng.test_party_pos().first, eng.test_party_pos().second, 20, 0, 0);
+                    int after = 0;
+                    for (int i = 0; i < 6; ++i) after += eng.test_pc(i).cur_health;
+                    const bool square_ok = after < before;
+                    eng.test_set_age(age0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(poison_ok && no_floor && off_turn && acid_ok && sleep_ok && square_ok,
+                          "FUN_1010_5889 / FUN_1018_aa1e / ad72: town poison every 20th turn with no floor, acid every turn, sleep wears off; FUN_1018_a7f9 hits the party");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;
