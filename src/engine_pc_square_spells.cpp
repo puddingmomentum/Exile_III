@@ -23,7 +23,7 @@ constexpr int kLockLevel[20] = {150, 120, 100, 90, 80, 80, 80, 70, 70, 70, 70, 7
 
 bool Engine::exe_square_spell_ported(int spell) const {
     switch (spell) {
-    case 18: case 42: case 51: case 59: case 60: return !combat_mode_;
+    case 7: case 18: case 34: case 42: case 51: case 59: case 60: return !combat_mode_;
     case 20: case 41: case 108: case 116: case 145: return spell != 145 || !combat_mode_;
     default: return false;
     }
@@ -84,6 +84,17 @@ void Engine::exe_square_spell(int caster, int spell, int x, int y) {
     const int lock_row = kLockLevel[std::min(19, std::max(0, static_cast<int>(pc.level)))];
 
     switch (spell) {
+    case 7: case 34: { // Scry Monster / Capture Soul on the creature there
+        TownCreature* m = nullptr;
+        for (auto& c : active_creatures_) {
+            if (c.active && c.species != 0 && x >= c.x && x < c.x + tables_.monster_width(c.species) &&
+                y >= c.y && y < c.y + tables_.monster_height(c.species)) { m = &c; break; }
+        }
+        if (!m) { log("  No monster there."); break; }
+        if (spell == 7) scry_monster(*m);
+        else capture_soul(*m);
+        break;
+    }
     case 18: case 145: // dispel (FUN_1018_9a2b code 11); 119 is in the table but priest 19 never comes here
         log("  You attempt to dispel.");
         pattern_effect(spell == 145 ? tables_.gorgon_pattern : tables_.single_pattern, {x, y}, 11, 7);
@@ -200,6 +211,129 @@ void Engine::exe_square_spell(int caster, int spell, int x, int y) {
     }
     default: break;
     }
+}
+
+// Scry Monster: sound 0x34, the species marked as seen (party + 0x7ab2 +
+// species) and its record shown (FUN_1008_1cd3; the engine's own summary).
+void Engine::scry_monster(const TownCreature& m) {
+    if (sfx_enabled_) assets_.play_sound(0x34);
+    if (m.species < 200) set_pbyte(0x7ab2 + m.species, 1);
+    auto rstr = [](uint8_t r) { return r >= 2 ? "Imm" : (r == 1 ? "Res" : "-"); };
+    const uint8_t s = m.species;
+    std::string body = monster_name(s) + " (Lv " + std::to_string(tables_.monster_lvl(s)) + ")\n" +
+                       "HP: " + std::to_string(m.hp) + "/" + std::to_string(m.max_hp) +
+                       "  |  Armor: " + std::to_string(tables_.monster_arm(s)) + "\n";
+    if (s < 200) {
+        body += "Mage: " + std::to_string(tables_.monst_mu[s]) + "  |  Priest: " + std::to_string(tables_.monst_cl[s]) +
+                "  |  Breath: " + std::to_string(tables_.monst_breath[s]) + "\n" +
+                "Res - Fire:" + rstr(tables_.monst_fire_res[s]) + " Cold:" + rstr(tables_.monst_cold_res[s]) +
+                " Pois:" + rstr(tables_.monst_poison_res[s]) + " Mag:" + rstr(tables_.monst_magic_res[s]);
+    }
+    show_popup("Scry Monster", body);
+}
+
+// FUN_1090_3bf8: resisted ("  %s resists.", sound 0x44) when Data48
+// 0x1dd0[level / 2] < get_ran(1, 0, 100) x 7 / 10, for ability 12, species
+// 123 and the species from 177; else it needs the soul crystal (special item
+// 25) and a one-square creature; the species goes in one of the four slots
+// at party + 0x791a (drawn, drawn again once if full).
+void Engine::capture_soul(TownCreature& m) {
+    static constexpr int kSoulResist[20] = {90, 90, 85, 80, 78, 75, 73, 60, 40, 30, 20, 10, 5, 2, 1, 0, 0, 0, 0, 0};
+    const int r = get_ran(1, 0, 100) * 7 / 10;
+    const int lvl = tables_.monster_lvl(m.species);
+    const uint8_t ability = m.species < 200 ? tables_.monst_ability[m.species] : 0;
+    if (kSoulResist[std::min(19, lvl / 2)] < r || ability == 12 || m.species == 123 || m.species > 176) {
+        log("  " + monster_name(m.species) + " resists.");
+        if (sfx_enabled_) assets_.play_sound(0x44);
+        return;
+    }
+    if (pbyte(0x3e) == 0) { log("Capture Soul: No soul crystal."); return; }
+    if (tables_.monster_width(m.species) > 1 || tables_.monster_height(m.species) > 1) {
+        log("Capture Soul: Monster is too big.");
+        return;
+    }
+    log("  " + monster_name(m.species) + " is recorded.");
+    int slot = get_ran(1, 0, 3);
+    if (pbyte(0x791a + slot * 2) != 0 || pbyte(0x791b + slot * 2) != 0) slot = get_ran(1, 0, 3);
+    set_pbyte(0x791a + slot * 2, m.species);
+    set_pbyte(0x791b + slot * 2, 0);
+    captured_soul_ = m.species;
+    log("Capture Soul: Success!");
+    log("  Caught in slot " + std::to_string(slot + 1) + ".");
+    if (sfx_enabled_) assets_.play_sound(0x35);
+}
+
+// FUN_10b0_6ea7: the caster's edge is (level + int) / 2 - the monster's level
+// x 2, + 20 with an ability 0x4b item equipped; up to ten rounds while both
+// stand: get_ran(1, 0, 100) + edge + (its dumbfounding - the caster's) x 5 +
+// the running score x 5, and d = get_ran(1, 1, 6). Under 30 the caster is
+// drained (or, out of points, dumbfounded + 2 and killed past 7); over 70
+// the caster drains the creature the same way.
+void Engine::mindduel(int caster, TownCreature& m) {
+    auto& pc = party_pcs_[static_cast<size_t>(caster)];
+    init_monster_sp(m);
+    int edge = (pc.level + pc.skills[2]) / 2 - tables_.monster_lvl(m.species) * 2;
+    if (has_equipped_ability(caster, 0x4b)) edge += 20;
+    if (m.attitude % 2 != 1) trigger_town_hostility("You attacked " + monster_name(m.species) + ".");
+    m.attitude = 1;
+    log("Mindduel!");
+    int score = 0;
+    for (int round = 0; round < 10 && pc.main_status == 1 && m.active; ++round) {
+        if (sfx_enabled_) assets_.play_sound(1);
+        const int r = get_ran(1, 0, 100) + edge + (m.status[9] - pc.status[9]) * 5 + score * 5;
+        const int d = get_ran(1, 1, 6);
+        if (r < 30) {
+            log("  " + pc.name + " is drained " + std::to_string(d) + ".");
+            m.sp += d;
+            ++score;
+            if (pc.cur_sp == 0) {
+                pc.status[9] = static_cast<int16_t>(pc.status[9] + 2);
+                log("  " + pc.name + " is dumbfounded.");
+                if (pc.status[9] > 7) {
+                    log("  " + pc.name + " is killed!");
+                    kill_pc(caster, 2);
+                }
+            } else {
+                pc.cur_sp = static_cast<int16_t>(std::max(0, pc.cur_sp - d));
+            }
+        }
+        if (r > 70) {
+            log("  " + pc.name + " drains " + std::to_string(d) + ".");
+            pc.cur_sp = static_cast<int16_t>(pc.cur_sp + d);
+            --score;
+            if (m.sp == 0) {
+                m.status[9] = static_cast<int16_t>(m.status[9] + 2);
+                log("  " + monster_name(m.species) + " is dumbfounded.");
+                if (m.status[9] > 7) monster_dies(m, caster);
+            } else {
+                m.sp = std::max(0, m.sp - d);
+            }
+        }
+    }
+}
+
+// FUN_10b0_91df: the soul to call, from the four slots (the EXE's dialog
+// 0x3dc; here one question per stored soul); it costs its level in spell
+// points ("Cast: Not enough spell points."), then a square is picked.
+void Engine::begin_simulacrum(int caster, int slot) {
+    const int start = slot;
+    for (; slot < 4; ++slot) {
+        if (pbyte(0x791a + slot * 2) != 0) break;
+    }
+    if (slot >= 4) {
+        if (start == 0) log("  No souls stored."); // the EXE shows its dialog with every slot empty
+        return;
+    }
+    const uint8_t sp = pbyte(0x791a + slot * 2);
+    const int lvl = tables_.monster_lvl(sp);
+    show_choice_popup("Simulacrum", "Slot " + std::to_string(slot + 1) + ": " + monster_name(sp) + " (level " + std::to_string(lvl) + ")",
+                      "Summon", "Next", [this, caster, slot, sp, lvl](bool yes) {
+                          if (!yes) { begin_simulacrum(caster, slot + 1); return; }
+                          if (party_pcs_[static_cast<size_t>(caster)].cur_sp < lvl) { log("Cast: Not enough spell points."); return; }
+                          simulacrum_species_ = sp;
+                          simulacrum_cost_ = lvl;
+                          begin_exe_target(caster, 35);
+                      });
 }
 
 // FUN_10b0_682f: Sanctify at the holy places, by town and square; texts

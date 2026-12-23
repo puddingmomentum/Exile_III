@@ -863,8 +863,7 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   one who needs it most (the caster for Resist Magic, Sanctuary, Martyr's
   Shield and Remove Curse). Shatter always leaves floor 0x4f (the EXE uses
   0x61 when DS `0x3dd2` ≥ 2). The spells that pick a square are phase 3b
-  below; Scry Monster and Capture Soul among them are still the engine's
-  own.
+  below; Scry Monster and Capture Soul are in the last table of phase 3a.
 
   Phase 3b: those spells put the game in DS `0x3d50` = 3 (`FUN_10b0_8837`
   keeps the spell, mage n / priest 100 + n, and the caster); a click goes to
@@ -972,8 +971,21 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   wall and a force barrier a lasting force wall; the obstruction test uses
   the terrain's obscurity alone (`FUN_1080_0917` also counts fields and
   objects); the Divine Thud scorch mark (`FUN_1038_1185`) is not drawn.
-  Still the engine's own: Scry Monster, Simulacrum, the two soul spells
-  (34, 52) and the item-cast spells (1000 + n).
+  The item-cast spells (1000 + n) are still the engine's own: they come
+  from the item-use routine `FUN_10c0_2c92`, which is not ported.
+
+  The last mage spells, through `FUN_1018_1f82`'s creature handlers in
+  combat and `FUN_10b0_6032` out of it (Scry and Capture Soul only; the
+  other two are combat spells, and the engine's own "  Can only cast in
+  combat." stands in for the EXE's spell list leaving them out). Neither
+  Scry nor Capture Soul angers the creature.
+
+  | Spell | Effect |
+  |---|---|
+  | 7 Scry Monster | sound 0x34, the species marked seen (party + 0x7ab2 + species), its record shown (`FUN_1008_1cd3`; the engine's own summary popup); out of combat with nobody there "  No monster there." |
+  | 34 Capture Soul | `FUN_1090_3bf8`: "  %s resists." (sound 0x44) when Data48 `0x1dd0`[level / 2] < get_ran(1, 0, 100) x 7 / 10, for ability 12, species 123 and species from 177; else without the soul crystal (special item 25) "Capture Soul: No soul crystal.", a creature over one square "Capture Soul: Monster is too big."; else "  %s is recorded.", the species in slot get_ran(1, 0, 3) of party + 0x791a (drawn again once if full), "Capture Soul: Success!", "  Caught in slot %d.", sound 0x35 |
+  | 52 Mindduel | no spell points; a creature with no mage or priest levels "  Can't duel: no magic."; it uses up a charge of a smoky crystal (ability 0x44; none: "  You need a smoky crystal."); `FUN_10b0_6ea7`: the creature turns hostile, "Mindduel!", then up to ten rounds while both stand: get_ran(1, 0, 100) + (level + int) / 2 − its level x 2 (+ 20 with an ability 0x4b item equipped) + (its dumbfounding − the caster's) x 5 + the score x 5, d = get_ran(1, 1, 6). Under 30: "  %s is drained %d.", it gains d, score + 1, and the caster loses d, or with no points left is dumbfounded + 2 ("  %s is dumbfounded."), killed past 7 ("  %s is killed!"). Over 70: "  %s drains %d.", the caster gains d, score − 1, and the creature loses d or is dumbfounded + 2, dying past 7 |
+  | 35 Simulacrum | before targeting, a stored soul is chosen (`FUN_10b0_91df`, dialog 0x3dc; here one question per stored soul, "  No souls stored." when none); it costs its level ("Cast: Not enough spell points."), paid at the square; it is summoned for get_ran(3, 1, 4) + int turns ("  Summon failed.") |
 
   The priest type-1 combat spells (the priest twin of `FUN_1018_b234`, which
   refuses in antimagic but has no encumbrance test). One-PC spells go to the

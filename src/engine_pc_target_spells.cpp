@@ -29,10 +29,8 @@ int Engine::exe_spell_type(int spell) const {
     return tables_.pc_spell_type[static_cast<size_t>(spell >= 100 ? 62 + n : n)];
 }
 
-// The targeted spells this port resolves. Scry Monster (7), the soul spells
-// (34, 52) and Simulacrum (35) are still the engine's own.
+// The targeted spells this port resolves (all of Data31 types 2 and 3).
 bool Engine::exe_target_spell_ported(int spell) const {
-    if (spell == 7 || spell == 34 || spell == 35 || spell == 52) return false;
     const int t = exe_spell_type(spell);
     return t == 2 || t == 3;
 }
@@ -190,7 +188,9 @@ void Engine::exe_resolve_spell(int caster, int spell, const std::vector<std::pai
     const int lv = pc.level / 2 + 1;
     const int intel = pc_stat_bonus(caster, 2);
     const int range = spell >= 100 ? tables_.pc_priest_range[static_cast<size_t>(n)] : tables_.pc_mage_range[static_cast<size_t>(n)];
-    const int cost = spell >= 100 ? tables_.pc_priest_cost[static_cast<size_t>(n)] : tables_.pc_mage_cost[static_cast<size_t>(n)];
+    // Mindduel takes nothing here; Simulacrum takes its soul's level (DS 0x48d4).
+    const int cost = spell == 52 ? 0 : (spell == 35 ? simulacrum_cost_ :
+                     (spell >= 100 ? tables_.pc_priest_cost[static_cast<size_t>(n)] : tables_.pc_mage_cost[static_cast<size_t>(n)]));
     last_caster_ = caster; // DS 0x6ea4
     const auto spot = pc_spot(caster);
     const int dim = town_dim();
@@ -310,12 +310,13 @@ void Engine::exe_resolve_spell(int caster, int spell, const std::vector<std::pai
             later_kind[i] = 3;
             continue;
         // Summons (FUN_1090_3f2c, friendly), "  Summon failed." if no room.
-        case 16: case 26: case 43: case 58: case 50: case 63: case 115: case 134: case 143: case 150: {
+        case 16: case 26: case 35: case 43: case 58: case 50: case 63: case 115: case 134: case 143: case 150: {
             missile(tg, 8);
             uint8_t sp = summon_species;
             int turns = 0;
             switch (spell) {
             case 16: turns = get_ran(3, 1, 4) + intel; break;
+            case 35: sp = simulacrum_species_; turns = get_ran(3, 1, 4) + intel; break;
             case 26: turns = get_ran(4, 1, 3) + intel; break;
             case 43: turns = get_ran(5, 1, 4) + intel; break;
             case 58: turns = get_ran(7, 1, 4) + intel; break;
@@ -342,9 +343,26 @@ void Engine::exe_resolve_spell(int caster, int spell, const std::vector<std::pai
         }
         if (ci < 0) { log("  Nobody there"); continue; }
         auto& m = active_creatures_[static_cast<size_t>(ci)];
-        if (m.attitude % 2 != 1) trigger_town_hostility("You attacked " + monster_name(m.species) + "."); // FUN_1070_23b9
+        if (m.attitude % 2 != 1 && spell != 7 && spell != 34)
+            trigger_town_hostility("You attacked " + monster_name(m.species) + "."); // FUN_1070_23b9
         const int mlevel = tables_.monster_lvl(m.species);
         switch (spell) {
+        case 7: scry_monster(m); break;
+        case 34: capture_soul(m); break;
+        case 52: { // a caster to duel and a smoky crystal (ability 0x44), used up
+            if (tables_.monst_mu[m.species] == 0 && tables_.monst_cl[m.species] == 0) { log("  Can't duel: no magic."); break; }
+            size_t slot = 0;
+            while (slot < pc.items.size() && slot < 24 && (pc.items[slot].variety == 0 || pc.items[slot].raw[10] != 0x44)) ++slot;
+            if (slot >= pc.items.size() || slot >= 24) { log("  You need a smoky crystal."); break; }
+            auto& it = pc.items[slot];
+            if (it.raw[7] != 0) {
+                it.raw[7] = static_cast<uint8_t>(it.raw[7] - 1);
+                it.charges = it.raw[7];
+                if (it.raw[7] == 0) pc.items.erase(pc.items.begin() + static_cast<long>(slot));
+            }
+            mindduel(caster, m);
+            break;
+        }
         case 4: monster_affect(m, 0, get_ran(intel + 2, 1, 6)); break;
         case 24: monster_affect(m, 0, get_ran(std::min(20, pc.level / 2 + intel), 1, 8)); break;
         case 10: case 36: monster_affect(m, 2, intel / 2 + 2); break;

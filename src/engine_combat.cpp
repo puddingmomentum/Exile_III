@@ -1406,9 +1406,14 @@ void Engine::cast_spell(const SpellDef& sp) {
         begin_exe_square(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);
         return;
     }
+    // Simulacrum and Mindduel are combat spells only (FUN_10b0_3a72 has no
+    // case for them); the message is the engine's own.
+    if (!sp.is_priest && !combat_mode_ && (sp.id == 35 || sp.id == 52)) { log("  Can only cast in combat."); return; }
     // Spells cast at targets (FUN_1018_c3d1 / c5b3, resolved by FUN_1018_1f82).
     if (combat_mode_ && mode_ == GameMode::Town && exe_target_spell_ported(sp.is_priest ? 100 + sp.id : sp.id)) {
-        if (!exe_combat_cast_blocked(selected_pc_)) begin_exe_target(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);
+        if (exe_combat_cast_blocked(selected_pc_)) return;
+        if (!sp.is_priest && sp.id == 35) begin_simulacrum(selected_pc_);
+        else begin_exe_target(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);
         return;
     }
     if ((!sp.is_priest && !(combat_mode_ && sp.id == 29) && exe_mage_spell(selected_pc_, sp.id)) ||

@@ -2258,6 +2258,81 @@ int main(int argc, char** argv) {
                     check(types && placed && spark && poisoned && far_paid && fireball && picks && arrows && cursed && not_undead && wall,
                           "FUN_1018_1f82: Spark, Minor Poison, out of range, Fireball, Flame Arrows picks (FUN_1018_1ae6), Curse, Turn Undead, Wall of Force");
                 }
+                // Scry Monster, Capture Soul, Mindduel, Simulacrum.
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    const size_t n0 = eng.test_creature_count();
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.status.fill(0);
+                        pi.items.clear();
+                        pi.main_status = 1;
+                        pi.max_health = pi.cur_health = 1000;
+                    }
+                    p0.cur_sp = p0.max_sp = 500;
+                    p0.level = 10;
+                    eng.test_set_combat(true);
+                    const auto [px, py] = eng.test_party_pos();
+                    int fx = 0, fy = 0;
+                    size_t foe = n0;
+                    bool placed = false;
+                    for (int dx = -3; dx <= 3 && !placed; ++dx) {
+                        for (int dy = -3; dy <= 3 && !placed; ++dy) {
+                            if (std::abs(dx) < 2 && std::abs(dy) < 2) continue;
+                            foe = eng.test_add_creature(1, px + dx, py + dy, 1, 2);
+                            if (eng.test_monster_can_enter(foe, px + dx, py + dy) &&
+                                eng.test_monster_sees(foe, px, py)) { placed = true; fx = px + dx; fy = py + dy; break; }
+                            eng.test_truncate_creatures(n0);
+                        }
+                    }
+                    const uint8_t crystal = eng.test_pbyte(0x3e);
+                    std::array<uint8_t, 8> slots{};
+                    for (int k = 0; k < 8; ++k) slots[static_cast<size_t>(k)] = eng.test_pbyte(0x791a + k);
+                    bool scry = false, no_crystal = false, caught = false, big_resists = false, no_magic = false,
+                         no_crystal_duel = false, dueled = false, summoned = false;
+                    if (placed) {
+                        eng.test_set_pbyte(0x7ab2 + 1, 0);
+                        eng.test_exe_resolve_spell(0, 7, {{fx, fy}}); // Scry: species 1 marked seen
+                        scry = eng.test_pbyte(0x7ab2 + 1) == 1;
+                        eng.test_close_all_popups();
+                        for (int k = 0; k < 8; ++k) eng.test_set_pbyte(0x791a + k, 0);
+                        eng.test_set_pbyte(0x3e, 0);
+                        eng.test_exe_resolve_spell(0, 34, {{fx, fy}}); // level 0..1: never resists, but no crystal
+                        no_crystal = eng.test_log_contains("Capture Soul: No soul crystal.");
+                        eng.test_set_pbyte(0x3e, 1);
+                        eng.test_capture_soul(static_cast<int>(foe));
+                        for (int k = 0; k < 4; ++k) caught = caught || eng.test_pbyte(0x791a + k * 2) == 1;
+                        eng.test_creature(foe).species = 181; // species past 176 always resist
+                        eng.test_capture_soul(static_cast<int>(foe));
+                        big_resists = eng.test_log_contains("  " + eng.test_monster_name(181) + " resists.");
+                        eng.test_exe_resolve_spell(0, 52, {{fx, fy}}); // 181 casts nothing
+                        no_magic = eng.test_log_contains("  Can't duel: no magic.");
+                        eng.test_creature(foe).species = 22; // a caster
+                        eng.test_exe_resolve_spell(0, 52, {{fx, fy}});
+                        no_crystal_duel = eng.test_log_contains("  You need a smoky crystal.");
+                        const int sp_before = p0.cur_sp;
+                        eng.test_mindduel(0, static_cast<int>(foe));
+                        dueled = eng.test_log_contains("Mindduel!") && (p0.cur_sp != sp_before || eng.test_creature(foe).sp >= 0);
+                        eng.test_creature(foe).active = false;
+                        // Simulacrum: the chosen soul at the square, its level paid
+                        eng.test_set_simulacrum(1, 3);
+                        const size_t before = eng.test_creature_count();
+                        const int sp1 = p0.cur_sp;
+                        eng.test_exe_resolve_spell(0, 35, {{fx, fy}});
+                        summoned = eng.test_creature_count() > before && p0.cur_sp == sp1 - 3 &&
+                                   eng.test_creature(eng.test_creature_count() - 1).species == 1;
+                    }
+                    eng.test_set_pbyte(0x3e, crystal);
+                    for (int k = 0; k < 8; ++k) eng.test_set_pbyte(0x791a + k, slots[static_cast<size_t>(k)]);
+                    eng.test_clear_fields();
+                    eng.test_set_combat(false);
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(placed && scry && no_crystal && caught && big_resists && no_magic && no_crystal_duel && dueled && summoned,
+                          "Scry Monster, Capture Soul (FUN_1090_3bf8), Mindduel (FUN_10b0_6ea7), Simulacrum");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;

@@ -463,6 +463,9 @@ public:
     void test_begin_exe_target(int pc, int spell) { begin_exe_target(pc, spell); }
     void test_exe_target_pick(int x, int y) { exe_target_pick(x, y); }
     void test_exe_square_spell(int pc, int spell, int x, int y) { exe_square_spell(pc, spell, x, y); }
+    void test_capture_soul(int ci) { capture_soul(active_creatures_[static_cast<size_t>(ci)]); }
+    void test_mindduel(int pc, int ci) { mindduel(pc, active_creatures_[static_cast<size_t>(ci)]); }
+    void test_set_simulacrum(uint8_t sp, int cost) { simulacrum_species_ = sp; simulacrum_cost_ = cost; }
     void test_targeting_space() { if (targeting_.active && targeting_.exe) exe_target_space(); }
     const TargetState& test_targeting() const { return targeting_; }
     const std::vector<FloorField>& test_fields() const { return fields_; }
@@ -582,6 +585,14 @@ public:
     void test_talk_special(int node) { talk_special(node, TalkTopic{}); }
     void test_close_all_popups() { for (int i = 0; i < 64 && popup_.active; ++i) test_answer(false); }
     uint8_t test_pbyte(int off) const { return pbyte(off); }
+    // Whether the message log (its last 50 lines, wrapping undone) holds `msg`.
+    bool test_log_contains(const std::string& msg) const {
+        auto squash = [](const std::string& t) { std::string r; for (char c : t) if (c != ' ') r += c; return r; };
+        std::string all;
+        for (const auto& l : transcript_) all += squash(l);
+        return all.find(squash(msg)) != std::string::npos;
+    }
+    std::string test_monster_name(uint8_t sp) const { return monster_name(sp); }
     void test_set_pbyte(int off, uint8_t v) { set_pbyte(off, v); }
     uint8_t test_tile(int x, int y) const { return current_tile(x, y); }
     uint8_t test_terrain_blocked(uint8_t tile) const { return tables_.terrain_blocked[tile]; }
@@ -876,6 +887,10 @@ private:
     bool exe_priest_combat_spell(int caster, int spell);        // the priest twin of FUN_1018_b234, type-1 spells
     int exe_spell_type(int spell) const;
     void crumble_wall(int x, int y);                            // FUN_10b0_6d91
+    void capture_soul(TownCreature& m);                         // FUN_1090_3bf8
+    void mindduel(int caster, TownCreature& m);                 // FUN_10b0_6ea7
+    void scry_monster(const TownCreature& m);                   // FUN_1018 group D 7 / FUN_10b0_6032
+    void begin_simulacrum(int caster, int slot = 0);            // FUN_10b0_91df and the cost test
     bool exe_square_spell_ported(int spell) const;
     void begin_exe_square(int caster, int spell);               // FUN_10b0_3a72 / 4937 into DS 0x3d50 = 3
     void exe_square_spell(int caster, int spell, int x, int y); // FUN_10b0_6032
@@ -1039,6 +1054,8 @@ private:
     int firewalk_turns_ = 0;
     int detect_life_turns_ = 0;
     uint8_t captured_soul_ = 0;
+    uint8_t simulacrum_species_ = 0; // DS 0x48d2: the soul Simulacrum calls
+    int simulacrum_cost_ = 0;        // DS 0x48d4: its level, the spell points it takes
     int selected_pc_ = 0;
     int inv_scroll_ = 0;
     bool facing_left_ = false;
