@@ -1519,6 +1519,7 @@ int main(int argc, char** argv) {
                 }
                 // FUN_1018_4929 / FUN_1090_0b24 / FUN_1018_5d0b: the monsters' turn, in town.
                 {
+                    eng.test_clear_fields(); // earlier tests leave clouds round the party
                     auto party = std::array<e3::PcRecord, 6>{};
                     for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
                     for (int i = 0; i < 6; ++i) {
@@ -1788,6 +1789,62 @@ int main(int argc, char** argv) {
                           "FUN_10c0_5051: the killer gets level x 2 and everyone max(1, level x 2 / 6); short summons give nothing");
                     check(per_level && levelled && capped,
                           "FUN_10b0_20b5 / FUN_10d0_284b: experience scaled by level, per-level need from race and traits, level-up gains, nothing at 50");
+                }
+                // FUN_1090_2e2b: the step rules.
+                {
+                    eng.test_clear_fields();
+                    const size_t n0 = eng.test_creature_count();
+                    const auto [px, py] = eng.test_party_pos();
+                    // A square 2 from the party with a free square beside it, away from the party.
+                    int sx = -1, sy = -1, dx = 0;
+                    for (int ox = -3; ox <= 3 && sx < 0; ++ox) {
+                        for (int oy = -3; oy <= 3 && sx < 0; ++oy) {
+                            if (std::abs(ox) < 2 && std::abs(oy) < 2) continue;
+                            for (int d : {1, -1}) {
+                                const size_t ci = eng.test_add_creature(13, px + ox, py + oy, 1, 2);
+                                const bool ok = eng.test_monster_can_enter(ci, px + ox, py + oy) &&
+                                                eng.test_monster_can_enter(ci, px + ox + d, py + oy);
+                                eng.test_truncate_creatures(n0);
+                                if (ok) { sx = px + ox; sy = py + oy; dx = d; break; }
+                            }
+                        }
+                    }
+                    bool rules_ok = sx >= 0;
+                    if (rules_ok) {
+                        const int tx = sx + dx;
+                        // Species 13 (level 4): willingness get_ran(1, 1, 2) + health / 20.
+                        const size_t weak = eng.test_add_creature(13, sx, sy, 1, 2);
+                        eng.test_creature(weak).hp = 0;
+                        const bool open_ok = eng.test_monster_step_rules(weak, tx, sy);
+                        eng.test_add_field(tx, sy, 0, 0, 10, 2); // fire wall
+                        const bool fire_blocks = !eng.test_monster_step_rules(weak, tx, sy);
+                        eng.test_creature(weak).hp = 200; // + 10: willing
+                        const bool fire_braved = eng.test_monster_step_rules(weak, tx, sy);
+                        eng.test_clear_fields();
+                        // Antimagic keeps a caster out (species 27, a mage).
+                        const size_t mage = eng.test_add_creature(27, sx, sy, 1, 2);
+                        eng.test_creature(mage).hp = 200;
+                        eng.test_add_field(tx, sy, 0, 3, 12, 6);
+                        const bool antimagic = !eng.test_monster_step_rules(mage, tx, sy) && eng.test_monster_step_rules(weak, tx, sy);
+                        eng.test_clear_fields();
+                        // An unlocked door: a hostile creature opens it (+ 4) and waits; a docile one doesn't.
+                        const uint8_t floor = eng.test_tile(tx, sy);
+                        eng.test_set_tile(tx, sy, 103);
+                        eng.test_creature(weak).attitude = 0;
+                        const bool docile_door = !eng.test_monster_step_rules(weak, tx, sy) && eng.test_tile(tx, sy) == 103;
+                        eng.test_creature(weak).attitude = 1;
+                        const bool opened = !eng.test_monster_step_rules(weak, tx, sy) && eng.test_tile(tx, sy) == 107;
+                        // A one-way square (0xf8) won't let it step to smaller x.
+                        eng.test_set_tile(tx, sy, floor);
+                        const uint8_t here = eng.test_tile(sx, sy);
+                        eng.test_set_tile(sx, sy, 0xf8);
+                        const bool one_way = eng.test_monster_step_rules(weak, sx + 1, sy) && !eng.test_monster_step_rules(weak, sx - 1, sy);
+                        eng.test_set_tile(sx, sy, here);
+                        rules_ok = open_ok && fire_blocks && fire_braved && antimagic && docile_door && opened && one_way;
+                    }
+                    eng.test_truncate_creatures(n0);
+                    eng.test_clear_fields();
+                    check(rules_ok, "FUN_1090_2e2b: fire walls weighed against willingness, antimagic stops casters, doors opened by the hostile, one-way squares");
                 }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");

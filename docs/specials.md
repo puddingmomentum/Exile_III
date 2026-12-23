@@ -689,9 +689,27 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   when `get_ran(1, 0, 100)` (× 2 / 200 for magic resistance) + mod − 25
   (sleep) or − 15 (paralysis) beats Data48 `0x1dd0`[level / 2].
 
-  Not ported: stepping (`FUN_1090_2e2b`) is simplified to no impassable
-  terrain, PCs, creatures, force or fire walls, quickfire or blades; the EXE
-  weighs fields against level and health, breaks barriers and opens doors.
+  Stepping (`Engine::monster_step`): in combat the squares are checked first
+  (`FUN_1080_0fee` / `0cff`: on the map, inside the area, not impassable, in
+  combat not terrain `0xed`..`0xf2` or `0x4e`, no PC or other creature), then
+  the step rules (`FUN_1090_2e2b`); outside combat the rules come first, so
+  a door opens even when the square behind it is taken. The rules: a one-way
+  square (terrain `0xf7`..`0xfa`) only lets the creature off in its
+  direction; willingness w = `get_ran(1, 1, level / 2)` (20 for ability
+  `0xd`) + health / 20, halved for a caster and for a docile creature; a
+  caster won't enter antimagic; a fire wall needs w ≥ 3 (ability `0x16`
+  ignores it), a force wall 4, an ice wall 5 (ability `0x17` ignores it), a
+  sleep cloud, blade wall or quickfire 8, a stinking cloud 4, a web 3 (m_type
+  12 ignores it). Terrain 7, 10, 13, 16, 78, 101, 118, 133, 151, 153, 187,
+  200 and 237..242 blocks; lava (75, 76) only takes creatures fire can't
+  hurt; an unlocked door (103, 120, 135) blocks, and a creature that isn't
+  docile (or friendly outside combat) opens it (+ 4, sound 58); 172 blocks
+  docile creatures; 86 in an outdoor fight lets the creature leave ("Monster
+  escaped!"). Not ported: fire and force barriers (a hostile caster breaks
+  one when `get_ran(1, 0, 100)` < mage × 10 + priest × 4), crates and
+  barrels (pushed aside), and the damage on entering a field
+  (`FUN_1090_29b3`), which the engine's field tick covers its own way; the
+  engine keeps none of those objects.
   In combat a PC a hostile creature steps away from (and not hidden, status
   8) gets one free melee attack (`FUN_1018_0edd`). The free attack a parrying
   PC (DS `0x4972` > 99) gets when a creature steps next to it isn't ported

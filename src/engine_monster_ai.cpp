@@ -265,12 +265,11 @@ void Engine::tick_monster_statuses() {
 
 // --- stepping (FUN_1090_2465 .. 2244, 1d48) ----------------------------------
 
-// FUN_1080_0fee and FUN_1090_2e2b, simplified: every square of the creature
-// at (x, y) must be on the map and inside the area (FUN_1080_02e9), not
-// impassable, without a PC (in combat any living one; outside, the party),
-// another creature, or a force wall, fire wall, quickfire or blade field.
-// The EXE weighs fields against the creature's level and health, opens and
-// breaks doors and barriers, and pushes crates; none of that is ported.
+// FUN_1080_0fee / 0cff: every square of the creature at (x, y) must be on
+// the map and inside the area (FUN_1080_02e9), not impassable (FUN_1080_14f9:
+// terrain block >= 3), in combat not terrain 0xed..0xf2 or 0x4e, and
+// without a PC (in combat any living one; outside, the party) or another
+// creature. (A force barrier, which the engine doesn't keep, also blocks.)
 bool Engine::monster_can_enter(size_t ci, int x, int y) const {
     const auto& m = active_creatures_[ci];
     const int w = tables_.monster_width(m.species), h = tables_.monster_height(m.species);
@@ -278,21 +277,121 @@ bool Engine::monster_can_enter(size_t ci, int x, int y) const {
         for (int j = 0; j < h; ++j) {
             const int sx = x + i, sy = y + j;
             if (outside_monster_area(sx, sy)) return false;
-            if (tables_.is_impassable(current_tile(sx, sy))) return false;
+            const uint8_t t = current_tile(sx, sy);
+            if (tables_.is_impassable(t)) return false;
+            if (combat_mode_ && ((t >= 0xed && t <= 0xf2) || t == 0x4e)) return false;
             if (combat_mode_ ? pc_at_combat(sx, sy) != -1 : (sx == town_x_ && sy == town_y_)) return false;
             const auto* o = monster_at(sx, sy);
             if (o != nullptr && o != &m) return false;
-            for (int k : {2, 3, 7, 8}) if (has_field_kind(sx, sy, k)) return false;
         }
     }
     return true;
 }
 
-// FUN_1090_2465 / 28d4 / 24e8: one step by (dx, dy) if the square takes it.
-bool Engine::monster_step(size_t ci, int dx, int dy) {
+namespace {
+// The EXE's field bits (town + 0x426 and the object grid at - 0x19e4) as the
+// engine's fields hold them (Engine::add_field row / col / kind).
+enum class FieldTest { Fire, Force, Ice, Antimagic, Stink, Sleep, Blades, Quickfire, Web };
+bool field_is(const FloorField& f, FieldTest t) {
+    switch (t) {
+    case FieldTest::Fire: return f.kind == 2 && f.col != 4;
+    case FieldTest::Ice: return f.kind == 2 && f.col == 4;
+    case FieldTest::Force: return f.kind == 3;
+    case FieldTest::Antimagic: return f.kind == 6;
+    case FieldTest::Quickfire: return f.kind == 7;
+    case FieldTest::Blades: return f.kind == 8;
+    case FieldTest::Web: return f.kind == 1;
+    case FieldTest::Stink: return f.kind == 0 && f.row == 0 && f.col == 2;
+    case FieldTest::Sleep: return f.kind == 0 && f.row == 0 && f.col == 3;
+    }
+    return false;
+}
+} // namespace
+
+// FUN_1090_2e2b(to, mode, creature): may the creature step onto (x, y)?
+//   From a one-way square (terrain 0xf7..0xfa) not against its direction
+//   (0xf7 no step to larger y, 0xf8 to smaller x, 0xf9 to smaller y, 0xfa to
+//   larger x).
+//   Willingness w = get_ran(1, 1, level / 2) (20 for ability 0xd) + health /
+//   20, halved for a caster and for a docile creature (attitude 0). Into
+//   antimagic (town + 0x426 bit 8) no caster; fire wall (4) needs w >= 3
+//   (ability 0x16 ignores it), force wall (2) w >= 4, ice wall (0x20) w >= 5
+//   (ability 0x17 ignores it), sleep cloud (0x80), blade wall (0x40) and
+//   quickfire w >= 8, stinking cloud (0x10) w >= 4, web w >= 3 (m_type 12
+//   ignores it).
+//   (Fire and force barriers, crates and barrels: the engine keeps none.)
+//   Terrain there: 7, 10, 13, 16, 78, 101, 118, 133, 151, 153, 187, 200,
+//   237..242 block; lava (75, 76) only takes a creature that fire can't hurt
+//   (resistance 2); an unlocked door (103, 120, 135) blocks, and a creature
+//   that isn't docile (or friendly outside combat: FUN_1090_2960) opens it
+//   (+ 4, sound 58); 172 blocks docile creatures; 86 in an outdoor fight lets
+//   the creature leave the field ("Monster escaped!"); the rest are fine.
+bool Engine::monster_step_rules(size_t ci, int x, int y) {
     auto& m = active_creatures_[ci];
-    const int nx = m.x + dx, ny = m.y + dy;
-    if (!monster_can_enter(ci, nx, ny)) return false;
+    const uint8_t here = current_tile(m.x, m.y);
+    if ((here == 0xf7 && y > m.y) || (here == 0xf8 && x < m.x) || (here == 0xf9 && y < m.y) || (here == 0xfa && x > m.x))
+        return false;
+    const uint8_t sp = m.species;
+    const bool caster = sp < 200 && (tables_.monst_mu[sp] || tables_.monst_cl[sp]);
+    const uint8_t ab = sp < 200 ? tables_.monst_ability[sp] : 0;
+    int w = ab == 0xd ? 20 : get_ran(1, 1, (sp < 200 ? tables_.monst_level[sp] : 0) / 2);
+    w += m.hp / 20;
+    if (caster) w /= 2;
+    if (m.attitude == 0) w /= 2;
+    auto has = [&](FieldTest t) {
+        for (const auto& f : fields_) if (f.x == x && f.y == y && field_is(f, t)) return true;
+        return false;
+    };
+    if (has(FieldTest::Antimagic) && caster) return false;
+    if (has(FieldTest::Fire) && ab != 0x16 && w < 3) return false;
+    if (has(FieldTest::Force) && w < 4) return false;
+    if (has(FieldTest::Ice) && ab != 0x17 && w < 5) return false;
+    if (has(FieldTest::Sleep) && w < 8) return false;
+    if (has(FieldTest::Blades) && w < 8) return false;
+    if (has(FieldTest::Quickfire) && w < 8) return false;
+    if (has(FieldTest::Stink) && w < 4) return false;
+    if (has(FieldTest::Web) && monster_m_type(sp) != 12 && w < 3) return false;
+    // FUN_1090_2960: docile, or friendly while no hostile creature is about.
+    const bool timid = m.attitude == 0 || (m.attitude == 2 && !combat_mode_);
+    const uint8_t t = current_tile(x, y);
+    switch (t) {
+    case 7: case 10: case 13: case 16: case 78: case 101: case 118: case 133:
+    case 151: case 153: case 187: case 200: case 237: case 238: case 239: case 240: case 241: case 242:
+        return false;
+    case 75: case 76:
+        return sp < 200 && tables_.monst_fire_res[sp] >= 2;
+    case 103: case 120: case 135:
+        if (!timid) {
+            set_town_tile(x, y, static_cast<uint8_t>(t + 4));
+            if (sfx_enabled_) assets_.play_sound(58);
+        }
+        return false;
+    case 172:
+        return !timid;
+    case 86:
+        if (combat_mode_ && encounter_.active) {
+            m.active = false;
+            log("Monster escaped!");
+        }
+        return false;
+    default:
+        return true;
+    }
+}
+
+// FUN_1090_2465 / 28d4 / 24e8: one step by (dx, dy). In combat the squares
+// are checked first (FUN_1080_0fee), then the step rules (FUN_1090_2e2b);
+// outside combat the rules come first, so a door opens even when someone
+// stands behind it.
+bool Engine::monster_step(size_t ci, int dx, int dy) {
+    const int nx = active_creatures_[ci].x + dx, ny = active_creatures_[ci].y + dy;
+    if (combat_mode_) {
+        if (!monster_can_enter(ci, nx, ny) || !monster_step_rules(ci, nx, ny)) return false;
+    } else {
+        if (!monster_step_rules(ci, nx, ny) || !monster_can_enter(ci, nx, ny)) return false;
+    }
+    auto& m = active_creatures_[ci];
+    if (!m.active) return false;
     m.x = static_cast<uint8_t>(nx);
     m.y = static_cast<uint8_t>(ny);
     return true;

@@ -446,6 +446,10 @@ public:
     void test_monster_affect(size_t i, int what, int amount) { monster_affect(active_creatures_[i], what, amount); }
     bool test_monster_toward(size_t i, int x, int y) { return monster_toward(i, x, y); }
     bool test_monster_can_enter(size_t i, int x, int y) const { return monster_can_enter(i, x, y); }
+    bool test_monster_step_rules(size_t i, int x, int y) { return monster_step_rules(i, x, y); }
+    void test_add_field(int x, int y, int row, int col, int turns, int kind) { add_field(x, y, row, col, turns, kind); }
+    void test_clear_fields() { fields_.clear(); }
+    void test_set_tile(int x, int y, uint8_t t) { set_town_tile(x, y, t); }
     void test_truncate_creatures(size_t n) { if (n < active_creatures_.size()) active_creatures_.resize(n); }
     void test_pattern_effect(int which, int x, int y, int code) {
         pattern_effect(which == 0 ? tables_.single_pattern : (which == 1 ? tables_.blast_pattern : tables_.gorgon_pattern), {x, y}, code);
@@ -808,7 +812,8 @@ private:
     void monster_sleep(TownCreature& m, int mod, int which, int amount); // FUN_1090_3a64
     void fold_engine_statuses(TownCreature& c);
     void tick_monster_statuses();                               // FUN_1018_5d0b
-    bool monster_can_enter(size_t ci, int x, int y) const;      // FUN_1080_0fee / FUN_1090_2e2b (simplified)
+    bool monster_can_enter(size_t ci, int x, int y) const;      // FUN_1080_0fee
+    bool monster_step_rules(size_t ci, int x, int y);           // FUN_1090_2e2b
     bool monster_step(size_t ci, int dx, int dy);               // FUN_1090_2465
     bool monster_toward(size_t ci, int tx, int ty);             // FUN_1090_2005
     bool monster_away(size_t ci, int tx, int ty);               // FUN_1090_2244
