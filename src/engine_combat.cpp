@@ -1395,6 +1395,17 @@ void Engine::cast_spell(const SpellDef& sp) {
         consume_ap(ported_ap);
         return;
     }
+    // Spells cast at a square (DS 0x3d50 = 3, resolved by FUN_10b0_6032).
+    if (exe_square_spell_ported(sp.is_priest ? 100 + sp.id : sp.id)) {
+        if (combat_mode_ && !sp.is_priest && exe_combat_cast_blocked(selected_pc_)) return;
+        if (combat_mode_ && sp.is_priest) {
+            const auto [cx, cy] = pc_spot(selected_pc_);
+            if (has_field_kind(cx, cy, 6)) { log("  Not in antimagic field."); return; }
+        }
+        if (mode_ != GameMode::Town) { log("  Can't target outside town."); return; }
+        begin_exe_square(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);
+        return;
+    }
     // Spells cast at targets (FUN_1018_c3d1 / c5b3, resolved by FUN_1018_1f82).
     if (combat_mode_ && mode_ == GameMode::Town && exe_target_spell_ported(sp.is_priest ? 100 + sp.id : sp.id)) {
         if (!exe_combat_cast_blocked(selected_pc_)) begin_exe_target(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);

@@ -2120,6 +2120,61 @@ int main(int argc, char** argv) {
                     check(minor && party_bless && avatar && placed && cursed && diseased && circle && not_typed,
                           "Priest combat cast: Minor Bless, Bless Party, Avatar, Curse All, Pestilence, Protective Circle");
                 }
+                // FUN_10b0_6032 spells cast at a square (phase 3b).
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    eng.test_clear_fields();
+                    eng.test_set_combat(false);
+                    p0.cur_sp = p0.max_sp = 300;
+                    p0.level = 19;
+                    const auto [px, py] = eng.test_party_pos();
+                    // a free floor square next to the party, in sight
+                    int fx = -1, fy = -1;
+                    for (int dx = -1; dx <= 1 && fx < 0; ++dx)
+                        for (int dy = -1; dy <= 1 && fx < 0; ++dy)
+                            if ((dx || dy) && eng.test_terrain_blocked(eng.test_tile(px + dx, py + dy)) == 0) { fx = px + dx; fy = py + dy; }
+                    bool barrier = false, broken = true, quick = false, anti = false, dispel = false, outside = false, nothing = false;
+                    if (fx >= 0) {
+                        const uint8_t floor = eng.test_tile(fx, fy);
+                        eng.test_exe_square_spell(0, 42, fx, fy); // Fire Barrier: a lasting fire wall
+                        for (const auto& f : eng.test_fields()) barrier = barrier || (f.x == fx && f.y == fy && f.kind == 2 && f.turns < 0);
+                        bool gone = false;
+                        for (int k = 0; k < 20 && !gone; ++k) { // Dispel Barrier: a roll each try
+                            eng.test_exe_square_spell(0, 41, fx, fy);
+                            gone = true;
+                            for (const auto& f : eng.test_fields()) gone = gone && !(f.x == fx && f.y == fy && f.turns < 0);
+                        }
+                        broken = gone;
+                        eng.test_exe_square_spell(0, 60, fx, fy); // Quickfire
+                        for (const auto& f : eng.test_fields()) quick = quick || (f.x == fx && f.y == fy && f.kind == 7);
+                        eng.test_clear_fields();
+                        eng.test_exe_square_spell(0, 51, fx, fy); // Antimagic Cloud
+                        for (const auto& f : eng.test_fields()) anti = anti || (f.x == fx && f.y == fy && f.kind == 6);
+                        eng.test_clear_fields();
+                        eng.test_add_field(fx, fy, 0, 1, 10, 3); // a force wall
+                        eng.test_exe_square_spell(0, 18, fx, fy); // Dispel Fields takes it
+                        dispel = true;
+                        for (const auto& f : eng.test_fields()) dispel = dispel && !(f.x == fx && f.y == fy && f.kind == 3);
+                        // Unlock on a locked door (0x68), then back.
+                        eng.test_set_tile(fx, fy, 0x68);
+                        bool opened = false;
+                        for (int k = 0; k < 20 && !opened; ++k) {
+                            eng.test_exe_square_spell(0, 20, fx, fy);
+                            opened = eng.test_tile(fx, fy) == 0x67;
+                        }
+                        eng.test_set_tile(fx, fy, floor);
+                        nothing = opened;
+                        const int sp0 = p0.cur_sp;
+                        eng.test_exe_square_spell(0, 42, -5, -5); // off the town: nothing paid
+                        outside = p0.cur_sp == sp0;
+                    }
+                    eng.test_clear_fields();
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(fx >= 0 && barrier && broken && quick && anti && dispel && nothing && outside,
+                          "FUN_10b0_6032: Fire Barrier, Dispel Barrier, Quickfire, Antimagic Cloud, Dispel Fields, Unlock, outside town");
+                }
                 // FUN_1018_1f82 combat spells cast at targets (phase 3a-ii).
                 {
                     auto party = std::array<e3::PcRecord, 6>{};

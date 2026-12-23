@@ -147,6 +147,7 @@ struct GameTables {
     std::array<int16_t, 124> pc_spell_type{};           // Data31 + 0: how FUN_1018_b234 casts mage spell n (n) / priest spell n (62 + n): 0 at once, 1 untargeted, 2 one target, 3 several
     std::array<uint8_t, 81> spray_pattern{};            // Data32 + 0x692: centre and its 4 neighbours
     std::array<uint8_t, 81> pair_pattern{};             // Data32 + 0x6e4: a 2x2 square from the centre
+    std::array<std::pair<uint8_t, uint8_t>, 16> town32_barriers{}; // Data41 + 0x190: the magic barriers Dispel Barrier breaks in town 32
     std::array<uint8_t, 81> circle_pattern{};           // Data48 + 0x8a6: Protective Circle's rings (field codes 4, 8, 9, 6)
     std::array<uint8_t, 81> disc_pattern{};             // Data32 + 0x82c: a 7x7 disc
     std::array<std::array<uint8_t, 81>, 8> wall_patterns{}; // Data32 + 0x87e + r * 0x51: a wall in 8 turns (DS 0x63e)

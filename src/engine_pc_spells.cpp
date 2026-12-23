@@ -302,16 +302,8 @@ bool Engine::exe_priest_spell(int caster, int spell) {
         log("  You send out a burst of energy.");
         pay();
         if (mode_ == GameMode::Town) {
-            static constexpr uint8_t kWalls[9] = {111, 112, 113, 128, 129, 130, 143, 144, 145};
             for (int x = town_x_ - 1; x < town_x_ + 2; ++x) {
-                for (int y = town_y_ - 1; y < town_y_ + 2; ++y) {
-                    if (outside_monster_area(x, y)) continue;
-                    const uint8_t t = current_tile(x, y);
-                    if (std::find(std::begin(kWalls), std::end(kWalls), t) == std::end(kWalls)) continue;
-                    if (sfx_enabled_) assets_.play_sound(0x3c);
-                    set_town_tile(x, y, 0x4f); // 0x61 when DS 0x3dd2 >= 2, which the engine doesn't keep
-                    log("  Barrier crumbles.");
-                }
+                for (int y = town_y_ - 1; y < town_y_ + 2; ++y) crumble_wall(x, y);
             }
         }
         break;
@@ -523,6 +515,19 @@ bool Engine::poison_weapon(int idx, int amount) {
 // antimagic field."), and an awkwardness (FUN_1090_41c3) over 1 means "Cast:
 // Too encumbered." and the PC's turn.
 // Returns false for a spell this covers not.
+// FUN_10b0_6d91: a Data48 0x30b0 wall on the square crumbles to floor 0x4f
+// (0x61 when DS 0x3dd2 >= 2, which the engine doesn't keep), "  Barrier
+// crumbles.", sound 0x3c.
+void Engine::crumble_wall(int x, int y) {
+    static constexpr uint8_t kWalls[9] = {111, 112, 113, 128, 129, 130, 143, 144, 145};
+    if (outside_monster_area(x, y)) return;
+    const uint8_t t = current_tile(x, y);
+    if (std::find(std::begin(kWalls), std::end(kWalls), t) == std::end(kWalls)) return;
+    if (sfx_enabled_) assets_.play_sound(0x3c);
+    set_town_tile(x, y, 0x4f);
+    log("  Barrier crumbles.");
+}
+
 // FUN_1018_b234's refusals before any spell: in antimagic, or with
 // awkwardness (FUN_1090_41c3) over 1.
 bool Engine::exe_combat_cast_blocked(int caster) {

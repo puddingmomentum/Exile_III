@@ -161,6 +161,7 @@ struct TargetState {
     // The EXE's pickers (FUN_1018_c3d1 / c5b3, phase 3a-ii).
     bool exe = false;
     bool exe_multi = false;   // Data31 type 3: several targets
+    bool exe_square = false;  // FUN_10b0_6032's square spells (DS 0x3d50 = 3)
     bool exe_wall = false;    // a wall that turns with space (DS 0x63e)
     int exe_spell = 0;        // mage n, priest 100 + n
     int exe_caster = 0;
@@ -461,6 +462,7 @@ public:
     }
     void test_begin_exe_target(int pc, int spell) { begin_exe_target(pc, spell); }
     void test_exe_target_pick(int x, int y) { exe_target_pick(x, y); }
+    void test_exe_square_spell(int pc, int spell, int x, int y) { exe_square_spell(pc, spell, x, y); }
     void test_targeting_space() { if (targeting_.active && targeting_.exe) exe_target_space(); }
     const TargetState& test_targeting() const { return targeting_; }
     const std::vector<FloorField>& test_fields() const { return fields_; }
@@ -582,6 +584,7 @@ public:
     uint8_t test_pbyte(int off) const { return pbyte(off); }
     void test_set_pbyte(int off, uint8_t v) { set_pbyte(off, v); }
     uint8_t test_tile(int x, int y) const { return current_tile(x, y); }
+    uint8_t test_terrain_blocked(uint8_t tile) const { return tables_.terrain_blocked[tile]; }
     int test_town() const { return town_id_; }
     bool test_town_hostile() const { return town_hostile_; }
     void test_make_town_hostile() { trigger_town_hostility("Test."); }
@@ -871,7 +874,14 @@ private:
     bool exe_priest_spell(int caster, int spell);               // FUN_10b0_4937 (phase 2)
     bool exe_mage_combat_spell(int caster, int spell);          // FUN_1018_b234 type-1 spells (phase 3a-i)
     bool exe_priest_combat_spell(int caster, int spell);        // the priest twin of FUN_1018_b234, type-1 spells
-    int exe_spell_type(int spell) const;                        // Data31: mage n / priest 100 + n
+    int exe_spell_type(int spell) const;
+    void crumble_wall(int x, int y);                            // FUN_10b0_6d91
+    bool exe_square_spell_ported(int spell) const;
+    void begin_exe_square(int caster, int spell);               // FUN_10b0_3a72 / 4937 into DS 0x3d50 = 3
+    void exe_square_spell(int caster, int spell, int x, int y); // FUN_10b0_6032
+    void exe_sanctify(int x, int y);                            // FUN_10b0_682f
+    bool fire_barrier_at(int x, int y) const;                   // FUN_1038_0521 (the engine's stand-in)
+    bool force_barrier_at(int x, int y) const;                  // FUN_1038_063b (the engine's stand-in)                        // Data31: mage n / priest 100 + n
     bool exe_target_spell_ported(int spell) const;
     bool exe_combat_cast_blocked(int caster);                   // FUN_1018_b234's antimagic / encumbrance refusals
     void begin_exe_target(int caster, int spell);               // FUN_1018_c3d1 / c5b3

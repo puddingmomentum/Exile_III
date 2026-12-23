@@ -100,6 +100,12 @@ void Engine::begin_exe_target(int caster, int spell) {
 // count is used up.
 void Engine::exe_target_pick(int x, int y) {
     auto& t = targeting_;
+    if (t.exe_square) {
+        t.active = false;
+        exe_square_spell(t.exe_caster, t.exe_spell, x, y);
+        consume_ap(combat_mode_ ? 6 : 3);
+        return;
+    }
     if (!t.exe_multi) {
         const std::vector<std::pair<int, int>> one{{x, y}};
         exe_resolve_spell(t.exe_caster, t.exe_spell, one, t.exe_pattern);
@@ -134,6 +140,10 @@ void Engine::exe_target_pick(int x, int y) {
 // Space: a wall turns (DS 0x63e + 1, mod 8); several targets cast now.
 void Engine::exe_target_space() {
     auto& t = targeting_;
+    if (t.exe_square) {
+        exe_target_pick(t.x, t.y);
+        return;
+    }
     if (t.exe_wall) {
         t.exe_rotation = (t.exe_rotation + 1) % 8;
         t.exe_pattern = tables_.wall_patterns[static_cast<size_t>(t.exe_rotation)];

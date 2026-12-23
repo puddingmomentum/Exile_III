@@ -862,10 +862,37 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   Protection) goes to (DS `0x3de4`, `FUN_10b0_3486`); the engine picks the
   one who needs it most (the caster for Resist Magic, Sanctuary, Martyr's
   Shield and Remove Curse). Shatter always leaves floor 0x4f (the EXE uses
-  0x61 when DS `0x3dd2` ≥ 2). The spells that pick a square (mage Scry,
-  Unlock, Capture Soul, Dispel Barrier / Fields, barriers, Quickfire,
-  Antimagic Cloud; priest Sanctify, Move Mountains, Dispel Fields: the
-  targeting mode, DS `0x3d50` = 3) are still the engine's own.
+  0x61 when DS `0x3dd2` ≥ 2). The spells that pick a square are phase 3b
+  below; Scry Monster and Capture Soul among them are still the engine's
+  own.
+
+  Phase 3b: those spells put the game in DS `0x3d50` = 3 (`FUN_10b0_8837`
+  keeps the spell, mage n / priest 100 + n, and the caster); a click goes to
+  `FUN_10b0_6032`. Out of combat that is mage Dispel Fields, Unlock, Dispel
+  Barrier, the barriers, Quickfire, Antimagic Cloud and priest Sanctify, Move
+  Mountains, Dispel Field; in combat the mage spells of Data31 type 2 go to
+  `FUN_1018_1f82` (phase 3a-ii), leaving Unlock, Dispel Barrier, Sanctify and
+  Move Mountains here. Off the town's area: "  Can't target outside town."
+  and nothing is paid; otherwise the points go, and a square over 4
+  obscurity from the party says "  Can't see target.".
+
+  | Spell | Effect |
+  |---|---|
+  | 18 / priest 45 Dispel Fields | "  You attempt to dispel.", dispel (area code 11) on the square / the Data32 `0x7da` area |
+  | priest 16 Move Mountains | "  You blast the area.", a Data48 `0x30b0` wall crumbles (`FUN_10b0_6d91`, as Shatter) |
+  | 42 / 59 Fire / Force Barrier | a wall or a creature there: "  Target space obstructed."; in antimagic it fails 3 in 4 / 2 in 3 ("  Failed."); else "  You create the barrier." |
+  | 60 Quickfire | not on a solid wall or a barrier, 1 in 2 in antimagic; clears the square's other fields ("  You create quickfire." / "  Failed.") |
+  | 51 Antimagic Cloud | antimagic on every square within 2 and in sight of it, but the far corners |
+  | 20 Unlock | by door terrain (0x67, 0x78, 0x87 families): unlocked "  Door already unlocked."; locked / magic-locked (+1, +2) open (− 1 / − 2) when 135 − Data48 `0x298a`[min(level, 19)] > get_ran(1, 0, 100) − 5 × int + town level / 10 × 5 ("  Door unlocked.", else "  Didn't work."); +3 "  Didn't work."; +4 "  It's open, silly!"; +5 "  Doesn't work on portculli."; else "  Wrong terrain type." |
+  | 41 Dispel Barrier | a barrier: broken ("  Barrier broken.") when 120 − the same table > the same roll (− 8 for fire); else a magic lock (0x69, 0x7a, 0x89) breaks (− 2, "The magic lock breaks!"); in town 32 the Data41 `0x190` barriers give dialog 0xcf9, 6 experience each, a flag (party + 0xc0a + i, 0xbf6 + i from the 10th) and terrain 0; else "  No barrier there." |
+  | priest 8 Sanctify | `FUN_10b0_682f`: the holy places by town and square (texts from list 0x3c, 0x34, 0x3d, 0x42, 0x39, 0x3f; flags 0x253, 0x26c, 0x47b..0x47f, 0x19d, 0x1a8, 0x2f1 / 0x867; experience; groups 200 / 201; in towns 4..7 at (20, 14) the party is struck down; in town 62 dialog 0xe27 takes every magic item); else "  Nothing happens." |
+
+  The engine keeps no barrier objects: a fire barrier is a lasting fire wall
+  and a force barrier a lasting force wall (both made by these spells only,
+  not the towns' own), which Dispel Barrier recognises. Not done: town 62's
+  extra byte (party − 0x7b3d) and clearing its chop time, the refresh of
+  erased specials (`FUN_10d8_43ab`; the engine checks the flags as it goes),
+  and the town-32 barriers' removal when the town is entered again.
 
   Phase 3a-i: in combat, mage casting is `FUN_1018_b234`, which reads a type
   for each spell (Data31: 0 acts at once through `FUN_10b0_3a72`, 1 is

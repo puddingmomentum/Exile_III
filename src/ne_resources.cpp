@@ -365,6 +365,12 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         }
     }
     {
+        const auto d41 = read_segment(41);
+        if (d41.size() >= 0x190 + 32) {
+            for (size_t i = 0; i < 16; ++i) tables.town32_barriers[i] = {d41[0x190 + i * 2], d41[0x191 + i * 2]};
+        }
+    }
+    {
         const auto d31 = read_segment(31);
         if (d31.size() >= 124 * 2) {
             for (size_t i = 0; i < 124; ++i) tables.pc_spell_type[i] = read_i16(d31.data() + i * 2);
