@@ -84,11 +84,8 @@ void Engine::init_spellbook() {
         {60, false, 12, 7, TargetMode::Tile,  mname(60, "Quickfire"),       "Spreading inferno!", {}},
         {61, false, 12, 7, TargetMode::Enemy, mname(61, "Death Arrows"),    "Lethal death barrage", {}},
     };
-    // Mage spell points from Data48 0x256e (FUN_10b0_3a72); -1 keeps the engine's.
-    for (auto& sp : spells_.mage_spells) {
-        if (sp.id >= 0 && sp.id < 62 && tables_.pc_mage_cost[static_cast<size_t>(sp.id)] > 0)
-            sp.sp_cost = tables_.pc_mage_cost[static_cast<size_t>(sp.id)];
-    }
+    // Spell points from Data48 0x256e (mage, FUN_10b0_3a72) and 0x25ea (priest,
+    // FUN_10b0_4937) are applied after the priest list below.
     spells_.priest_spells = {
         {0,  true, 1,  1, TargetMode::None,  pname(0,  "Minor Bless"),      "Bless party 10t", {}},
         {1,  true, 1,  1, TargetMode::None,  pname(1,  "Minor Heal"),       "Heal 8-16 HP", {}},
@@ -153,6 +150,14 @@ void Engine::init_spellbook() {
         {60, true, 10, 7, TargetMode::None,  pname(60, "Word of Recall"),   "Return to Emergence", {}},
         {61, true, 9,  7, TargetMode::None,  pname(61, "Major Cleansing"),  "Cure all party ills", {}},
     };
+    for (auto& sp : spells_.mage_spells) {
+        if (sp.id >= 0 && sp.id < 62 && tables_.pc_mage_cost[static_cast<size_t>(sp.id)] > 0)
+            sp.sp_cost = tables_.pc_mage_cost[static_cast<size_t>(sp.id)];
+    }
+    for (auto& sp : spells_.priest_spells) {
+        if (sp.id >= 0 && sp.id < 62 && tables_.pc_priest_cost[static_cast<size_t>(sp.id)] > 0)
+            sp.sp_cost = tables_.pc_priest_cost[static_cast<size_t>(sp.id)];
+    }
 }
 
 bool Engine::init(const Config& cfg, std::string& error) {

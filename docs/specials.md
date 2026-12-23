@@ -830,12 +830,43 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   | 29 Resist Magic | magic resistance + int + `get_ran(2, 1, 2)` + 2 ("  %s protected.") |
   | 57 Protection | that much invulnerability, and every PC magic resistance + int + level / 3 + 4 ("  Party protected.") |
 
-  Not ported yet: the PC Resist Magic and Protection go to (DS `0x3de4`,
-  chosen by `FUN_10b0_3486`) is the caster here; the mage spells that pick a
-  square (Scry, Unlock, Capture Soul, Dispel Barrier / Fields, the barriers,
-  Quickfire, Antimagic Cloud: `FUN_10b0_3a72` sets the targeting mode, DS
-  `0x3d50` = 3), the combat spells (`FUN_1018_b234` and its target routines)
-  and all priest spells (`FUN_10b0_4937`) are still the engine's own.
+  Phase 2: priest spell points come from Data48 `0x25ea` (Ritual - Sanctify
+  50, Raise Dead 25, ...), and the priest spells that act at once are
+  `FUN_10b0_4937`'s (sound `0x18`):
+
+  | Spell | Effect |
+  |---|---|
+  | 4 Location | the party's position ("  Spell fails, somehow." in town 200) |
+  | 7 / 25 Minor Manna / Manna | max(0, int × 2 + level / 3 + `get_ran(4, 1, 2)`) food (a third for Minor) |
+  | 13 Light | light + 210 |
+  | 15 / 50 Summon Spirit / Guardian | species `0x7d` / `0x7a`, `get_ran(2 / 6, 1, 4)` + int turns; no points if it fails |
+  | 34 Sticks to Snakes | int / 3 + level / 6 + `get_ran(1, 0, 1)` snakes (100 1 in 8, else 99) |
+  | 43 Summon Host | `0x7e` and 4 of `0x7d` |
+  | 23 Detect Life / 37 Firewalk | detect + `get_ran(1, 0, 6)` + 6 / firewalk + level / 12 + 2 |
+  | 44 Shatter | walls of Data48 `0x30b0` round the party crumble ("  Barrier crumbles.") |
+  | 60 Word of Recall | outdoors, not in a boat or on a horse: outdoor (7, 8) / (84, 84), then town 21 |
+  | 1 / 20 / 39 heals | `get_ran(spell / 6 × 2 + 2, 1, 4)` on one PC |
+  | 2 / 11 poison cures | poison − (`get_ran(1, 0, 2)` + 1 / 3 + int / 2) |
+  | 19 Awaken / 24 Cure Paralysis | sleep / paralysis to 0 |
+  | 27 / 28 | disease / dumbfounding − (`get_ran(1, 0, 2)` + int / 2 + 2 / 1) |
+  | 36 Cleanse | webs and disease to 0 |
+  | 5 Sanctuary / 35 Martyr's Shield | hiding + level / 4 + int / shield + max(1, `get_ran((level + 5) / 5, 1, 3)` + int) |
+  | 6 Symbiosis | moves health from the caster, each point costing 1 when `get_ran(1, 0, 100)` + level / 2 + int × 3 < 100 and 1 more under 50 |
+  | 47 Revive / 49 Destone / 33 Remove Curse | heal 250 and cure poison / stone to normal / each curse off when `get_ran(1, 0, 200)` − int × 10 < 60 |
+  | 40 Raise Dead / 56 Resurrect | need a resurrection balm (ability `0xd`, used up); Raise Dead turns the dead to dust 1 in level / 2, else raises at 1 health with Str, Dex and Int over 1 each − 1; Resurrect raises any fallen PC at 1 health, each of those stats − 1 half the time |
+  | 21 / 46 / 54 party heals | `get_ran(spell / 7 + int, 1, 4)` each; Revive All twice that and poison − int − 3 |
+  | 30 Cure All Poison | poison − int − 3 for everyone |
+  | 42 / 48 / 61 | everyone: hiding + level / 6 + int / sleep − int × 2 − 6 and slowing off / webs and disease off |
+
+  Not ported yet: the EXE asks which PC a one-PC spell (and Resist Magic /
+  Protection) goes to (DS `0x3de4`, `FUN_10b0_3486`); the engine picks the
+  one who needs it most (the caster for Resist Magic, Sanctuary, Martyr's
+  Shield and Remove Curse). Shatter always leaves floor 0x4f (the EXE uses
+  0x61 when DS `0x3dd2` ≥ 2). The spells that pick a square (mage Scry,
+  Unlock, Capture Soul, Dispel Barrier / Fields, barriers, Quickfire,
+  Antimagic Cloud; priest Sanctify, Move Mountains, Dispel Fields: the
+  targeting mode, DS `0x3d50` = 3) and the combat spells (`FUN_1018_b234`
+  and its target routines) are still the engine's own.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

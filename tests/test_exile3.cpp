@@ -1944,6 +1944,66 @@ int main(int argc, char** argv) {
                     check(costs && light && ident && stealth && resist && no_map && beast && not_phase1,
                           "FUN_10b0_3a72: Data48 0x256e costs, Light, Identify, Stealth, Resist Magic, Magic Map needs a sapphire, Summon Beast");
                 }
+                // FUN_10b0_4937 priest spells that act at once (phase 2).
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.status.fill(0);
+                        pi.main_status = 1;
+                        pi.max_health = pi.cur_health = 100;
+                    }
+                    const auto& tb = eng.test_tables();
+                    const bool costs = tb.pc_priest_cost[1] == 1 && tb.pc_priest_cost[8] == 50 && tb.pc_priest_cost[40] == 25;
+                    p0.cur_sp = p0.max_sp = 300;
+                    // Minor Heal on the most hurt PC: get_ran(2, 1, 4).
+                    auto& p2 = eng.test_pc_mut(2);
+                    p2.cur_health = 50;
+                    eng.test_exe_priest_spell(0, 1);
+                    const bool heal = p2.cur_health >= 52 && p2.cur_health <= 58 && p0.cur_sp == 299;
+                    // Cure Poison on the most poisoned: get_ran(1, 0, 2) + 3 + int / 2.
+                    p2.status[2] = 8;
+                    eng.test_exe_priest_spell(0, 11);
+                    const bool cure = p2.status[2] < 8 && p2.status[2] >= 0;
+                    // Awaken / Cleanse.
+                    p2.status[11] = 4;
+                    eng.test_exe_priest_spell(0, 19);
+                    p2.status[6] = 3; p2.status[7] = 3;
+                    eng.test_exe_priest_spell(0, 36);
+                    const bool awake = p2.status[11] == 0 && p2.status[6] == 0 && p2.status[7] == 0;
+                    // Light Heal All: everyone healed the same.
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i).cur_health = 10;
+                    eng.test_exe_priest_spell(0, 21);
+                    const int h = eng.test_pc(1).cur_health;
+                    bool all_same = h > 10;
+                    for (int i = 0; i < 6; ++i) all_same = all_same && eng.test_pc(i).cur_health == h;
+                    // Raise Dead needs a resurrection balm.
+                    p2.main_status = 2;
+                    p0.items.clear();
+                    const int sp0 = p0.cur_sp;
+                    eng.test_exe_priest_spell(0, 40);
+                    const bool needs_balm = p2.main_status == 2 && p0.cur_sp < sp0;
+                    e3::PcItem balm;
+                    balm.variety = 7;
+                    balm.ability = 0xd;
+                    p0.items.push_back(balm);
+                    p0.level = 2; // dust 1 in level / 2 = 1: always
+                    eng.test_exe_priest_spell(0, 40);
+                    const bool dust = p2.main_status == 3 && p0.items.empty();
+                    p0.items.push_back(balm);
+                    eng.test_exe_priest_spell(0, 56); // Resurrect: dust back at 1 health
+                    const bool resurrected = p2.main_status == 1 && p2.cur_health == 1;
+                    // Manna adds food; combat spells aren't phase 2.
+                    const uint32_t food0 = eng.test_food();
+                    eng.test_exe_priest_spell(0, 25);
+                    const bool manna = eng.test_food() >= food0;
+                    const bool not_phase2 = !eng.test_exe_priest_spell(0, 3);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(costs && heal && cure && awake && all_same && needs_balm && dust && resurrected && manna && not_phase2,
+                          "FUN_10b0_4937: Data48 0x25ea costs, Minor Heal / Cure Poison on the neediest, Awaken, Cleanse, Light Heal All, Raise Dead's balm and dust, Resurrect, Manna");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;

@@ -141,6 +141,7 @@ struct GameTables {
     std::array<uint8_t, 20> summon_weak{};              // Data48 + 0x775: Weak Summoning
     std::array<uint8_t, 16> summon_normal{};            // Data48 + 0x789: Summoning
     std::array<uint8_t, 16> summon_major{};             // Data48 + 0x799: Major Summoning
+    std::array<int16_t, 62> pc_priest_cost{};           // Data48 + 0x25ea: SP of priest spell 0..61 (FUN_10b0_4937)
     std::array<int16_t, 62> pc_mage_cost{};             // Data48 + 0x256e: SP of mage spell 0..61 (FUN_10b0_3a72)
     std::array<uint8_t, 5> pc_summon_beast{};           // Data48 + 0x3072: Summon Beast species
     std::array<uint8_t, 20> pc_summon_weak{};           // Data48 + 0x3077: Weak Summoning

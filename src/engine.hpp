@@ -441,6 +441,7 @@ public:
     int test_last_shooter() const { return last_shooter_; }
     void test_tick_statuses() { tick_statuses(); }
     bool test_exe_mage_spell(int pc, int spell) { return exe_mage_spell(pc, spell); }
+    bool test_exe_priest_spell(int pc, int spell) { return exe_priest_spell(pc, spell); }
     int test_light_level() const { return light_level_; }
     int test_stealth() const { return stealth_turns_; }
     void test_square_damage(int x, int y, int amount, int kind, int who) { square_damage(x, y, amount, kind, true, 0, who); }
@@ -843,6 +844,8 @@ private:
     void heal_pc(int pc, int amount);                           // FUN_10b0_1463
     bool summon_creature(uint8_t species, int x, int y, uint8_t attitude, int turns); // FUN_1090_3f2c
     bool exe_mage_spell(int caster, int spell);                 // FUN_10b0_3a72 (phase 1)
+    bool exe_priest_spell(int caster, int spell);               // FUN_10b0_4937 (phase 2)
+    int priest_target(int caster, int spell) const;             // DS 0x3de4 (FUN_10b0_3486), approximated
     void square_damage(int x, int y, int amount, int kind, bool say, int mode, int who); // FUN_1018_a7f9
     void poison_tick();                                         // FUN_1018_aa1e
     void disease_tick();                                        // FUN_1018_abab

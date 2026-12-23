@@ -156,4 +156,331 @@ bool Engine::exe_mage_spell(int caster, int spell) {
     return true;
 }
 
+// The PC a priest spell goes to (DS 0x3de4, chosen by FUN_10b0_3486). The
+// EXE asks; the engine picks the living PC who needs it most: the most hurt
+// for heals, the one with the most of the status for cures, a fallen one
+// (main status 2..4) for raising, any other PC for Symbiosis.
+int Engine::priest_target(int caster, int spell) const {
+    int best = -1, best_v = -1;
+    for (int i = 0; i < 6; ++i) {
+        const auto& p = party_pcs_[static_cast<size_t>(i)];
+        int v = -1;
+        switch (spell) {
+        case 40: v = p.main_status == 2 ? 1 : -1; break;               // Raise Dead
+        case 49: v = p.main_status == 4 ? 1 : -1; break;               // Destone
+        case 56: v = (p.main_status >= 2 && p.main_status <= 4) ? 1 : -1; break; // Resurrect
+        default:
+            if (p.main_status != 1) break;
+            if (spell == 6 && i == caster) break;
+            if (spell == 2 || spell == 11) v = p.status[2];
+            else if (spell == 19) v = p.status[11];
+            else if (spell == 24) v = p.status[12];
+            else if (spell == 27) v = p.status[7];
+            else if (spell == 28) v = p.status[9];
+            else if (spell == 36) v = p.status[6] + p.status[7];
+            else if (spell == 5 || spell == 35 || spell == 33) v = i == caster ? 1 : 0;
+            else v = p.max_health - p.cur_health;
+            break;
+        }
+        if (v > best_v) { best_v = v; best = i; }
+    }
+    return best;
+}
+
+// FUN_10b0_4937(caster, spell), the cases that act at once. Every cast plays
+// sound 0x18; the spell's points (Data48 0x25ea) are taken as noted; "int" is
+// the Intelligence bonus.
+//   4 Location: "  Spell fails, somehow." in town 200; else the party's
+//     position ("  You're at: x %d  y %d.", outdoors in world squares).
+//   7 / 25 Minor Manna / Manna: max(0, int x 2 + level / 3 + get_ran(4, 1,
+//     2)) food (a third for Minor Manna), "  You gain %d food.".
+//   13 Light: light + 210.
+//   15 / 50 Summon Spirit / Guardian: species 0x7d / 0x7a for get_ran(2 / 6,
+//     1, 4) + int turns; no points if it fails.
+//   34 Sticks to Snakes: int / 3 + level / 6 + get_ran(1, 0, 1) snakes
+//     (species 100 1 in 8, else 99), each get_ran(2, 1, 5) + int turns.
+//   43 Summon Host: species 0x7e, then 4 of 0x7d, each get_ran(2, 1, 4) +
+//     int turns.
+//   23 Detect Life: "  Monsters now on map.", detect (party + 0xc70) +
+//     get_ran(1, 0, 6) + 6.
+//   37 Firewalk: "  You are now firewalking.", firewalk (+ 0xc71) + level /
+//     12 + 2.
+//   44 Shatter: "  You send out a burst of energy."; each square round the
+//     party that is one of Data48 0x30b0's walls crumbles ("  Barrier
+//     crumbles.", FUN_10b0_6d91).
+//   60 Word of Recall: outdoors only, not in a boat or on a horse; "  You are
+//     moved...", outdoor square (7, 8) / (84, 84) and town 21.
+//   On one PC: 1 / 20 / 39 heal get_ran(spell / 6 x 2 + 2, 1, 4) ("  %s
+//     healed %d."); 2 / 11 cure poison by get_ran(1, 0, 2) + 1 / 3 + int / 2
+//     ("  %s cured."); 19 wakes, 24 unparalyses; 27 / 28 take get_ran(1, 0,
+//     2) + int / 2 + 2 / 1 off disease / dumbfounding; 36 clears webs and
+//     disease; 5 Sanctuary gives hiding (status 8) max(0, level / 4 + int);
+//     35 Martyr's Shield max(1, get_ran((level + 5) / 5, 1, 3) + int); 6
+//     Symbiosis moves health from the caster ("  Can't cast on self."): each
+//     point given costs one when get_ran(1, 0, 100) + level / 2 + int x 3 <
+//     100, another under 50; 47 Revive heals 250 and clears poison; 49
+//     Destone turns stone back; 33 Remove Curse takes each curse (item
+//     ability 0xe or 0x5f) off when get_ran(1, 0, 200) - int x 10 < 60; 40
+//     Raise Dead / 56 Resurrect need a resurrection balm (ability 0xd, used
+//     up): Raise Dead turns a dead PC to dust 1 in level / 2 (get_ran(1, 1,
+//     level / 2) == 1), else raises it at 1 health with 1 off each of Str,
+//     Dex and Int over 1; Resurrect raises any fallen PC at 1 health, each
+//     stat over 1 losing 1 on get_ran(1, 0, 1) == 0.
+//   Party: 21 / 46 / 54 heal get_ran(spell / 7 + int, 1, 4) each ("  Party
+//     healed %d."; Revive All twice that, "  Party revived.", and poison - int
+//     - 3); 30 "  Party cured.", poison - int - 3; 42 hiding + max(0, level /
+//     6 + int) ("  Party hidden."); 61 webs and disease cleared ("  Party
+//     cleansed."); 48 sleep - int x 2 - 6 and slowing cleared.
+// Returns false for a spell this phase doesn't cover.
+bool Engine::exe_priest_spell(int caster, int spell) {
+    if (caster < 0 || caster >= 6 || spell < 0 || spell >= 62) return false;
+    switch (spell) {
+    case 1: case 2: case 4: case 5: case 6: case 7: case 11: case 13: case 15: case 19:
+    case 20: case 21: case 23: case 24: case 25: case 27: case 28: case 30: case 33: case 34:
+    case 35: case 36: case 37: case 39: case 40: case 42: case 43: case 44: case 46: case 47:
+    case 48: case 49: case 50: case 54: case 56: case 60: case 61: break;
+    default: return false;
+    }
+    auto& pc = party_pcs_[static_cast<size_t>(caster)];
+    const int cost = tables_.pc_priest_cost[static_cast<size_t>(spell)];
+    auto pay = [&]() { pc.cur_sp = static_cast<int16_t>(std::max(0, pc.cur_sp - std::max(0, cost))); };
+    if (sfx_enabled_) assets_.play_sound(0x18);
+    const int intel = pc_stat_bonus(caster, 2);
+    const int px = active_x(), py = active_y();
+    log(pc.name + " casts " + spells_.priest_spells[static_cast<size_t>(spell)].name + ".");
+    auto step0 = [](int v) { return static_cast<int16_t>(v > 0 ? v - 1 : (v < 0 ? v + 1 : 0)); };
+    auto summon = [&](uint8_t sp, int turns) { return summon_creature(sp, px, py, 2, turns); };
+    switch (spell) {
+    case 4:
+        pay();
+        if (mode_ == GameMode::Town && town_id_ == 200) { log("  Spell fails, somehow."); break; }
+        if (mode_ == GameMode::Town) log("  You're at: x " + std::to_string(town_x_) + "  y " + std::to_string(town_y_) + ".");
+        else log("  You're outside at: x " + std::to_string(out_x_) + "  y " + std::to_string(out_y_) + ".");
+        break;
+    case 7: case 25: {
+        pay();
+        int food = std::max(0, intel * 2 + pc.level / 3 + get_ran(4, 1, 2));
+        if (spell == 7) food /= 3;
+        log("  You gain " + std::to_string(food) + " food.");
+        party_food_ += static_cast<uint32_t>(food);
+        break;
+    }
+    case 13: pay(); light_level_ += 210; break;
+    case 15: case 50: {
+        const int turns = get_ran(spell == 15 ? 2 : 6, 1, 4) + intel;
+        if (!summon(spell == 15 ? 0x7d : 0x7a, turns)) log("  Summon failed.");
+        else pay();
+        break;
+    }
+    case 34: {
+        pay();
+        const int n = intel / 3 + pc.level / 6 + get_ran(1, 0, 1);
+        for (int i = 0; i < n; ++i) {
+            const int k = get_ran(1, 0, 7);
+            const int turns = get_ran(2, 1, 5) + intel;
+            if (!summon(k == 1 ? 100 : 99, turns)) log("  Summon failed.");
+        }
+        break;
+    }
+    case 43:
+        pay();
+        if (!summon(0x7e, get_ran(2, 1, 4) + intel)) log("  Summon failed.");
+        for (int i = 0; i < 4; ++i)
+            if (!summon(0x7d, get_ran(2, 1, 4) + intel)) log("  Summon failed.");
+        break;
+    case 23:
+        log("  Monsters now on map.");
+        detect_life_turns_ = std::min(255, detect_life_turns_ + get_ran(1, 0, 6) + 6);
+        pay();
+        break;
+    case 37:
+        log("  You are now firewalking.");
+        firewalk_turns_ = std::min(255, firewalk_turns_ + pc.level / 12 + 2);
+        pay();
+        break;
+    case 44: {
+        log("  You send out a burst of energy.");
+        pay();
+        if (mode_ == GameMode::Town) {
+            static constexpr uint8_t kWalls[9] = {111, 112, 113, 128, 129, 130, 143, 144, 145};
+            for (int x = town_x_ - 1; x < town_x_ + 2; ++x) {
+                for (int y = town_y_ - 1; y < town_y_ + 2; ++y) {
+                    if (outside_monster_area(x, y)) continue;
+                    const uint8_t t = current_tile(x, y);
+                    if (std::find(std::begin(kWalls), std::end(kWalls), t) == std::end(kWalls)) continue;
+                    if (sfx_enabled_) assets_.play_sound(0x3c);
+                    set_town_tile(x, y, 0x4f); // 0x61 when DS 0x3dd2 >= 2, which the engine doesn't keep
+                    log("  Barrier crumbles.");
+                }
+            }
+        }
+        break;
+    }
+    case 60:
+        if (mode_ != GameMode::Outdoors) { log("  Can only cast outdoors."); break; }
+        if (in_boat_ > 0) { log("  Not while in boat."); break; }
+        if (in_horse_ > 0) { log("  Not while on horseback."); break; }
+        pay();
+        log("  You are moved... ");
+        set_outdoor_pos(7, 8, 0x54, 0x54);
+        enter_town(21, 0, -1, -1);
+        town_y_ = 7;
+        break;
+    case 21: case 46: case 54: {
+        pay();
+        const int amt = get_ran(spell / 7 + intel, 1, 4);
+        if (spell < 54) {
+            log("  Party healed " + std::to_string(amt) + ".");
+            party_heal(amt);
+        } else {
+            log("  Party revived.");
+            party_heal(amt * 2);
+            for (int i = 0; i < 6; ++i) {
+                auto& p = party_pcs_[static_cast<size_t>(i)];
+                if (p.main_status == 1) p.status[2] = static_cast<int16_t>(std::max(0, p.status[2] - (intel + 3)));
+            }
+        }
+        if (sfx_enabled_) assets_.play_sound(0x34);
+        break;
+    }
+    case 30:
+        pay();
+        log("  Party cured.");
+        for (auto& p : party_pcs_)
+            if (p.main_status == 1) p.status[2] = static_cast<int16_t>(std::max(0, p.status[2] - (intel + 3)));
+        break;
+    case 42: case 48: case 61:
+        pay();
+        log(spell == 42 ? "  Party hidden." : (spell == 61 ? "  Party cleansed." : "  Party is now really, REALLY awake."));
+        for (auto& p : party_pcs_) {
+            if (p.main_status != 1) continue;
+            if (spell == 42) p.status[8] = static_cast<int16_t>(p.status[8] + std::max(0, get_ran(0, 1, 3) + pc.level / 6 + intel));
+            if (spell == 61) { p.status[6] = 0; p.status[7] = 0; }
+            if (spell == 48) {
+                p.status[11] = static_cast<int16_t>(p.status[11] - (intel * 2 + 6));
+                p.status[3] = static_cast<int16_t>(std::max<int>(0, p.status[3]));
+            }
+        }
+        break;
+    default: {
+        // One PC (DS 0x3de4).
+        const int t = priest_target(caster, spell);
+        if (t < 0) { log("  No one to cast it on."); break; }
+        auto& tp = party_pcs_[static_cast<size_t>(t)];
+        if (spell == 6 && t == caster) { log("  Can't cast on self."); break; }
+        pay();
+        switch (spell) {
+        case 1: case 20: case 39: {
+            const int amt = get_ran(spell / 6 * 2 + 2, 1, 4);
+            log("  " + tp.name + " healed " + std::to_string(amt) + ".");
+            heal_pc(t, amt);
+            if (sfx_enabled_) assets_.play_sound(0x34);
+            break;
+        }
+        case 2: case 11: {
+            log("  " + tp.name + " cured.");
+            const int amt = get_ran(1, 0, 2) + (spell == 2 ? 1 : 3) + intel / 2;
+            if (tp.main_status == 1) tp.status[2] = static_cast<int16_t>(amt < tp.status[2] ? tp.status[2] - amt : 0);
+            break;
+        }
+        case 19:
+            if (tp.status[11] <= 0) log("  " + tp.name + " is already awake!");
+            else { log("  " + tp.name + " wakes up."); tp.status[11] = 0; }
+            break;
+        case 24:
+            if (tp.status[12] <= 0) log("  " + tp.name + " isn't paralyzed!");
+            else { log("  " + tp.name + " can move now."); tp.status[12] = 0; }
+            break;
+        case 27:
+            log("  " + tp.name + " recovers.");
+            tp.status[7] = static_cast<int16_t>(std::max(0, tp.status[7] - (get_ran(1, 0, 2) + intel / 2 + 2)));
+            break;
+        case 28:
+            log("  " + tp.name + " restored.");
+            tp.status[9] = static_cast<int16_t>(std::max(0, tp.status[9] - (get_ran(1, 0, 2) + intel / 2 + 1)));
+            break;
+        case 36:
+            log("  " + tp.name + " cleansed.");
+            tp.status[7] = 0;
+            tp.status[6] = 0;
+            break;
+        case 35:
+            log("  " + tp.name + " shielded.");
+            tp.status[10] = static_cast<int16_t>(tp.status[10] + std::max(1, get_ran((pc.level + 5) / 5, 1, 3) + intel));
+            break;
+        case 5:
+            log("  " + tp.name + " hidden.");
+            tp.status[8] = static_cast<int16_t>(tp.status[8] + std::max(0, get_ran(0, 1, 3) + pc.level / 4 + intel));
+            break;
+        case 6: {
+            const int t0 = tp.cur_health, c0 = pc.cur_health;
+            while (tp.max_health - tp.cur_health > 0 && pc.cur_health > 0) {
+                ++tp.cur_health;
+                const int r = get_ran(1, 0, 100) + pc.level / 2 + intel * 3;
+                if (r < 100) --pc.cur_health;
+                if (r < 50) pc.cur_health = step0(pc.cur_health);
+            }
+            log("  You absorb damage.");
+            log("  " + tp.name + " healed " + std::to_string(tp.cur_health - t0) + ".");
+            log("  " + pc.name + " takes " + std::to_string(c0 - pc.cur_health) + ".");
+            break;
+        }
+        case 47:
+            log("  " + tp.name + " healed.");
+            heal_pc(t, 250);
+            tp.status[2] = 0;
+            if (sfx_enabled_) assets_.play_sound(0x34);
+            break;
+        case 49:
+            if (tp.main_status == 4) {
+                tp.main_status = 1;
+                log("  " + tp.name + " destoned.");
+                if (sfx_enabled_) assets_.play_sound(0x35);
+            } else {
+                log("  Wasn't stoned.");
+            }
+            break;
+        case 33:
+            for (auto& it : tp.items) {
+                if (it.ability != 0xe && it.ability != 0x5f) continue;
+                if (get_ran(1, 0, 200) - intel * 10 < 60) { it.ability = 0; it.raw[10] = 0; it.cursed = false; }
+            }
+            if (sfx_enabled_) assets_.play_sound(0x34);
+            log("  Your items glow.");
+            break;
+        case 40: case 56: {
+            size_t balm = pc.items.size();
+            for (size_t i = 0; i < pc.items.size(); ++i)
+                if (pc.items[i].variety != 0 && pc.items[i].ability == 0xd) { balm = i; break; }
+            if (balm == pc.items.size()) { log("  Need resurrection balm."); break; }
+            pc.items.erase(pc.items.begin() + static_cast<long>(balm));
+            auto& r = party_pcs_[static_cast<size_t>(t)];
+            if (spell == 40) {
+                if (r.main_status != 2) { log("  Didn't work."); break; }
+                if (get_ran(1, 1, std::max(1, pc.level / 2)) == 1) {
+                    log("  " + r.name + " now dust.");
+                    if (sfx_enabled_) assets_.play_sound(5);
+                    r.main_status = 3;
+                    break;
+                }
+                r.main_status = 1;
+                for (int k = 0; k < 3; ++k) if (get_ran(1, 0, 1) < 2 && r.skills[static_cast<size_t>(k)] > 1) --r.skills[static_cast<size_t>(k)];
+            } else {
+                if (r.main_status == 1) { log("  Was OK."); break; }
+                r.main_status = 1;
+                for (int k = 0; k < 3; ++k) if (get_ran(1, 0, 1) < 1 && r.skills[static_cast<size_t>(k)] > 1) --r.skills[static_cast<size_t>(k)];
+            }
+            r.cur_health = 1;
+            log("  " + r.name + " raised.");
+            if (sfx_enabled_) assets_.play_sound(0x34);
+            break;
+        }
+        default: break;
+        }
+        break;
+    }
+    }
+    return true;
+}
+
 } // namespace e3

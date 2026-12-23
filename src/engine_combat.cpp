@@ -1378,6 +1378,7 @@ void Engine::cast_spell(const SpellDef& sp) {
 
     // FUN_10b0_3a72: the mage spells ported so far act at once.
     if (!sp.is_priest && exe_mage_spell(selected_pc_, sp.id)) return;
+    if (sp.is_priest && exe_priest_spell(selected_pc_, sp.id)) return; // FUN_10b0_4937
 
     if (sp.target_mode != TargetMode::None) {
         begin_spell_target(sp);
