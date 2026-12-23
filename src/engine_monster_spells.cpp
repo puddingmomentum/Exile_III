@@ -92,10 +92,10 @@ std::pair<int, int> Engine::monster_area_target(const TownCreature& c, int& best
 
 // FUN_10c0_4af4 against a creature with nobody to credit (who 7):
 // monster_take_damage.
-void Engine::monster_spell_damage(TownCreature& m, int dmg, int type) {
+void Engine::monster_spell_damage(TownCreature& m, int dmg, int type, int who) {
     if (!m.active || m.species == 0 || dmg <= 0) return;
     const int idx = creature_index(&m);
-    if (idx >= 0) monster_take_damage(static_cast<size_t>(idx), 7, dmg, 0, type);
+    if (idx >= 0) monster_take_damage(static_cast<size_t>(idx), who, dmg, 0, type);
 }
 
 // FUN_1018_9a2b(pattern, centre, code, _, who): fills the 9x9 pattern's lit
@@ -107,8 +107,11 @@ void Engine::monster_spell_damage(TownCreature& m, int dmg, int type) {
 // itself is under 5 obscurity:
 //   fields: 1 web (FUN_1018_d2d2), 4 force wall (FUN_1038_0906), 5 fire wall
 //     (FUN_1038_0a0b), 6 antimagic (FUN_1038_0b06), 7 stinking cloud
-//     (FUN_1018_d1e1), 12 sleep cloud (FUN_1018_d396); 8 (FUN_1038_0cf8's
-//     ice) has no engine field, and 2, 3, 9..11 aren't used by monsters.
+//     (FUN_1018_d1e1), 8 ice wall (FUN_1038_0cf8), 9 blade wall
+//     (FUN_1038_0dfc), 10 quickfire (FUN_1038_0788), 11 dispel
+//     (FUN_10b0_7174), 12 sleep cloud (FUN_1018_d396). 2 / 3, the fire and
+//     force barriers (FUN_1038_0554 / 066e), aren't kept by the engine.
+// who is credited with the creatures' damage (7: the monsters).
 //   a living PC on a cell (FUN_10b0_9676): 4 get_ran(2, 1, 6) kind 3,
 //     5 get_ran(1, 1, 6) + 1 kind 1, 8 get_ran(2, 1, 6) kind 5,
 //     9 get_ran(4, 1, 8) kind 0, 0x32..0x4f get_ran(c - 0x32, 1, 6) fire,
@@ -119,7 +122,7 @@ void Engine::monster_spell_damage(TownCreature& m, int dmg, int type) {
 //     (FUN_1090_384b), 8 get_ran(3, 1, 6) kind 5 unless ability 0x17,
 //     9 get_ran(6, 1, 8) kind 0, 12 sleep (FUN_1090_3a64(m, 0, 11, 3), monster_sleep),
 //     and the fire / cold / magic codes as for PCs (FUN_10c0_4af4).
-void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<int, int> loc, int code) {
+void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<int, int> loc, int code, int who) {
     if (mode_ == GameMode::Town && code >= 0x32 && code <= 0x59) {
         if (town_id_ == 46 && loc.first == 0x18 && loc.second == 0x29 && pbyte(0x259) == 0) {
             set_pbyte(0x259, 1);
@@ -176,6 +179,10 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
             case 5: add_field(tx, ty, 0, 0, 10, 2); break;
             case 6: add_field(tx, ty, 0, 3, 12, 6); break;
             case 7: monster_field_hit(tx, ty, 1); break;
+            case 8: add_field(tx, ty, 0, 4, 10, 2); break;
+            case 9: add_field(tx, ty, 0, 6, 14, 8); break;
+            case 10: add_field(tx, ty, 0, 7, 16, 7); break;
+            case 11: dispel_square(tx, ty); break;
             case 12: monster_field_hit(tx, ty, 3); break;
             default: break;
             }
@@ -213,16 +220,16 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
         const uint8_t ab = m.species < 200 ? tables_.monst_ability[m.species] : 0;
         switch (b) {
         case 1: monster_affect(m, 6, 3); break;
-        case 4: monster_spell_damage(m, get_ran(3, 1, 6), 3); break;
-        case 5: if (ab != 0x16) monster_spell_damage(m, get_ran(2, 1, 6), 1); break;
+        case 4: monster_spell_damage(m, get_ran(3, 1, 6), 3, who); break;
+        case 5: if (ab != 0x16) monster_spell_damage(m, get_ran(2, 1, 6), 1, who); break;
         case 7: monster_affect(m, 1, get_ran(1, 1, 2)); break;
-        case 8: if (ab != 0x17) monster_spell_damage(m, get_ran(3, 1, 6), 5); break;
-        case 9: monster_spell_damage(m, get_ran(6, 1, 8), 0); break;
+        case 8: if (ab != 0x17) monster_spell_damage(m, get_ran(3, 1, 6), 5, who); break;
+        case 9: monster_spell_damage(m, get_ran(6, 1, 8), 0, who); break;
         case 12: monster_sleep(m, 0, 11, 3); break;
         default:
-            if (b >= 0x32 && b < 0x50) monster_spell_damage(m, get_ran(b - 0x32, 1, 6), 1);
-            else if (b >= 0x5a && b < 0x78) monster_spell_damage(m, get_ran(b - 0x5a, 1, 6), 5);
-            else if (b >= 0x82 && b < 0xa0) monster_spell_damage(m, get_ran(b - 0x82, 1, 6), 3);
+            if (b >= 0x32 && b < 0x50) monster_spell_damage(m, get_ran(b - 0x32, 1, 6), 1, who);
+            else if (b >= 0x5a && b < 0x78) monster_spell_damage(m, get_ran(b - 0x5a, 1, 6), 5, who);
+            else if (b >= 0x82 && b < 0xa0) monster_spell_damage(m, get_ran(b - 0x82, 1, 6), 3, who);
             break;
         }
     }

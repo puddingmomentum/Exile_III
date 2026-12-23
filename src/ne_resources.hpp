@@ -143,7 +143,13 @@ struct GameTables {
     std::array<uint8_t, 16> summon_major{};             // Data48 + 0x799: Major Summoning
     std::array<int16_t, 62> pc_priest_cost{};           // Data48 + 0x25ea: SP of priest spell 0..61 (FUN_10b0_4937)
     std::array<int16_t, 62> pc_mage_cost{};
-    std::array<int16_t, 62> pc_mage_range{};            // Data32 + 0x1fe: range of mage combat spell 0..61             // Data48 + 0x256e: SP of mage spell 0..61 (FUN_10b0_3a72)
+    std::array<int16_t, 62> pc_priest_range{};          // Data32 + 0x29e (0x1d6 + 2 x (100 + n)): range of priest combat spell n
+    std::array<int16_t, 124> pc_spell_type{};           // Data31 + 0: how FUN_1018_b234 casts mage spell n (n) / priest spell n (62 + n): 0 at once, 1 untargeted, 2 one target, 3 several
+    std::array<uint8_t, 81> spray_pattern{};            // Data32 + 0x692: centre and its 4 neighbours
+    std::array<uint8_t, 81> pair_pattern{};             // Data32 + 0x6e4: a 2x2 square from the centre
+    std::array<uint8_t, 81> disc_pattern{};             // Data32 + 0x82c: a 7x7 disc
+    std::array<std::array<uint8_t, 81>, 8> wall_patterns{}; // Data32 + 0x87e + r * 0x51: a wall in 8 turns (DS 0x63e)
+    std::array<int16_t, 62> pc_mage_range{};            // Data32 + 0x1fe: range of mage combat spell 0..61
     std::array<uint8_t, 5> pc_summon_beast{};           // Data48 + 0x3072: Summon Beast species
     std::array<uint8_t, 20> pc_summon_weak{};           // Data48 + 0x3077: Weak Summoning
     std::array<uint8_t, 16> pc_summon_normal{};         // Data48 + 0x308b: Summoning

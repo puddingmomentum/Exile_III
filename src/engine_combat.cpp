@@ -997,6 +997,7 @@ void Engine::begin_spell_target(const SpellDef& sp) {
         log("That spell requires a town or combat target.");
         return;
     }
+    targeting_ = TargetState{};
     targeting_.active = true;
     targeting_.pending_spell = sp;
     targeting_.range = 6;
@@ -1012,6 +1013,10 @@ void Engine::begin_spell_target(const SpellDef& sp) {
 }
 
 void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
+    if (targeting_.exe) {
+        exe_target_pick(tx, ty);
+        return;
+    }
     targeting_.active = false;
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     const int skill = sp.is_priest ? pc.skills[10] : pc.skills[9];
@@ -1383,6 +1388,11 @@ void Engine::cast_spell(const SpellDef& sp) {
     if (!sp.is_priest && combat_mode_ && exe_mage_combat_spell(selected_pc_, sp.id)) { // FUN_1018_b234
         last_ranged_ap_ = 0;
         consume_ap(ported_ap);
+        return;
+    }
+    // Spells cast at targets (FUN_1018_c3d1 / c5b3, resolved by FUN_1018_1f82).
+    if (combat_mode_ && mode_ == GameMode::Town && exe_target_spell_ported(sp.is_priest ? 100 + sp.id : sp.id)) {
+        if (!exe_combat_cast_blocked(selected_pc_)) begin_exe_target(selected_pc_, sp.is_priest ? 100 + sp.id : sp.id);
         return;
     }
     if ((!sp.is_priest && !(combat_mode_ && sp.id == 29) && exe_mage_spell(selected_pc_, sp.id)) ||

@@ -26,6 +26,7 @@ void check(bool cond, const char* msg) {
 } // namespace
 
 int main(int argc, char** argv) {
+    setenv("SDL_AUDIODRIVER", "dummy", 0);
     const std::filesystem::path data_dir = (argc > 1) ? argv[1] : "EXILE3";
     std::string err;
 
@@ -2062,6 +2063,89 @@ int main(int argc, char** argv) {
                     eng.test_close_all_popups();
                     check(minor && strength && venom && all_haste && placed && slowed && shaken && not_typed,
                           "FUN_1018_b234: Minor Haste, Strength, Envenom (FUN_10b0_30f4), Major Haste, Slow Group on visible foes, Shockwave");
+                }
+                // FUN_1018_1f82 combat spells cast at targets (phase 3a-ii).
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    eng.test_clear_fields();
+                    const size_t n0 = eng.test_creature_count();
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.status.fill(0);
+                        pi.items.clear();
+                        pi.main_status = 1;
+                        pi.max_health = pi.cur_health = 1000;
+                    }
+                    p0.cur_sp = p0.max_sp = 500;
+                    p0.level = 10;
+                    eng.test_set_combat(true);
+                    const bool types = eng.test_exe_spell_type(1) == 2 && eng.test_exe_spell_type(27) == 3 &&
+                                       eng.test_exe_spell_type(114) == 2 && eng.test_exe_spell_type(129) == 3 &&
+                                       eng.test_exe_spell_type(2) == 1;
+                    const auto [px, py] = eng.test_party_pos();
+                    size_t foe = n0;
+                    int fx = 0, fy = 0;
+                    bool placed = false;
+                    for (int dx = -3; dx <= 3 && !placed; ++dx) {
+                        for (int dy = -3; dy <= 3 && !placed; ++dy) {
+                            if (std::abs(dx) < 2 && std::abs(dy) < 2) continue;
+                            foe = eng.test_add_creature(181, px + dx, py + dy, 1, 2);
+                            if (eng.test_monster_can_enter(foe, px + dx, py + dy) &&
+                                eng.test_monster_sees(foe, px, py)) { placed = true; fx = px + dx; fy = py + dy; break; }
+                            eng.test_truncate_creatures(n0);
+                        }
+                    }
+                    bool spark = false, poisoned = false, far_paid = false, fireball = false, arrows = false,
+                         picks = false, cursed = false, not_undead = true, wall = false;
+                    if (placed) {
+                        auto& m = eng.test_creature(foe);
+                        m.hp = 500;
+                        const int sp0 = p0.cur_sp;
+                        eng.test_exe_resolve_spell(0, 1, {{fx, fy}}); // Spark: get_ran(2, 1, 4) kind 3
+                        spark = m.hp < 500 && m.hp >= 492 && p0.cur_sp == sp0 - eng.test_tables().pc_mage_cost[1];
+                        eng.test_exe_resolve_spell(0, 10, {{fx, fy}}); // Minor Poison
+                        poisoned = m.status[2] > 0;
+                        // Out of range: the points go, nothing happens.
+                        const int hp1 = m.hp, sp1 = p0.cur_sp;
+                        eng.test_exe_resolve_spell(0, 1, {{px + 40, py}});
+                        far_paid = m.hp == hp1 && p0.cur_sp < sp1;
+                        eng.test_exe_resolve_spell(0, 22, {{fx, fy}}); // Fireball: the 3x3 fire
+                        fireball = m.hp < hp1 || !m.active;
+                        m.hp = 500;
+                        // Flame Arrows: picking a square twice takes it back; space casts.
+                        eng.test_begin_exe_target(0, 27);
+                        const int left = eng.test_targeting().exe_left;
+                        eng.test_exe_target_pick(fx, fy);
+                        const bool added = eng.test_targeting().exe_left == left - 1 || !eng.test_targeting().active;
+                        if (eng.test_targeting().active) {
+                            eng.test_exe_target_pick(fx, fy);
+                            picks = added && eng.test_targeting().exe_left == left;
+                            eng.test_exe_target_pick(fx, fy);
+                            eng.test_targeting_space();
+                        } else {
+                            picks = added;
+                        }
+                        arrows = !eng.test_targeting().active && m.hp < 500;
+                        const int curse0 = m.status[1];
+                        eng.test_exe_resolve_spell(0, 112, {{fx, fy}}); // priest Curse: int + 2
+                        cursed = m.status[1] < curse0;
+                        if (eng.test_monster_m_type(181) != 8) {
+                            const int hp2 = m.hp;
+                            eng.test_exe_resolve_spell(0, 103, {{fx, fy}}); // Turn Undead: "  Not undead."
+                            not_undead = m.hp == hp2;
+                        }
+                        eng.test_clear_fields();
+                        eng.test_exe_resolve_spell(0, 25, {{fx, fy}}); // Wall of Force: force walls (kind 3)
+                        for (const auto& f : eng.test_fields()) wall = wall || f.kind == 3;
+                    }
+                    eng.test_clear_fields();
+                    eng.test_set_combat(false);
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(types && placed && spark && poisoned && far_paid && fireball && picks && arrows && cursed && not_undead && wall,
+                          "FUN_1018_1f82: Spark, Minor Poison, out of range, Fireball, Flame Arrows picks (FUN_1018_1ae6), Curse, Turn Undead, Wall of Force");
                 }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");

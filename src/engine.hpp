@@ -158,6 +158,16 @@ struct TargetState {
     int range = 6;
     int aoe_radius = 0;
     SpellDef pending_spell;
+    // The EXE's pickers (FUN_1018_c3d1 / c5b3, phase 3a-ii).
+    bool exe = false;
+    bool exe_multi = false;   // Data31 type 3: several targets
+    bool exe_wall = false;    // a wall that turns with space (DS 0x63e)
+    int exe_spell = 0;        // mage n, priest 100 + n
+    int exe_caster = 0;
+    int exe_left = 0;         // targets still to choose (DS 0x3dfe)
+    int exe_rotation = 0;
+    std::array<std::pair<int, int>, 8> exe_slots{{{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}}; // DS 0x6db0
+    std::array<uint8_t, 81> exe_pattern{}; // DS 0x6dda
 };
 
 // The "Known Alchemy" dialog (FUN_10b0_8d45): all 17 recipes, one row each.
@@ -443,6 +453,16 @@ public:
     bool test_exe_mage_spell(int pc, int spell) { return exe_mage_spell(pc, spell); }
     bool test_exe_priest_spell(int pc, int spell) { return exe_priest_spell(pc, spell); }
     bool test_exe_mage_combat_spell(int pc, int spell) { return exe_mage_combat_spell(pc, spell); }
+    int test_exe_spell_type(int spell) const { return exe_spell_type(spell); }
+    void test_exe_resolve_spell(int pc, int spell, const std::vector<std::pair<int, int>>& targets) {
+        begin_exe_target(pc, spell);
+        exe_resolve_spell(pc, spell, targets, targeting_.exe_pattern);
+    }
+    void test_begin_exe_target(int pc, int spell) { begin_exe_target(pc, spell); }
+    void test_exe_target_pick(int x, int y) { exe_target_pick(x, y); }
+    void test_targeting_space() { if (targeting_.active && targeting_.exe) exe_target_space(); }
+    const TargetState& test_targeting() const { return targeting_; }
+    const std::vector<FloorField>& test_fields() const { return fields_; }
     void test_set_combat(bool on) { combat_mode_ = on; combat_pcs_.fill({}); } // no combat positions: everyone on the party's square
     bool test_monster_sees(size_t i, int x, int y) const { return monster_sees(active_creatures_[i], x, y, false); }
     int test_light_level() const { return light_level_; }
@@ -849,6 +869,14 @@ private:
     bool exe_mage_spell(int caster, int spell);                 // FUN_10b0_3a72 (phase 1)
     bool exe_priest_spell(int caster, int spell);               // FUN_10b0_4937 (phase 2)
     bool exe_mage_combat_spell(int caster, int spell);          // FUN_1018_b234 type-1 spells (phase 3a-i)
+    int exe_spell_type(int spell) const;                        // Data31: mage n / priest 100 + n
+    bool exe_target_spell_ported(int spell) const;
+    bool exe_combat_cast_blocked(int caster);                   // FUN_1018_b234's antimagic / encumbrance refusals
+    void begin_exe_target(int caster, int spell);               // FUN_1018_c3d1 / c5b3
+    void exe_target_pick(int x, int y);                         // FUN_1018_1ae6
+    void exe_target_space();
+    void exe_resolve_spell(int caster, int spell, const std::vector<std::pair<int, int>>& targets,
+                           const std::array<uint8_t, 81>& pattern); // FUN_1018_1f82
     bool poison_weapon(int pc, int amount);                     // FUN_10b0_30f4 (quiet)
     void shockwave(int x, int y, int who);                      // FUN_1018_a624
     int priest_target(int caster, int spell) const;             // DS 0x3de4 (FUN_10b0_3486), approximated
@@ -859,8 +887,9 @@ private:
     void award_pc_xp(int pc, int amount);                       // FUN_10b0_20b5
     int monster_side_value(int x, int y, int r) const;          // FUN_1018_97f6
     std::pair<int, int> monster_area_target(const TownCreature& c, int& best); // FUN_1018_965c
-    void monster_spell_damage(TownCreature& m, int dmg, int type); // FUN_10c0_4af4 (approximation)
-    void pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<int, int> loc, int code); // FUN_1018_9a2b
+    void monster_spell_damage(TownCreature& m, int dmg, int type, int who = 7); // FUN_10c0_4af4 (approximation)
+    void pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<int, int> loc, int code, int who = 7); // FUN_1018_9a2b
+    void dispel_square(int x, int y);                           // FUN_10b0_7174
     bool monster_summon(size_t caster, uint8_t species, int turns); // FUN_1090_3f2c
     void monster_cast(size_t ci, int pc, bool priest);          // FUN_1018_7a51 / FUN_1018_888e
     void monster_spell_effect(size_t ci, int pc, bool priest, int spell, std::pair<int, int> target,
@@ -1030,6 +1059,7 @@ private:
     ShopState shop_;
     CharSheetState charsheet_;
     bool combat_mode_ = false;
+    int exe_last_count_ = 0; // DS 0x3dfe, kept between casts
     bool town_hostile_ = false;
     std::array<CombatPc, 6> combat_pcs_{};
     std::array<uint8_t, 60> spec_items_{};

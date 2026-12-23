@@ -163,12 +163,15 @@ void Engine::init_spellbook() {
 bool Engine::init(const Config& cfg, std::string& error) {
     data_dir_ = cfg.data_dir;
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
-        if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    const Uint32 sdl_flags = cfg.headless_check
+                                 ? SDL_INIT_VIDEO
+                                 : (SDL_INIT_VIDEO | SDL_INIT_AUDIO);
+    if (SDL_Init(sdl_flags) != 0) {
+        if (cfg.headless_check || SDL_Init(SDL_INIT_VIDEO) != 0) {
             error = std::string("SDL_Init failed: ") + SDL_GetError();
             return false;
         }
-    } else if (Mix_OpenAudio(22050, AUDIO_S16SYS, 1, 1024) == 0) {
+    } else if (!cfg.headless_check && Mix_OpenAudio(22050, AUDIO_S16SYS, 1, 1024) == 0) {
         audio_ok_ = true;
     }
 
@@ -1143,6 +1146,7 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
         } else if (ev.type == SDL_KEYDOWN) {
             const SDL_Keycode key = ev.key.keysym.sym;
             if (key == SDLK_ESCAPE) { targeting_.active = false; log("Targeting cancelled."); }
+            else if (key == SDLK_SPACE && targeting_.exe) exe_target_space();
             else if (key == SDLK_RETURN || key == SDLK_SPACE) execute_targeted_spell(targeting_.pending_spell, targeting_.x, targeting_.y);
             else if (key == SDLK_UP || key == SDLK_w) targeting_.y = std::max(0, targeting_.y - 1);
             else if (key == SDLK_DOWN || key == SDLK_s) targeting_.y = std::min(dim - 1, targeting_.y + 1);

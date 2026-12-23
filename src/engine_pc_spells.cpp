@@ -523,6 +523,18 @@ bool Engine::poison_weapon(int idx, int amount) {
 // antimagic field."), and an awkwardness (FUN_1090_41c3) over 1 means "Cast:
 // Too encumbered." and the PC's turn.
 // Returns false for a spell this covers not.
+// FUN_1018_b234's refusals before any spell: in antimagic, or with
+// awkwardness (FUN_1090_41c3) over 1.
+bool Engine::exe_combat_cast_blocked(int caster) {
+    const auto [cx, cy] = pc_spot(caster);
+    if (has_field_kind(cx, cy, 6)) { log("  Not in antimagic field."); return true; }
+    if (pc_awkwardness(caster) > 1) {
+        log("Cast: Too encumbered.");
+        return true;
+    }
+    return false;
+}
+
 bool Engine::exe_mage_combat_spell(int caster, int spell) {
     switch (spell) {
     case 2: case 3: case 14: case 21: case 29: case 32: case 39: case 47: case 54: case 55: case 56: break;
@@ -530,11 +542,7 @@ bool Engine::exe_mage_combat_spell(int caster, int spell) {
     }
     auto& pc = party_pcs_[static_cast<size_t>(caster)];
     const auto [cx, cy] = pc_spot(caster);
-    if (has_field_kind(cx, cy, 6)) { log("  Not in antimagic field."); return true; }
-    if (pc_awkwardness(caster) > 1) {
-        log("Cast: Too encumbered.");
-        return true;
-    }
+    if (exe_combat_cast_blocked(caster)) return true;
     const int cost = tables_.pc_mage_cost[static_cast<size_t>(spell)];
     pc.cur_sp = static_cast<int16_t>(std::max(0, pc.cur_sp - std::max(0, cost)));
     const int intel = pc_stat_bonus(caster, 2);

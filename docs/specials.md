@@ -885,11 +885,69 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   | 32 Slow Group / 47 Group Fear / 56 Mass Paralysis | each hostile creature within range (Data32 `0x1fe`) and in sight: slow int + 5 / scare `get_ran(level / 3, 1, 8)` / paralysis (`FUN_1090_3a64(m, 15, 12, 1000)`) |
   | 54 Shockwave | "  The ground shakes.", `FUN_1018_a624` from the caster |
 
-  The one-PC spells go to the caster (the EXE asks). Not ported yet: the
-  targeted combat spells (Data31 types 2 and 3: the pickers `FUN_1018_c3d1`
-  / `c5b3` / `1ae6` and their resolution in `FUN_1018_1f82`), the priest
-  combat spells, and outside combat the type-1 spells are still the
-  engine's own.
+  The one-PC spells go to the caster (the EXE asks). Outside combat the
+  type-1 spells are still the engine's own.
+
+  Phase 3a-ii: in combat, spells of type 2 (one target, `FUN_1018_c3d1`) and
+  type 3 (several, `FUN_1018_c5b3`; each click adds a square or takes it back,
+  "  Target added." / "  Target removed.", `FUN_1018_1ae6`; space casts at
+  once) are resolved by `FUN_1018_1f82`. The priest combat cast is its twin
+  (Data31 + 0x7c), and the EXE keys priest spells as 100 + n. The picker shows
+  a pattern (Data32 `0x640` one square, `0x692` a cross for Spray Fields,
+  `0x6e4` 2x2 for Sleep Cloud, `0x736` 3x3, `0x7da` large, `0x82c` a disc;
+  walls `0x87e` + r x `0x51`, turned with space). Several-target counts are
+  clamps of Int bonus / 2 + level / d (see `Engine::begin_exe_target`).
+
+  The spell points go with the first square, whatever happens there. Each
+  square is then checked: in sight ("  Can't see target."), in town, in
+  range (Data32 `0x1fe` mage, `0x1d6` priest; "  Target out of range."), not
+  a wall but for Dispel Barrier ("  Target space obstructed."), not in
+  antimagic. The first good square takes 5 action points. lv is level / 2 + 1
+  and int the Int bonus below.
+
+  | Spells | Effect at each square |
+  |---|---|
+  | Goo, Web (8, 28) | webs (area code 1) |
+  | Flame Cloud, Conflagration (5, 17) | fire walls (5) |
+  | Stinking Cloud (15) | stinking cloud (7) |
+  | Wall of Force, Shockstorm, priest Forcefield (25, 44, 126) | force walls (4) |
+  | Wall of Ice (37) | ice (8) |
+  | Antimagic Cloud (51) | antimagic (6) |
+  | Sleep Cloud (19) | sleep cloud (12) |
+  | Dispel Fields (18, 145) | dispel (11, `FUN_10b0_7174`: fire and force walls and stinking clouds always; webs 1 in 6, ice 5 in 6, sleep clouds 4 in 6, quickfire 1 in 8, blades 4 in 7) |
+  | Wall of Blades (159) | blades (9) |
+  | Spray Fields (45) | a code from DS `0x7da` (1 1 1 4 4 5 5 5 6 6 7 7 8 8 9) |
+  | Quickfire (60) | quickfire (`FUN_1038_0788`) |
+  | Fire / Force Barrier (42, 59) | get_ran(3 / 7, 2, 7) fire to all there, then the barrier ("  You create the barrier.") |
+  | Spark, Ice Bolt (1, 31) | get_ran(2, 1, 4) kind 3 / get_ran(min(20, lv + int), 1, 4) kind 5 |
+  | Flame (11) | get_ran(min(10, lv / 3 + int + 1), 1, 6) fire |
+  | priest Wound (114) | get_ran(min(7, lv / 2 + int + 2), 1, 4) kind 4 |
+  | Kill (48) | get_ran(3, 0, 10) + 2 x level + 40 kind 3 |
+  | Flame Arrows, Smite, Death Arrows (27, 129, 61) | get_ran(2, 1, 4) fire / get_ran(2, 1, 5) cold / get_ran(3, 0, 10) + level + 3 x int magic, after all are aimed |
+  | Fireball, Flamestrike (22, 141) | 3x3 fire of n = min(9, lv x 2 / 3 + int + 1) + 1 dice (Flamestrike x 1.4, else over 10 x 0.8) |
+  | Fire Storm (40) | large fire of min(12, lv x 2 / 3 + int + 1) + 2 dice (over 20 x 0.8) |
+  | Divine Thud (157) | large magic of min(18, lv x 7 / 10 + 2 x int) dice |
+  | Summons (16, 26, 43, 58, 50, 63, 115, 134, 143, 150) | a friendly creature (`FUN_1090_3f2c`) for get_ran(...) + int turns ("  Summon failed.") |
+  | Scare, Fear (4, 24) | morale - get_ran(int + 2, 1, 6) / get_ran(min(20, level / 2 + int), 1, 8) |
+  | Poisons (10 / 36, 30, 46) | int / 2 + 2 / 4 / 8 |
+  | Slow, Dumbfound (12, 13) | slow get_ran(1, 0, 1) + int + 2 / dumbfound int / 3 + 1 |
+  | Paralyze (49) | `FUN_1090_3a64(m, -10, 12, 1000)` |
+  | priest Stumble, Curse, Holy Scourge (109, 112, 122) | curse int + 4 / int + 2 / level / 2 + 2 |
+  | priest Charm Foe (117) | `FUN_1090_3a64(m, -(level / 8 + int), 0, 0)` |
+  | priest Disease (118) | disease get_ran(1, 0, 1) + int + 2 |
+  | Turn / Dispel Undead (103, 132) | undead only (m_type 8): over Data32 `0x0`[clamp(int x 2 + lv x 4 - level / 2 + 3)] of get_ran(1, 0, 90) resists, else get_ran(2 / 6, 1, 14) (+ 10 for Anama) kind 4 |
+  | Ravage Spirit (155) | demons only (m_type 7): the same with lv x 4 - level + 10 and get_ran(1, 0, 100), get_ran(int x 2 + 8, 1, 11) (+ 25 for Anama) |
+
+  A creature spell with nobody there says "  Nobody there"; casting at a
+  creature that isn't hostile turns the town (the engine's
+  `trigger_town_hostility` stands in for `FUN_1070_23b9`). Approximations:
+  the engine keeps no barrier objects, so a fire barrier is a lasting fire
+  wall and a force barrier a lasting force wall; the obstruction test uses
+  the terrain's obscurity alone (`FUN_1080_0917` also counts fields and
+  objects); the Divine Thud scorch mark (`FUN_1038_1185`) is not drawn.
+  Still the engine's own: Scry Monster, Simulacrum, the two soul spells
+  (34, 52), the item-cast spells (1000 + n), and the priest type-1 combat
+  spells (0, 10, 31, 38, 51, 52, 53, 58).
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

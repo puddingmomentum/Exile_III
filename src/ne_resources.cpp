@@ -351,9 +351,22 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
             };
             words(0x3f6, tables.monster_mage_pick);
             words(0x1fe, tables.pc_mage_range);
+            words(0x29e, tables.pc_priest_range);
+            std::memcpy(tables.spray_pattern.data(), d32.data() + 0x692, 81);
+            std::memcpy(tables.pair_pattern.data(), d32.data() + 0x6e4, 81);
+            std::memcpy(tables.disc_pattern.data(), d32.data() + 0x82c, 81);
+            if (d32.size() >= 0x87e + 8 * 0x51) {
+                for (size_t r = 0; r < 8; ++r) std::memcpy(tables.wall_patterns[r].data(), d32.data() + 0x87e + r * 0x51, 81);
+            }
             words(0x4f2, tables.monster_mage_special);
             words(0x52a, tables.monster_priest_pick);
             words(0x5b6, tables.monster_priest_special);
+        }
+    }
+    {
+        const auto d31 = read_segment(31);
+        if (d31.size() >= 124 * 2) {
+            for (size_t i = 0; i < 124; ++i) tables.pc_spell_type[i] = read_i16(d31.data() + i * 2);
         }
     }
     {

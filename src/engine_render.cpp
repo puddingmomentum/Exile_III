@@ -994,6 +994,24 @@ void Engine::render_targeting_cursor() {
     const int cx = active_x(), cy = active_y();
     const int r = targeting_.aoe_radius;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    if (targeting_.exe) { // the EXE's pattern round the cursor, and the targets chosen
+        auto mark = [&](int x, int y, uint8_t alpha) {
+            const int vx = x - cx + 4, vy = y - cy + 4;
+            if (vx < 0 || vx >= kViewTiles || vy < 0 || vy >= kViewTiles) return;
+            SDL_Rect tr{kViewX + vx * Assets::kTileW, kViewY + vy * Assets::kTileH, Assets::kTileW, Assets::kTileH};
+            SDL_SetRenderDrawColor(renderer_, 255, 200, 40, alpha);
+            SDL_RenderFillRect(renderer_, &tr);
+            SDL_SetRenderDrawColor(renderer_, 255, 230, 60, 255);
+            SDL_RenderDrawRect(renderer_, &tr);
+        };
+        for (int i = 0; i < 81; ++i) {
+            if (targeting_.exe_pattern[static_cast<size_t>(i)]) mark(targeting_.x + i / 9 - 4, targeting_.y + i % 9 - 4, i == 40 ? 90 : 45);
+        }
+        for (const auto& s : targeting_.exe_slots) {
+            if (s.first >= 0) mark(s.first, s.second, 120);
+        }
+        return;
+    }
     for (int dx = -r; dx <= r; ++dx) {
         for (int dy = -r; dy <= r; ++dy) {
             const int vx = (targeting_.x + dx) - cx + 4;
