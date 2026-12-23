@@ -1901,6 +1901,49 @@ int main(int argc, char** argv) {
                     check(poison_ok && no_floor && off_turn && acid_ok && sleep_ok && square_ok,
                           "FUN_1010_5889 / FUN_1018_aa1e / ad72: town poison every 20th turn with no floor, acid every turn, sleep wears off; FUN_1018_a7f9 hits the party");
                 }
+                // FUN_10b0_3a72 mage spells that act at once (phase 1).
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    const size_t n0 = eng.test_creature_count();
+                    const auto& tb = eng.test_tables();
+                    const bool costs = tb.pc_mage_cost[0] == 1 && tb.pc_mage_cost[6] == 50 && tb.pc_mage_cost[50] == 12 &&
+                                       tb.pc_mage_cost[58] == 14 && tb.pc_summon_beast[0] == 78 && tb.pc_summon_beast[4] == 143;
+                    p0.status.fill(0);
+                    p0.cur_sp = p0.max_sp = 200;
+                    p0.level = 10;
+                    const int light0 = eng.test_light_level();
+                    const bool light = eng.test_exe_mage_spell(0, 0) && eng.test_light_level() == light0 + 50 && p0.cur_sp == 199;
+                    e3::PcItem it;
+                    it.variety = 3;
+                    it.identified = false;
+                    p0.items.clear();
+                    p0.items.push_back(it);
+                    eng.test_exe_mage_spell(0, 6);
+                    const bool ident = p0.items[0].identified && p0.items[0].raw[15] == 1 && p0.cur_sp == 149;
+                    const int st0 = eng.test_stealth();
+                    eng.test_exe_mage_spell(0, 38); // + max(6, level 10 x 2)
+                    const bool stealth = eng.test_stealth() == std::min(255, st0 + 20);
+                    eng.test_exe_mage_spell(0, 29);
+                    const bool resist = p0.status[5] >= 4 - 3 && p0.status[5] <= 6 + 5;
+                    const int sp_before_map = p0.cur_sp;
+                    eng.test_exe_mage_spell(0, 33); // no sapphire
+                    const bool no_map = p0.cur_sp == sp_before_map;
+                    const size_t c0 = eng.test_creature_count();
+                    eng.test_exe_mage_spell(0, 16);
+                    bool beast = false;
+                    if (eng.test_creature_count() == c0 + 1) {
+                        const auto& b = eng.test_creature(c0);
+                        beast = std::find(tb.pc_summon_beast.begin(), tb.pc_summon_beast.end(), b.species) != tb.pc_summon_beast.end() &&
+                                b.attitude == 2 && b.summoned >= 1 && b.summoned < 100;
+                    }
+                    const bool not_phase1 = !eng.test_exe_mage_spell(0, 1); // Spark: still the engine's
+                    eng.test_truncate_creatures(n0);
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(costs && light && ident && stealth && resist && no_map && beast && not_phase1,
+                          "FUN_10b0_3a72: Data48 0x256e costs, Light, Identify, Stealth, Resist Magic, Magic Map needs a sapphire, Summon Beast");
+                }
                 check(types && dealt == 12 && undead == 6 && vs_demon == 12 && invuln == 0 && p0.cur_health == 70,
                       "Monster hits use FUN_10b0_9676: m_type 7/8 give kinds 6/7, ability 0x30 halves undead hits, status 4 blocks");
                 p0.cur_health = 0;

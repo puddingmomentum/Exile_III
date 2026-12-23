@@ -811,6 +811,31 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   (`Engine::square_damage`): a PC standing there in combat, or the party
   outside it, takes it; else "  Missed.". Not ported: the exploding
   missile's kill credit.
+* PC spells (`engine_pc_spells.cpp`), ported in phases. Phase 1: mage spell
+  points come from Data48 `0x256e` (Light 1, Identify 50, Daemon 12, Major
+  Summoning 14, ...), and the mage spells that act at once are
+  `FUN_10b0_3a72`'s (sound `0x19`; "int" is the Intelligence bonus):
+
+  | Spell | Effect |
+  |---|---|
+  | 0 / 23 Light / Long Light | light + 50 / 200 (`FUN_10b0_1eaa`) |
+  | 6 Identify | "All of your items are identified." |
+  | 9 | town squares within 2 of the party are marked seen |
+  | 16 Summon Beast | one of Data48 `0x3072` (5) for `get_ran(3, 1, 4)` + int turns |
+  | 26 / 43 / 58 Weak / – / Major Summoning | clamp(int / 3 + level / 5, 7, 10 + `get_ran(1, 0, 2 / 1 / 1)`, 1, 7 / 6 / 5) of one kind from `0x3077` / `0x308b` / `0x309b`, `get_ran(4 / 5 / 7, 1, 4)` + int turns |
+  | 50 Daemon | species `0x55`, `get_ran(5, 1, 4)` + 2 × int turns; no points spent if it fails |
+  | 33 Magic Map | needs an ability-`0x11` item (a sapphire, one charge used); fails in towns `0x1d`, `0x23`, `0x24`, `0x26`, `0x36`, `0x40`, `0x48`..`0x4a`; reveals the map |
+  | 38 Stealth | hiding (party `+ 0xc6e`) + max(6, level × 2) |
+  | 53 Flight | not while flying, in a boat or on a horse; flying = 3 |
+  | 29 Resist Magic | magic resistance + int + `get_ran(2, 1, 2)` + 2 ("  %s protected.") |
+  | 57 Protection | that much invulnerability, and every PC magic resistance + int + level / 3 + 4 ("  Party protected.") |
+
+  Not ported yet: the PC Resist Magic and Protection go to (DS `0x3de4`,
+  chosen by `FUN_10b0_3486`) is the caster here; the mage spells that pick a
+  square (Scry, Unlock, Capture Soul, Dispel Barrier / Fields, the barriers,
+  Quickfire, Antimagic Cloud: `FUN_10b0_3a72` sets the targeting mode, DS
+  `0x3d50` = 3), the combat spells (`FUN_1018_b234` and its target routines)
+  and all priest spells (`FUN_10b0_4937`) are still the engine's own.
 * The engine follows the EXE's model: a PC is alive while `main_status` is 1,
   whatever its health. A PC at 0 health still acts and can be targeted, and the
   next hit kills it (`FUN_10b0_9e2d`). The party is defeated only when no PC

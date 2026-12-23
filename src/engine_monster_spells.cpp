@@ -234,10 +234,17 @@ void Engine::pattern_effect(const std::array<uint8_t, 81>& pattern, std::pair<in
 // summoned." A hostile caster's creatures keep time + 100; the time steps
 // toward 0 each turn and the creature leaves at 1 or 101 (FUN_1018_4929).
 bool Engine::monster_summon(size_t caster, uint8_t species, int turns) {
-    if (caster >= active_creatures_.size() || species == 0 || species >= 200) return false;
+    if (caster >= active_creatures_.size()) return false;
+    const auto& c = active_creatures_[caster];
+    return summon_creature(species, c.x, c.y, c.attitude, turns);
+}
+
+// The placement of FUN_1090_3f2c: species on the nearest free square within 3
+// of (cx, cy), with that attitude; summoned = turns (+ 100 for an odd
+// attitude).
+bool Engine::summon_creature(uint8_t species, int cx, int cy, uint8_t att, int turns) {
+    if (species == 0 || species >= 200) return false;
     const int dim = town_dim();
-    const int cx = active_creatures_[caster].x, cy = active_creatures_[caster].y;
-    const uint8_t att = active_creatures_[caster].attitude;
     for (int r = 1; r <= 3; ++r) {
         for (int dx = -r; dx <= r; ++dx) {
             for (int dy = -r; dy <= r; ++dy) {

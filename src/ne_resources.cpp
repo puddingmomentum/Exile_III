@@ -299,6 +299,13 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
     read_words(0x0872, tables.breath_missile);
     read_words(0x0878, tables.breath_dice);
     read_words(0x1dd0, tables.monster_sleep_chance);
+    read_words(0x256e, tables.pc_mage_cost);
+    if (d48.size() >= 0x30ab) {
+        std::memcpy(tables.pc_summon_beast.data(), d48.data() + 0x3072, 5);
+        std::memcpy(tables.pc_summon_weak.data(), d48.data() + 0x3077, 20);
+        std::memcpy(tables.pc_summon_normal.data(), d48.data() + 0x308b, 16);
+        std::memcpy(tables.pc_summon_major.data(), d48.data() + 0x309b, 16);
+    }
     read_words(0x0642, tables.monster_mage_cost);
     read_words(0x0678, tables.monster_mage_area);
     read_words(0x06ae, tables.monster_priest_cost);
