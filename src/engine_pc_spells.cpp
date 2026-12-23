@@ -134,7 +134,7 @@ bool Engine::exe_mage_spell(int caster, int spell) {
         flying_turns_ = 3;
         break;
     case 29: case 57: {
-        const int target = caster;
+        const int target = one_pc_target(caster);
         pay();
         auto& t = party_pcs_[static_cast<size_t>(target)];
         const int amt = intel + get_ran(2, 1, 2) + 2;
@@ -156,8 +156,17 @@ bool Engine::exe_mage_spell(int caster, int spell) {
     return true;
 }
 
-// The PC a priest spell goes to (DS 0x3de4, chosen by FUN_10b0_3486). The
-// EXE asks; the engine picks the living PC who needs it most: the most hurt
+// Data31 0xf8 (mage) / 0x174 (priest): whether the spell goes to one PC (1
+// a living one, 2 one that may be fallen), asked for in FUN_10b0_827a's
+// spell dialog (DS 0x3de4).
+int Engine::exe_spell_target_type(int spell) const {
+    const int n = spell % 100;
+    if (n < 0 || n >= 62) return 0;
+    return tables_.pc_spell_target[static_cast<size_t>(spell >= 100 ? 62 + n : n)];
+}
+
+// The PC a priest spell goes to when none was picked (tests call the spell
+// routines directly): the engine picks the living PC who needs it most: the most hurt
 // for heals, the one with the most of the status for cures, a fallen one
 // (main status 2..4) for raising, any other PC for Symbiosis.
 int Engine::priest_target(int caster, int spell) const {
@@ -356,7 +365,7 @@ bool Engine::exe_priest_spell(int caster, int spell) {
         break;
     default: {
         // One PC (DS 0x3de4).
-        const int t = priest_target(caster, spell);
+        const int t = one_pc_target(priest_target(caster, spell));
         if (t < 0) { log("  No one to cast it on."); break; }
         auto& tp = party_pcs_[static_cast<size_t>(t)];
         if (spell == 6 && t == caster) { log("  Can't cast on self."); break; }
@@ -569,11 +578,13 @@ bool Engine::exe_priest_combat_spell(int caster, int spell) {
     log(pc.name + " casts " + spells_.priest_spells[static_cast<size_t>(spell)].name + ".");
     int snd = 0;
     switch (spell) {
-    case 0: case 10:
-        pc.status[1] = static_cast<int16_t>(pc.status[1] + (spell == 0 ? 2 : std::max(2, pc.level * 3 / 4 + intel + 1)));
-        log("  " + pc.name + " blessed.");
+    case 0: case 10: {
+        auto& t = party_pcs_[static_cast<size_t>(one_pc_target(caster))];
+        t.status[1] = static_cast<int16_t>(t.status[1] + (spell == 0 ? 2 : std::max(2, pc.level * 3 / 4 + intel + 1)));
+        log("  " + t.name + " blessed.");
         snd = 4;
         break;
+    }
     case 38:
         for (auto& p : party_pcs_) {
             if (p.main_status == 1) p.status[1] = static_cast<int16_t>(p.status[1] + pc.level / 3);
@@ -628,8 +639,9 @@ bool Engine::exe_mage_combat_spell(int caster, int spell) {
     switch (spell) {
     case 2: case 3: case 14: case 21: case 29: {
         if (sfx_enabled_) assets_.play_sound(4);
-        auto& t = pc;
-        if (spell == 14) { log("  " + t.name + " receives venom."); poison_weapon(caster, intel + 3); }
+        const int ti = one_pc_target(caster);
+        auto& t = party_pcs_[static_cast<size_t>(ti)];
+        if (spell == 14) { log("  " + t.name + " receives venom."); poison_weapon(ti, intel + 3); }
         else if (spell == 3) { log("  " + t.name + " stronger."); t.status[1] = static_cast<int16_t>(t.status[1] + 3); }
         else if (spell == 29) { log("  " + t.name + " resistant."); t.status[5] = static_cast<int16_t>(t.status[5] + intel + 5); }
         else { add8(t.status[3], spell == 2 ? 2 : std::max(2, pc.level / 2 + intel)); log("  " + t.name + " hasted."); }

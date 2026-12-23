@@ -463,6 +463,10 @@ public:
     void test_begin_exe_target(int pc, int spell) { begin_exe_target(pc, spell); }
     void test_exe_target_pick(int x, int y) { exe_target_pick(x, y); }
     void test_exe_square_spell(int pc, int spell, int x, int y) { exe_square_spell(pc, spell, x, y); }
+    int test_exe_spell_target_type(int spell) const { return exe_spell_target_type(spell); }
+    bool test_pc_pick_active() const { return pc_pick_.active; }
+    void test_cast_spell(bool priest, int id) { cast_spell(priest ? spells_.priest_spells[static_cast<size_t>(id)] : spells_.mage_spells[static_cast<size_t>(id)]); }
+    void test_pc_pick_choose(int pc) { pc_pick_choose(pc); }
     void test_capture_soul(int ci) { capture_soul(active_creatures_[static_cast<size_t>(ci)]); }
     void test_mindduel(int pc, int ci) { mindduel(pc, active_creatures_[static_cast<size_t>(ci)]); }
     void test_set_simulacrum(uint8_t sp, int cost) { simulacrum_species_ = sp; simulacrum_cost_ = cost; }
@@ -906,7 +910,10 @@ private:
                            const std::array<uint8_t, 81>& pattern); // FUN_1018_1f82
     bool poison_weapon(int pc, int amount);                     // FUN_10b0_30f4 (quiet)
     void shockwave(int x, int y, int who);                      // FUN_1018_a624
-    int priest_target(int caster, int spell) const;             // DS 0x3de4 (FUN_10b0_3486), approximated
+    int priest_target(int caster, int spell) const;             // the stand-in when no PC was picked
+    int exe_spell_target_type(int spell) const;                 // Data31 0xf8 / 0x174
+    void pc_pick_choose(int pc);                                // a PC button of FUN_10b0_827a's dialog
+    int one_pc_target(int fallback) const { return spell_target_pc_ < 6 ? spell_target_pc_ : fallback; }
     void square_damage(int x, int y, int amount, int kind, bool say, int mode, int who); // FUN_1018_a7f9
     void poison_tick();                                         // FUN_1018_aa1e
     void disease_tick();                                        // FUN_1018_abab
@@ -1077,6 +1084,12 @@ private:
     ContainerState container_;
     SpellBookState spells_;
     TargetState targeting_;
+    int spell_target_pc_ = 6;  // DS 0x3de4: the PC a one-PC spell goes to, 6 none
+    struct PcPickState {
+        bool active = false;
+        SpellDef spell;
+        int type = 0;          // Data31 0xf8 / 0x174
+    } pc_pick_;
     AlchemyState alchemy_;
     SpecPanelState spec_panel_;
     JobBoardState job_board_;

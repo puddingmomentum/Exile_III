@@ -858,10 +858,17 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   | 30 Cure All Poison | poison − int − 3 for everyone |
   | 42 / 48 / 61 | everyone: hiding + level / 6 + int / sleep − int × 2 − 6 and slowing off / webs and disease off |
 
-  Not ported yet: the EXE asks which PC a one-PC spell (and Resist Magic /
-  Protection) goes to (DS `0x3de4`, `FUN_10b0_3486`); the engine picks the
-  one who needs it most (the caster for Resist Magic, Sanctuary, Martyr's
-  Shield and Remove Curse). Shatter always leaves floor 0x4f (the EXE uses
+  The one-PC spells ask which PC (the PC buttons of `FUN_10b0_827a`'s spell
+  dialog, DS `0x3de4`). Data31 `0xf8` (mage n) / `0x174` (priest n) says
+  which spells: 1 a living PC (main status 1: mage 2, 3, 14, 21, 29, 57;
+  priest 0, 1, 2, 5, 6, 10, 11, 19, 20, 24, 27, 28, 33, 35, 36, 39, 47),
+  2 any PC not gone (main status > 0: priest 40, 49, 56), as `FUN_10b0_7460`
+  enables the buttons. The engine asks after the spell is chosen ("  Cast
+  on whom? (1-6, Esc cancels)": a number key or a click on a PC row; an
+  unoffered PC gets the engine's "  Can't cast on that PC."), and the
+  choice lasts for that cast only (the EXE keeps it for Repeat cast,
+  `FUN_10b0_3486`, which the engine doesn't have). Called directly, as the
+  tests do, the spell routines still pick the PC who needs it most. Shatter always leaves floor 0x4f (the EXE uses
   0x61 when DS `0x3dd2` ≥ 2). The spells that pick a square are phase 3b
   below; Scry Monster and Capture Soul are in the last table of phase 3a.
 
@@ -911,8 +918,8 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
   | 32 Slow Group / 47 Group Fear / 56 Mass Paralysis | each hostile creature within range (Data32 `0x1fe`) and in sight: slow int + 5 / scare `get_ran(level / 3, 1, 8)` / paralysis (`FUN_1090_3a64(m, 15, 12, 1000)`) |
   | 54 Shockwave | "  The ground shakes.", `FUN_1018_a624` from the caster |
 
-  The one-PC spells go to the caster (the EXE asks). Outside combat the
-  type-1 spells are still the engine's own.
+  Minor Bless and Bless go to the PC chosen in the spell dialog (see phase
+  2). Outside combat the type-1 spells are still the engine's own.
 
   Phase 3a-ii: in combat, spells of type 2 (one target, `FUN_1018_c3d1`) and
   type 3 (several, `FUN_1018_c5b3`; each click adds a square or takes it back,
@@ -989,7 +996,7 @@ everyone, 7 = −40 XP, 8 = wake the town, 9 = 15d8 to everyone, 10 =
 
   The priest type-1 combat spells (the priest twin of `FUN_1018_b234`, which
   refuses in antimagic but has no encumbrance test). One-PC spells go to the
-  caster (the EXE asks, DS `0x3de4`):
+  PC chosen in the spell dialog (DS `0x3de4`, see phase 2):
 
   | Spell | Effect |
   |---|---|

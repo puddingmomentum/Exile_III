@@ -144,6 +144,7 @@ struct GameTables {
     std::array<int16_t, 62> pc_priest_cost{};           // Data48 + 0x25ea: SP of priest spell 0..61 (FUN_10b0_4937)
     std::array<int16_t, 62> pc_mage_cost{};
     std::array<int16_t, 62> pc_priest_range{};          // Data32 + 0x29e (0x1d6 + 2 x (100 + n)): range of priest combat spell n
+    std::array<int16_t, 124> pc_spell_target{};         // Data31 + 0xf8 (mage n) / + 0x174 (priest 62 + n): 0 no PC, 1 a living PC, 2 a fallen one too
     std::array<int16_t, 124> pc_spell_type{};           // Data31 + 0: how FUN_1018_b234 casts mage spell n (n) / priest spell n (62 + n): 0 at once, 1 untargeted, 2 one target, 3 several
     std::array<uint8_t, 81> spray_pattern{};            // Data32 + 0x692: centre and its 4 neighbours
     std::array<uint8_t, 81> pair_pattern{};             // Data32 + 0x6e4: a 2x2 square from the centre

@@ -2120,6 +2120,41 @@ int main(int argc, char** argv) {
                     check(minor && party_bless && avatar && placed && cursed && diseased && circle && not_typed,
                           "Priest combat cast: Minor Bless, Bless Party, Avatar, Curse All, Pestilence, Protective Circle");
                 }
+                // One-PC spells ask which PC (Data31 0xf8 / 0x174, DS 0x3de4).
+                {
+                    auto party = std::array<e3::PcRecord, 6>{};
+                    for (int i = 0; i < 6; ++i) party[static_cast<size_t>(i)] = eng.test_pc(i);
+                    eng.test_set_combat(false);
+                    for (int i = 0; i < 6; ++i) {
+                        auto& pi = eng.test_pc_mut(i);
+                        pi.status.fill(0);
+                        pi.main_status = 1;
+                        pi.max_health = 100;
+                        pi.cur_health = 100;
+                    }
+                    p0.skills[10] = 20;
+                    p0.cur_sp = p0.max_sp = 200;
+                    eng.test_pc_mut(1).cur_health = 10;  // the most hurt: the old stand-in's pick
+                    eng.test_pc_mut(2).cur_health = 50;
+                    eng.test_pc_mut(3).main_status = 2;  // dead
+                    const bool table = eng.test_exe_spell_target_type(2) == 1 && eng.test_exe_spell_target_type(57) == 1 &&
+                                       eng.test_exe_spell_target_type(1) == 0 && eng.test_exe_spell_target_type(101) == 1 &&
+                                       eng.test_exe_spell_target_type(140) == 2 && eng.test_exe_spell_target_type(156) == 2;
+                    eng.test_cast_spell(true, 1); // Minor Heal
+                    const bool asked = eng.test_pc_pick_active();
+                    eng.test_pc_pick_choose(3);   // dead: not offered
+                    const bool refused = eng.test_pc_pick_active();
+                    eng.test_pc_pick_choose(2);
+                    const bool healed = !eng.test_pc_pick_active() && eng.test_pc(2).cur_health > 50 && eng.test_pc(1).cur_health == 10;
+                    eng.test_cast_spell(true, 1);
+                    const bool asks_again = eng.test_pc_pick_active();
+                    eng.test_pc_pick_choose(1);
+                    const bool second = eng.test_pc(1).cur_health > 10;
+                    for (int i = 0; i < 6; ++i) eng.test_pc_mut(i) = party[static_cast<size_t>(i)];
+                    eng.test_close_all_popups();
+                    check(table && asked && refused && healed && asks_again && second,
+                          "One-PC spells: the spell dialog's PC choice (Data31 0xf8 / 0x174, DS 0x3de4)");
+                }
                 // FUN_10b0_6032 spells cast at a square (phase 3b).
                 {
                     auto party = std::array<e3::PcRecord, 6>{};

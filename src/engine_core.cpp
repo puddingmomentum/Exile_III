@@ -423,6 +423,7 @@ void Engine::open_jobs_popup() {
 
 void Engine::open_spec_popup() {
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = spell_shop_.active = false;
+    pc_pick_.active = false;
     spec_panel_ = SpecPanelState{};
     spec_panel_.active = true;
     for (int i = 0; i < 55; ++i) {
@@ -784,6 +785,7 @@ void Engine::refresh_save_list() {
 void Engine::open_save_menu(bool saving) {
     refresh_save_list();
     talk_.active = popup_.active = spells_.active = shop_.active = charsheet_.active = container_.active = alchemy_.active = item_info_.active = spell_shop_.active = job_board_.active = false;
+    pc_pick_.active = false;
     save_menu_.active = true;
     save_menu_.saving = saving;
 }
@@ -1119,6 +1121,20 @@ void Engine::handle_event(const SDL_Event& ev, bool& running) {
                     return;
                 }
             }
+        }
+        return;
+    }
+
+    if (pc_pick_.active) {
+        if (ev.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = ev.key.keysym.sym;
+            if (key == SDLK_ESCAPE) { pc_pick_.active = false; log("  Spell cancelled."); }
+            else if (key >= SDLK_1 && key <= SDLK_6) pc_pick_choose(static_cast<int>(key - SDLK_1));
+        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            const int mx = ev.button.x, my = ev.button.y;
+            if (ev.button.button == SDL_BUTTON_RIGHT) { pc_pick_.active = false; log("  Spell cancelled."); }
+            else if (mx >= kStatX && mx <= kStatX + 270 && my >= kStatY + 17 && my < kStatY + 95)
+                pc_pick_choose((my - (kStatY + 17)) / 13);
         }
         return;
     }

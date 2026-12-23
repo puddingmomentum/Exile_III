@@ -375,6 +375,12 @@ bool NeResources::load_game_tables(GameTables& tables, std::string& error) const
         if (d31.size() >= 124 * 2) {
             for (size_t i = 0; i < 124; ++i) tables.pc_spell_type[i] = read_i16(d31.data() + i * 2);
         }
+        if (d31.size() >= 0x174 + 62 * 2) {
+            for (size_t i = 0; i < 62; ++i) {
+                tables.pc_spell_target[i] = read_i16(d31.data() + 0xf8 + i * 2);
+                tables.pc_spell_target[62 + i] = read_i16(d31.data() + 0x174 + i * 2);
+            }
+        }
     }
     {
         // The names DS 0x3368 / 0x33d4 point at lie in a row at the start of Code27.

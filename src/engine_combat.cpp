@@ -1362,6 +1362,19 @@ void Engine::execute_targeted_spell(const SpellDef& sp, int tx, int ty) {
     consume_ap(3);
 }
 
+// A PC button in the spell dialog: type 1 offers only the living (main status
+// 1), type 2 anyone not gone (main status > 0), as FUN_10b0_7460 enables them.
+void Engine::pc_pick_choose(int idx) {
+    if (!pc_pick_.active || idx < 0 || idx >= 6) return;
+    const int st = party_pcs_[static_cast<size_t>(idx)].main_status;
+    if (pc_pick_.type == 1 ? st != 1 : st <= 0) { log("  Can't cast on that PC."); return; }
+    pc_pick_.active = false;
+    spell_target_pc_ = idx;
+    const SpellDef sp = pc_pick_.spell;
+    cast_spell(sp);
+    spell_target_pc_ = 6;
+}
+
 void Engine::cast_spell(const SpellDef& sp) {
     auto& pc = party_pcs_[static_cast<size_t>(selected_pc_)];
     if (pc.main_status != 1) {
@@ -1380,6 +1393,22 @@ void Engine::cast_spell(const SpellDef& sp) {
     }
 
     spells_.active = false;
+
+    // One-PC spells: the EXE's spell dialog asks which PC (DS 0x3de4, Data31
+    // 0xf8 / 0x174); the cast waits for the answer, then the choice lasts for
+    // this cast only.
+    const int one_pc = exe_spell_target_type(sp.is_priest ? 100 + sp.id : sp.id);
+    if (one_pc != 0 && spell_target_pc_ >= 6) {
+        pc_pick_.active = true;
+        pc_pick_.spell = sp;
+        pc_pick_.type = one_pc;
+        log("  Cast on whom? (1-6, Esc cancels)");
+        return;
+    }
+    struct ClearTarget {
+        int& v;
+        ~ClearTarget() { v = 6; }
+    } clear_target{spell_target_pc_};
 
     // FUN_10b0_3a72: the mage spells ported so far act at once.
     // The EXE's spells: a combat cast takes the PC's turn (FUN_10b0_a346(6)),
